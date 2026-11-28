@@ -12,6 +12,9 @@ import { ShowMoreButton } from "@/components/dashboard/ShowMoreButton";
 import { useShowMore } from "@/lib/hooks/useShowMore";
 import { EMPLOYEES_PAGE_SIZE, employeeMatchesSearch, splitByActive } from "@/lib/listPaging";
 import { toastIfPermissionDenied } from "@/lib/permissionErrors";
+import { SlidersHorizontal } from "lucide-react";
+import { EmployeesFilterPanel } from "@/components/dashboard/employees/EmployeesFilterPanel";
+import { EMPTY_EMPLOYEE_FILTERS, activeEmployeeFilterCount, filterEmployees } from "@/lib/employeeFilters";
 
 // Falls back to an initial instead of the browser's broken-image icon
 // when photoUrl points at a Storage object that is missing, empty, or
@@ -68,19 +71,23 @@ export function EmployeesTable({
 }) {
   const [showUpgradeToast, setShowUpgradeToast] = useState(false);
   const [showPastDueToast, setShowPastDueToast] = useState(false);
-  const [companyFilter, setCompanyFilter] = useState("");
+  // Filter button: Tag, Job, Company, Status, Job site (lib/employeeFilters.ts).
+  const [filters, setFilters] = useState(EMPTY_EMPLOYEE_FILTERS);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const filterCount = activeEmployeeFilterCount(filters);
   const [showInactive, setShowInactive] = useState(false);
   // Phase 10 (W3): search by name or email (D10 a), 20 rows at a time
   // (D7 a), inactive employees in their own list (D9 a).
   const [search, setSearch] = useState("");
 
-  const companyFilteredEmployees = useMemo(() => {
-    if (!companyFilter) return employees;
-    if (companyFilter === "__main__") {
-      return employees.filter((e) => !e.subcontractorId);
-    }
-    return employees.filter((e) => e.subcontractorId === companyFilter);
-  }, [employees, companyFilter]);
+  // Status isn't applied here - it picks which list shows (below), so the
+  // Active / Show inactive counts still follow the other filters.
+  const companyFilteredEmployees = useMemo(
+    () => filterEmployees(employees, { ...filters, status: "" }),
+    [employees, filters]
+  );
+  const showActiveList = filters.status !== "inactive";
+  const showInactiveList = filters.status === "inactive" || (showInactive && filters.status !== "active");
 
   const inactiveCount = companyFilteredEmployees.filter((e) => !e.active).length;
   const activeCount = companyFilteredEmployees.filter((e) => e.active).length;
@@ -94,7 +101,7 @@ export function EmployeesTable({
     () => splitByActive(companyFilteredEmployees.filter((e) => employeeMatchesSearch(e, search))),
     [companyFilteredEmployees, search]
   );
-  const resetKey = `${companyFilter}|${search}`;
+  const resetKey = `${JSON.stringify(filters)}|${search}`;
   const activePage = useShowMore(activeMatches, EMPLOYEES_PAGE_SIZE, resetKey);
   const inactivePage = useShowMore(inactiveMatches, EMPLOYEES_PAGE_SIZE, resetKey);
 
@@ -251,7 +258,7 @@ export function EmployeesTable({
             All employees
             {!loading && (
               <span className="ml-2 font-normal text-gray-600">
-                ({activeMatches.length})
+                ({filters.status === "inactive" ? inactiveMatches.length : activeMatches.length})
               </span>
             )}
           </h2>
@@ -265,28 +272,24 @@ export function EmployeesTable({
           />
         </div>
         <div className="flex items-center gap-4">
-          {subcontractors.length > 0 && (
-            <select
-              value={companyFilter}
-              onChange={(e) => setCompanyFilter(e.target.value)}
-              className="rounded-md border border-gray-200 px-2.5 py-1.5 text-sm text-gray-950 outline-none focus:border-accent focus:ring-1 focus:ring-accent"
-            >
-              <option value="">All companies</option>
-              <option value="__main__">{companyName}</option>
-              {subcontractors.map((sub) => (
-                <option key={sub.id} value={sub.id}>
-                  {sub.name}
-                </option>
-              ))}
-            </select>
-          )}
+          <button
+            type="button"
+            onClick={() => setFilterOpen((o) => !o)}
+            aria-expanded={filterOpen}
+            className={`inline-flex items-center gap-1 rounded-md border bg-white px-3 py-1.5 text-xs font-medium hover:border-gray-300 ${
+              filterCount > 0 ? "border-accent text-accent" : "border-gray-200 text-gray-600"
+            }`}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            Filter{filterCount > 0 ? ` (${filterCount})` : ""}
+          </button>
           {!loading && employees.length > 0 && (
             <span className="text-sm font-medium text-gray-600">
               Active: {activeCount}
               {employeeLimit != null ? ` / ${employeeLimit}` : ""}
             </span>
           )}
-          {!loading && inactiveCount > 0 && (
+          {!loading && inactiveCount > 0 && !filters.status && (
             <label className="flex cursor-pointer items-center gap-1.5 text-sm text-gray-600">
               <input
                 type="checkbox"
@@ -300,7 +303,19 @@ export function EmployeesTable({
         </div>
       </div>
 
-      {loading ? (
+      {filterOpen && (
+        <EmployeesFilterPanel
+          filters={filters}
+          onChange={setFilters}
+          employees={employees}
+          jobs={jobs}
+          sites={sites}
+          subcontractors={subcontractors}
+          companyName={companyName}
+        />
+      )}
+
+      {!showActiveList ? null : loading ? (
         <p className="p-6 text-sm text-gray-600">Loading...</p>
       ) : employees.length === 0 ? (
         <p className="p-6 text-sm text-gray-600">
@@ -308,7 +323,7 @@ export function EmployeesTable({
         </p>
       ) : activeMatches.length === 0 ? (
         <p className="p-6 text-sm text-gray-600">
-          {search.trim() ? "No active employees match this search." : "No employees match this filter."}
+          {search.trim() ? "No active employees match this search." : "No active employees match these filters."}
         </p>
       ) : (
         <>
@@ -317,14 +332,14 @@ export function EmployeesTable({
         </>
       )}
 
-      {!loading && showInactive && inactiveCount > 0 && (
-        <div className="border-t border-gray-200">
+      {!loading && showInactiveList && (inactiveCount > 0 || filters.status === "inactive") && (
+        <div className={showActiveList ? "border-t border-gray-200" : ""}>
           <h3 className="px-6 pt-4 pb-2 text-sm font-semibold text-gray-950">
             Inactive employees
             <span className="ml-2 font-normal text-gray-600">({inactiveMatches.length})</span>
           </h3>
           {inactiveMatches.length === 0 ? (
-            <p className="px-6 pb-4 text-sm text-gray-600">No inactive employees match this search.</p>
+            <p className="px-6 pb-4 text-sm text-gray-600">No inactive employees match.</p>
           ) : (
             <>
               {renderTable(inactivePage.visible)}
