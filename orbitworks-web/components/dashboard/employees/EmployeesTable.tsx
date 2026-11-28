@@ -13,6 +13,7 @@ import { useShowMore } from "@/lib/hooks/useShowMore";
 import { EMPLOYEES_PAGE_SIZE, employeeMatchesSearch, splitByActive } from "@/lib/listPaging";
 import { toastIfPermissionDenied } from "@/lib/permissionErrors";
 import { SlidersHorizontal } from "lucide-react";
+import { noJobLabel } from "@/lib/jobLabels";
 import { EmployeesFilterPanel } from "@/components/dashboard/employees/EmployeesFilterPanel";
 import { EMPTY_EMPLOYEE_FILTERS, activeEmployeeFilterCount, filterEmployees } from "@/lib/employeeFilters";
 
@@ -134,7 +135,8 @@ export function EmployeesTable({
       const job = jobs.find((j) => j.id === employee.jobId);
       return job?.name ?? employee.jobTitle ?? "-";
     }
-    return employee.jobTitle || "-";
+    // No job: the typed title, else Customized / Not specified.
+    return employee.jobTitle?.trim() || noJobLabel(employee.hourlyRate);
   }
 
   function displayRate(employee: Employee) {

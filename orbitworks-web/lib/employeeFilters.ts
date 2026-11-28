@@ -3,9 +3,10 @@
 //
 // Tag: the pill next to the name (lib/employeeRoleTag.ts) - Admin,
 // Supervisor, Employee (app login), Kiosk, or No tag (website-only employee).
-// Job: the employee's job, or "custom" = a typed job title with no job, or
-// "none" = neither. Status: Active / Inactive (picks which list shows).
+// Job: the employee's job, or Customized = no job but a set hourly rate,
+// or Not specified = no job and no rate (lib/jobLabels.ts). Status: Active / Inactive (picks which list shows).
 
+import { hasCustomRate } from "@/lib/jobLabels";
 import { employeeRoleTag, type EmployeeRoleFlags, type EmployeeRoleTagKind } from "@/lib/employeeRoleTag";
 
 export const NO_TAG = "__none__";
@@ -33,14 +34,14 @@ export const EMPTY_EMPLOYEE_FILTERS: EmployeeFilters = {
 export type FilterableEmployee = EmployeeRoleFlags & {
   active?: boolean;
   jobId?: string | null;
-  jobTitle?: string;
+  hourlyRate?: number;
   subcontractorId?: string | null;
   assignedSiteIds?: string[];
 };
 
 function jobMatches(e: FilterableEmployee, want: string): boolean {
-  if (want === NO_JOB) return !e.jobId && !e.jobTitle?.trim();
-  if (want === CUSTOM_JOB) return !e.jobId && !!e.jobTitle?.trim();
+  if (want === NO_JOB) return !e.jobId && !hasCustomRate(e.hourlyRate);
+  if (want === CUSTOM_JOB) return !e.jobId && hasCustomRate(e.hourlyRate);
   return e.jobId === want;
 }
 

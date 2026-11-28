@@ -4,6 +4,7 @@ import {
   computeDailyPaidMinutes,
   hoursToMinutes,
 } from "@/lib/utils/rounding";
+import { jobOrNoJobLabel } from "@/lib/jobLabels";
 import { hoursDisplay, sumHoursDisplay, totalHoursShown, type HoursDisplay } from "@/lib/hoursDisplay";
 
 // One employee, one calendar day. Built once from hoursByEmployeeDay /
@@ -16,7 +17,7 @@ export type DailyBreakdownRow = {
   employeeName: string;
   date: string;
   overrideJobId: string;
-  jobLabel: string; // job name, or "Default" when no override is set
+  jobLabel: string; // override job, else the assigned job, else Customized / Not specified
   rate: number | null;
   clockedMinutes: number; // "Hours" - gross clocked time, never rounded
   breakMinutes: number; // "Break" - never rounded
@@ -72,7 +73,9 @@ export function buildDailyBreakdownRows(
       employeeName: summary.employeeName,
       date,
       overrideJobId,
-      jobLabel: overrideJob ? overrideJob.name : "Default",
+      jobLabel: overrideJob
+        ? overrideJob.name
+        : jobOrNoJobLabel(summary.jobId ? jobs.find((j) => j.id === summary.jobId)?.name : null, summary.hourlyRate),
       rate,
       clockedMinutes,
       breakMinutes,

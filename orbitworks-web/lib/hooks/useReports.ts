@@ -356,7 +356,9 @@ export function useReports() {
           tipCentsByClockInId,
           settings.timeZone
         );
-        out.summaries = (payroll.summaries);
+        // jobId: the employee's assigned job, for the Daily breakdown's
+        // job label (job name / Customized / Not specified).
+        out.summaries = payroll.summaries.map((s) => ({ ...s, jobId: employeeJobIdByIdOut.get(s.employeeId) ?? null }));
         out.hoursByEmployeeDay = (payroll.hoursByEmployeeDay);
         out.breakHoursByEmployeeDay = (payroll.breakHoursByEmployeeDay);
         out.tipsByEmployeeDay = (payroll.tipsByEmployeeDay);

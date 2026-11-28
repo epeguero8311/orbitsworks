@@ -19,10 +19,10 @@ const ids = (rows) => rows.map((r) => r.id);
 
 const list = [
   emp("admin", { isAdmin: true, appAccess: true }),
-  emp("sup", { isSupervisor: true, jobId: null, jobTitle: "Foreman" }),
+  emp("sup", { isSupervisor: true, jobId: null, jobTitle: "Foreman", hourlyRate: 20 }),
   emp("app", { appAccess: true, assignedSiteIds: ["s2"], subcontractorId: "sub1" }),
   emp("kiosk", { kiosk: true, assignedSiteIds: [], jobId: null }),
-  emp("plain", { active: false, jobId: null, jobTitle: "  " }),
+  emp("plain", { active: false, jobId: null, jobTitle: "Helper", hourlyRate: 0 }),
 ];
 
 test("empty filters keep everyone", () => {
@@ -37,7 +37,7 @@ test("tag filter, highest role wins, No tag = website-only", () => {
   assert.deepEqual(ids(filterEmployees(list, { ...EMPTY, tag: NO_TAG })), ["plain"]);
 });
 
-test("job filter: job id, custom title, not specified", () => {
+test("job filter: job id, Customized (set rate), Not specified (no rate; a typed title alone doesn't count)", () => {
   assert.deepEqual(ids(filterEmployees(list, { ...EMPTY, jobId: "j1" })), ["admin", "app"]);
   assert.deepEqual(ids(filterEmployees(list, { ...EMPTY, jobId: CUSTOM_JOB })), ["sup"]);
   assert.deepEqual(ids(filterEmployees(list, { ...EMPTY, jobId: NO_JOB })), ["kiosk", "plain"]);

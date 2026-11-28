@@ -167,12 +167,12 @@ test("OT Test Co Emilio: Payroll Hours Excel from a fresh run has OT columns, $2
   assert.equal(header[9], "Tips");
   // Daily rows: 7 = header, 8 = Nov 25, 9 = Nov 26.
   const num = (r, c) => Number(sheet.getCell(r, c).value);
-  const rate = 15; // frozen rate (D is IF(C="(Default)",15,...))
+  const rate = 15; // frozen rate (D is IF(C="Customized",15,...) - the employee has a set rate, no job)
   assert.equal(sheet.getCell(8, 2).value, "Nov 25, 2026");
   assert.deepEqual([num(8, 5), num(8, 6), num(8, 8), num(8, 9), num(8, 10)], [0.02, 0, 0, 0.02, 0]);
   assert.equal(sheet.getCell(9, 2).value, "Nov 26, 2026");
   assert.deepEqual([num(9, 5), num(9, 6), num(9, 8), num(9, 9), num(9, 10)], [5.72, 2.12, 0, 3.6, 234]);
-  assert.match(String(sheet.getCell(8, 4).value.formula), /^IF\(C8="\(Default\)",15,/);
+  assert.match(String(sheet.getCell(8, 4).value.formula), /^IF\(C8="Customized",15,/);
   // Est. Pay = D x Regular + OT rate x OT + Tips, Regular = Total Worked - OT.
   const pay = (r) => Math.round((rate * (num(r, 9) - num(r, 8)) + 22.5 * num(r, 8) + num(r, 10)) * 100) / 100;
   assert.equal(pay(8), 0.3);

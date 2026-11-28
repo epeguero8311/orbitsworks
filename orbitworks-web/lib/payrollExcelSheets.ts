@@ -10,6 +10,7 @@ import {
   styleDataRows,
 } from "@/lib/excelHelpers";
 import { ceilTo, computeDailyPaidMinutes, hoursToMinutes } from "@/lib/utils/rounding";
+import { CUSTOMIZED_JOB_LABEL, NOT_SPECIFIED_JOB_LABEL, excelNoJobTest, jobOrNoJobLabel, noJobLabel } from "@/lib/jobLabels";
 import type { OvertimeReportRow } from "@/lib/reportOvertime";
 import type { Workbook, Row, Cell } from "exceljs";
 import { HOURS_COLUMNS, MIXED_RATE_LABEL, addHoursHeaderNotes } from "@/lib/hoursColumns";
@@ -36,16 +37,18 @@ export function addJobsLookupSheet(workbook: any, jobs: Job[]): { count: number 
   const sheet = workbook.addWorksheet("Jobs");
   sheet.state = "veryHidden";
 
-  sheet.getCell(1, 1).value = "(Default)";
-  sheet.getCell(1, 2).value = null;
+  // Rows 1-2: the no-job labels (lib/jobLabels.ts) - both mean "this
+  // row's own default rate" in the Job formulas, so they carry no rate here.
+  sheet.getCell(1, 1).value = CUSTOMIZED_JOB_LABEL;
+  sheet.getCell(2, 1).value = NOT_SPECIFIED_JOB_LABEL;
 
   activeJobs.forEach((j, idx) => {
-    const r = idx + 2;
+    const r = idx + 3;
     sheet.getCell(r, 1).value = j.name;
     sheet.getCell(r, 2).value = j.hourlyRate;
   });
 
-  const count = activeJobs.length + 1;
+  const count = activeJobs.length + 2;
   workbook.definedNames.add(`'Jobs'!$A$1:$A$${count}`, "JobsList");
   workbook.definedNames.add(`'Jobs'!$A$1:$B$${count}`, "JobsTable");
 
@@ -305,13 +308,13 @@ export function addPayrollSheet(
     row.height = 20;
     row.getCell(1).value = d.employeeName;
     row.getCell(2).value = d.dateLabel;
-    row.getCell(3).value = hasJobs ? d.defaultJobName ?? "(Default)" : null;
+    row.getCell(3).value = jobOrNoJobLabel(d.defaultJobName, d.defaultRate);
     row.getCell(DEFAULT_RATE).value = d.defaultRate;
     const defaultRateRef = `${L(DEFAULT_RATE)}${r}`;
 
     if (hasJobs) {
       row.getCell(4).value = {
-        formula: `IF(OR(C${r}="",C${r}="(Default)"),${defaultRateRef},VLOOKUP(C${r},JobsTable,2,FALSE))`,
+        formula: `IF(${excelNoJobTest(`C${r}`)},${defaultRateRef},VLOOKUP(C${r},JobsTable,2,FALSE))`,
       };
       row.getCell(3).dataValidation = {
         type: "list",
@@ -453,7 +456,7 @@ export function addEmployeeHistorySheet(
   const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, n));
   const siteWidth = clamp(longest(dayRows.map((d) => d.siteName)) + 2, 16, 40);
   // +4 leaves room for the Job dropdown arrow.
-  const jobWidth = clamp(longest([...jobs.map((j) => j.name), "(Default)"]) + 4, 16, 32);
+  const jobWidth = clamp(longest([...jobs.map((j) => j.name), NOT_SPECIFIED_JOB_LABEL]) + 4, 16, 32);
   const notesWidth = clamp(longest(dayRows.map((d) => d.note)) + 2, 30, 50);
 
   sheet.columns = [
@@ -613,13 +616,13 @@ export function addEmployeeHistorySheet(
     row.height = 20;
     row.getCell(1).value = d.dateLabel;
     row.getCell(2).value = d.siteName;
-    row.getCell(3).value = hasJobs ? defaultJobName ?? "(Default)" : null;
+    row.getCell(3).value = jobOrNoJobLabel(defaultJobName, hourlyRate);
     row.getCell(DEFAULT_RATE).value = hourlyRate;
     const defaultRateRef = `${L(DEFAULT_RATE)}${r}`;
 
     if (hasJobs) {
       row.getCell(4).value = {
-        formula: `IF(OR(C${r}="",C${r}="(Default)"),${defaultRateRef},VLOOKUP(C${r},JobsTable,2,FALSE))`,
+        formula: `IF(${excelNoJobTest(`C${r}`)},${defaultRateRef},VLOOKUP(C${r},JobsTable,2,FALSE))`,
       };
       row.getCell(3).dataValidation = {
         type: "list",
@@ -690,18 +693,18 @@ export function addJobsLookupSheetWithOvertime(
   const sheet = workbook.addWorksheet("Jobs");
   sheet.state = "veryHidden";
 
-  sheet.getCell(1, 1).value = "(Default)";
-  sheet.getCell(1, 2).value = null;
-  sheet.getCell(1, 3).value = null;
+  // Rows 1-2: the no-job labels (see addJobsLookupSheet).
+  sheet.getCell(1, 1).value = CUSTOMIZED_JOB_LABEL;
+  sheet.getCell(2, 1).value = NOT_SPECIFIED_JOB_LABEL;
 
   activeJobs.forEach((j, idx) => {
-    const r = idx + 2;
+    const r = idx + 3;
     sheet.getCell(r, 1).value = j.name;
     sheet.getCell(r, 2).value = j.hourlyRate;
     sheet.getCell(r, 3).value = j.overtimeRate ?? j.hourlyRate * multiplier;
   });
 
-  const count = activeJobs.length + 1;
+  const count = activeJobs.length + 2;
   workbook.definedNames.add(`'Jobs'!$A$1:$A$${count}`, "JobsList");
   workbook.definedNames.add(`'Jobs'!$A$1:$C$${count}`, "JobsTable");
 
@@ -941,7 +944,7 @@ export function addPayrollSheetWithOvertime(
     const jobIsPickable = d.jobId === null || (jobsInfo?.activeIds.has(d.jobId) ?? false);
     if (d.kind === "single" && hasJobs && jobIsPickable) {
       // Live dropdown, same as today: rate and OT rate follow the job.
-      const label = d.jobId ? d.jobLabel : "(Default)";
+      const label = d.jobId ? d.jobLabel : noJobLabel(d.defaultRate);
       row.getCell(3).value = label;
       row.getCell(3).dataValidation = { type: "list", allowBlank: true, formulae: ["JobsList"] };
       row.getCell(4).value = {
@@ -949,7 +952,7 @@ export function addPayrollSheetWithOvertime(
           `C${r}`,
           label,
           d.ratesFrozen ? d.rate : null,
-          `IF(OR(C${r}="",C${r}="(Default)"),${L(DEFAULT_RATE)}${r},VLOOKUP(C${r},JobsTable,2,FALSE))`
+          `IF(${excelNoJobTest(`C${r}`)},${L(DEFAULT_RATE)}${r},VLOOKUP(C${r},JobsTable,2,FALSE))`
         ),
       };
       row.getCell(OT_RATE).value = d.isSubcontractor
@@ -959,12 +962,12 @@ export function addPayrollSheetWithOvertime(
               `C${r}`,
               label,
               d.ratesFrozen ? d.overtimeRate : null,
-              `IF(OR(C${r}="",C${r}="(Default)"),${L(DEFAULT_OT_RATE)}${r},VLOOKUP(C${r},JobsTable,3,FALSE))`
+              `IF(${excelNoJobTest(`C${r}`)},${L(DEFAULT_OT_RATE)}${r},VLOOKUP(C${r},JobsTable,3,FALSE))`
             ),
           };
     } else {
       // Locked: a job row of a 2+ job day, or a job that can't be picked.
-      row.getCell(3).value = hasJobs || d.jobId ? d.jobLabel : null;
+      row.getCell(3).value = d.jobLabel;
       row.getCell(4).value = d.rate;
       row.getCell(OT_RATE).value = d.overtimeRate;
     }
@@ -1066,7 +1069,7 @@ export function addEmployeeHistorySheetWithOvertime(
     values.reduce((max, v) => Math.max(max, (v ?? "").length), 0);
   const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, n));
   const siteWidth = clamp(longest(dayRows.map((d) => d.siteName)) + 2, 16, 40);
-  const jobWidth = clamp(longest([...jobs.map((j) => j.name), "(Default)"]) + 4, 16, 32);
+  const jobWidth = clamp(longest([...jobs.map((j) => j.name), NOT_SPECIFIED_JOB_LABEL]) + 4, 16, 32);
   const notesWidth = clamp(longest(dayRows.map((d) => d.note)) + 2, 30, 50);
 
   sheet.columns = [
@@ -1201,7 +1204,7 @@ export function addEmployeeHistorySheetWithOvertime(
 
     const jobIsPickable = d.jobId === null || (jobsInfo?.activeIds.has(d.jobId) ?? false);
     if (hasJobs && jobIsPickable) {
-      const label = d.jobId ? d.jobName ?? "(Default)" : "(Default)";
+      const label = jobOrNoJobLabel(d.jobId ? d.jobName : null, defaultRate);
       row.getCell(3).value = label;
       row.getCell(3).dataValidation = { type: "list", allowBlank: true, formulae: ["JobsList"] };
       row.getCell(4).value = {
@@ -1209,7 +1212,7 @@ export function addEmployeeHistorySheetWithOvertime(
           `C${r}`,
           label,
           d.ratesFrozen ? d.rate : null,
-          `IF(OR(C${r}="",C${r}="(Default)"),${L(DEFAULT_RATE)}${r},VLOOKUP(C${r},JobsTable,2,FALSE))`
+          `IF(${excelNoJobTest(`C${r}`)},${L(DEFAULT_RATE)}${r},VLOOKUP(C${r},JobsTable,2,FALSE))`
         ),
       };
       row.getCell(OT_RATE).value = isSubcontractor
@@ -1219,11 +1222,11 @@ export function addEmployeeHistorySheetWithOvertime(
               `C${r}`,
               label,
               d.ratesFrozen ? d.overtimeRate : null,
-              `IF(OR(C${r}="",C${r}="(Default)"),${L(DEFAULT_OT_RATE)}${r},VLOOKUP(C${r},JobsTable,3,FALSE))`
+              `IF(${excelNoJobTest(`C${r}`)},${L(DEFAULT_OT_RATE)}${r},VLOOKUP(C${r},JobsTable,3,FALSE))`
             ),
           };
     } else {
-      row.getCell(3).value = d.jobName;
+      row.getCell(3).value = jobOrNoJobLabel(d.jobName, defaultRate);
       row.getCell(4).value = d.rate;
       row.getCell(OT_RATE).value = d.overtimeRate;
     }

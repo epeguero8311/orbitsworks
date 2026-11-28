@@ -10,6 +10,7 @@ const {
   EMPTY_APPROVALS_FILTERS: EMPTY,
   NO_SITE,
   NO_JOB,
+  CUSTOM_JOB,
 } = await import("../lib/approvalsFilters.ts");
 
 const row = (id, extra = {}) => ({
@@ -77,6 +78,21 @@ test("options come from the rows", () => {
   assert.deepEqual(o.sites, [{ id: "s1", name: "Bar One" }, { id: "s2", name: "Bar Two" }]);
   assert.equal(o.anyNoSite, true);
   assert.deepEqual(o.companies, ["Main Co", "Sub LLC"]);
-  assert.deepEqual(o.jobIds, ["", "j1", "j2"]);
+  assert.deepEqual(o.jobIds, ["j1", "j2"]);
+  assert.equal(o.anyNotSpecified, true);
+  assert.equal(o.anyCustomized, false);
   assert.ok(o.clockInTypes.includes("Kiosk"));
+});
+
+test("no job: Customized (employee has a set rate) vs Not specified", () => {
+  const rows = [
+    row("custom", { defaultJobId: null, defaultCustomRate: 15 }),
+    row("none", { defaultJobId: null, defaultCustomRate: null }),
+    row("job", {}),
+  ];
+  assert.deepEqual(ids(filterApprovalRows(rows, { ...EMPTY, jobId: CUSTOM_JOB }, DEFAULT_COLS)), ["custom"]);
+  assert.deepEqual(ids(filterApprovalRows(rows, { ...EMPTY, jobId: NO_JOB }, DEFAULT_COLS)), ["none"]);
+  const o = approvalsFilterOptions(rows);
+  assert.equal(o.anyCustomized, true);
+  assert.equal(o.anyNotSpecified, true);
 });

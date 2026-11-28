@@ -6,11 +6,13 @@ import { useSites } from "@/lib/hooks/useSites";
 import {
   EMPTY_APPROVALS_FILTERS,
   NO_JOB,
+  CUSTOM_JOB,
   NO_SITE,
   type ApprovalsFilters,
   type YesNo,
   approvalsFilterOptions,
 } from "@/lib/approvalsFilters";
+import { CUSTOMIZED_JOB_LABEL, NOT_SPECIFIED_JOB_LABEL } from "@/lib/jobLabels";
 
 // Timesheet Approvals -> Filter (opens under the table's toolbar). Site,
 // Company, Status and the worked-hours range are always here; the other
@@ -138,10 +140,11 @@ export function ApprovalsFilterPanel({
           <Field label="Job">
             <select className={inputClass} value={filters.jobId} onChange={(e) => set({ jobId: e.target.value })}>
               <option value="">All jobs</option>
-              {withValue(options.jobIds, filters.jobId === NO_JOB ? "" : filters.jobId).filter(Boolean).map((id) => (
+              {withValue(options.jobIds, filters.jobId === NO_JOB || filters.jobId === CUSTOM_JOB ? "" : filters.jobId).filter(Boolean).map((id) => (
                 <option key={id} value={id}>{jobName(id)}</option>
               ))}
-              {(options.jobIds.includes("") || filters.jobId === NO_JOB) && <option value={NO_JOB}>Not specified</option>}
+              {(options.anyCustomized || filters.jobId === CUSTOM_JOB) && <option value={CUSTOM_JOB}>{CUSTOMIZED_JOB_LABEL}</option>}
+              {(options.anyNotSpecified || filters.jobId === NO_JOB) && <option value={NO_JOB}>{NOT_SPECIFIED_JOB_LABEL}</option>}
             </select>
           </Field>
         )}

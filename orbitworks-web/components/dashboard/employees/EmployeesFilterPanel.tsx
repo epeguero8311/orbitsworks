@@ -12,6 +12,7 @@ import {
   NO_TAG,
   type EmployeeFilters,
 } from "@/lib/employeeFilters";
+import { CUSTOMIZED_JOB_LABEL, NOT_SPECIFIED_JOB_LABEL } from "@/lib/jobLabels";
 
 // Employees -> Filter (opens under the table's toolbar): Tag, Job, Company,
 // Status, Job site. Same look as the Timesheet Approvals filter.
@@ -76,8 +77,8 @@ export function EmployeesFilterPanel({
             {jobOptions.map((j) => (
               <option key={j.id} value={j.id}>{j.name}</option>
             ))}
-            <option value={CUSTOM_JOB}>Custom job title</option>
-            <option value={NO_JOB}>Not specified</option>
+            <option value={CUSTOM_JOB}>{CUSTOMIZED_JOB_LABEL}</option>
+            <option value={NO_JOB}>{NOT_SPECIFIED_JOB_LABEL}</option>
           </select>
         </Field>
         <Field label="Company">

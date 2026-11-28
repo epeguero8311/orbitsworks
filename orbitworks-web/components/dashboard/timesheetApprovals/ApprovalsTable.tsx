@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { jobOrNoJobLabel } from "@/lib/jobLabels";
 import { Pencil, Trash2, Plus, ShieldAlert, MessageSquare, Settings2, SlidersHorizontal } from "lucide-react";
 import type { ApprovalRow } from "@/lib/hooks/useTimesheetApprovals";
 import type { ClockEvent, Job } from "@/lib/types";
@@ -209,12 +210,12 @@ export function ApprovalsTable({
     return pendingJobId.get(row.key) ?? row.jobId ?? "";
   }
 
-  // "(Default)" shows the employee's actually assigned job (by current
-  // name, even if that job was since deactivated) rather than a generic
-  // placeholder, or "Not specified" when the employee has no job assigned.
+  // The blank option shows the employee's actually assigned job (by current
+  // name, even if that job was since deactivated), else Customized (a set
+  // rate on their profile) or Not specified (lib/jobLabels.ts).
   function defaultJobLabel(row: ApprovalRow): string {
-    if (!row.defaultJobId) return "Not specified";
-    return jobs.find((j) => j.id === row.defaultJobId)?.name ?? "Not specified";
+    const name = row.defaultJobId ? jobs.find((j) => j.id === row.defaultJobId)?.name : null;
+    return jobOrNoJobLabel(name, row.defaultJobId ? null : row.defaultCustomRate);
   }
 
   async function approveAllSelected() {

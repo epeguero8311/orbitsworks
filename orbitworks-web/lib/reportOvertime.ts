@@ -1,5 +1,6 @@
 import { computeOvertime, type OvertimeSettings, type OvertimeShiftInput } from "@/lib/overtime";
 import { ceilTo } from "@/lib/utils/rounding";
+import { jobOrNoJobLabel } from "@/lib/jobLabels";
 import type { Job, RoundingIncrement } from "@/lib/types";
 import { hoursDisplay, sumHoursDisplay, totalHoursShown, type HoursDisplay } from "@/lib/hoursDisplay";
 
@@ -102,7 +103,7 @@ export type OvertimeReportRow = {
   jobLabel: string;
   rate: number | null;
   overtimeRate: number | null;
-  // The employee's default job rate / OT rate - what "(Default)" means in
+  // The employee's default job rate / OT rate - what Customized / Not specified means in
   // the Excel Job dropdown.
   defaultRate: number | null;
   defaultOvertimeRate: number | null;
@@ -270,7 +271,8 @@ export function buildOvertimeReportRows(params: {
         parts[parts.length - 1];
       if (extra > 0 && lastPart) lastPart.worked += extra;
 
-      const labelFor = (jobId: string | null) => (jobId ? jobs.get(jobId)?.name ?? "Default" : "Default");
+      // No job: Customized (set rate) or Not specified (lib/jobLabels.ts).
+      const labelFor = (jobId: string | null) => jobOrNoJobLabel(jobId ? jobs.get(jobId)?.name : null, defaultRate);
       const base = {
         employeeId,
         employeeName: emp.name,

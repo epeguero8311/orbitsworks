@@ -9,6 +9,7 @@
 // sites only ever sees their own sites / companies / jobs in the lists.
 
 import { clockDeviceLabel, clockTypeLabel } from "@/lib/approvalsClockInfo";
+import { hasCustomRate } from "@/lib/jobLabels";
 
 export type YesNo = "" | "yes" | "no";
 
@@ -18,7 +19,7 @@ export type ApprovalsFilters = {
   status: "" | "pending" | "approved";
   overHours: string; // worked strictly more than this many hours ("" off)
   underHours: string; // worked strictly less than this many hours ("" off)
-  jobId: string; // "" any, "__none__" = no job (column: job)
+  jobId: string; // "" any, NO_JOB = Not specified, CUSTOM_JOB = Customized (column: job)
   hasBreak: YesNo; // column: break
   hasOvertime: YesNo; // column: overtimeHours
   hasTips: YesNo; // column: tips
@@ -45,7 +46,10 @@ export const EMPTY_APPROVALS_FILTERS: ApprovalsFilters = {
 };
 
 export const NO_SITE = "__none__";
+// No job on the shift or the employee (lib/jobLabels.ts): Customized =
+// the employee has a set rate, Not specified = no rate either.
 export const NO_JOB = "__none__";
+export const CUSTOM_JOB = "__custom__";
 
 // Which filter field belongs to which (optional) column.
 export const COLUMN_FILTERS = {
@@ -75,6 +79,8 @@ export type FilterableApprovalRow = {
   tipCents: number;
   jobId: string | null;
   defaultJobId: string | null;
+  // The employee's own rate when they have no job (Customized).
+  defaultCustomRate?: number | null;
   clockInEvent: ClockInfo & { timestamp?: Stamp };
   clockOutEvent: ClockInfo & { timestamp?: Stamp };
 };
@@ -88,6 +94,13 @@ function parseHours(s: string): number | null {
 // The job the row's Job dropdown shows: the saved one, else the employee's default.
 export function rowJobId(row: FilterableApprovalRow): string {
   return row.jobId ?? row.defaultJobId ?? "";
+}
+
+// The Job filter's value for a row: its job id, else CUSTOM_JOB / NO_JOB.
+export function rowJobKey(row: FilterableApprovalRow): string {
+  const j = rowJobId(row);
+  if (j) return j;
+  return hasCustomRate(row.defaultCustomRate) ? CUSTOM_JOB : NO_JOB;
 }
 
 export function workedHours(row: FilterableApprovalRow): number | null {
@@ -120,8 +133,7 @@ export function filterApprovalRows<T extends FilterableApprovalRow>(
       if (under != null && !(w < under)) return false;
     }
     if (f.jobId && on("jobId")) {
-      const j = rowJobId(r);
-      if (f.jobId === NO_JOB ? j !== "" : j !== f.jobId) return false;
+      if (rowJobKey(r) !== f.jobId) return false;
     }
     if (on("hasBreak") && !yesNo(f.hasBreak, (r.breakHours ?? 0) > 0)) return false;
     if (on("hasOvertime") && !yesNo(f.hasOvertime, (r.overtimeHours ?? 0) > 0)) return false;
@@ -165,7 +177,9 @@ export function approvalsFilterOptions(rows: FilterableApprovalRow[]) {
       .sort((a, b) => a.name.localeCompare(b.name)),
     anyNoSite,
     companies: uniqSorted(rows.map((r) => r.companyName).filter(Boolean)),
-    jobIds: uniqSorted(rows.map(rowJobId)),
+    jobIds: uniqSorted(rows.map(rowJobId).filter(Boolean)),
+    anyCustomized: rows.some((r) => rowJobKey(r) === CUSTOM_JOB),
+    anyNotSpecified: rows.some((r) => rowJobKey(r) === NO_JOB),
     clockInTypes: uniqSorted(rows.map((r) => clockTypeLabel(r.clockInEvent))),
     clockOutTypes: uniqSorted(rows.map((r) => clockTypeLabel(r.clockOutEvent))),
     clockInDevices: uniqSorted(rows.map((r) => clockDeviceLabel(r.clockInEvent))),

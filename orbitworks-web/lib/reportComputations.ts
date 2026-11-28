@@ -1,3 +1,4 @@
+import { noJobLabel } from "@/lib/jobLabels";
 import type { QueryDocumentSnapshot, DocumentData, Timestamp } from "firebase/firestore";
 import type {
   ClockEvent,
@@ -150,9 +151,11 @@ export function buildEmployeeExportRecords(
     const siteNames = (data.assignedSiteIds ?? [])
       .map((id) => siteNameById.get(id) ?? "Unknown site")
       .join("; ");
+    // Job name, else the typed title, else Customized / Not specified
+    // (lib/jobLabels.ts) - same as the Employees table.
     const jobTitle = data.jobId
       ? jobsMap.get(data.jobId)?.name ?? data.jobTitle ?? ""
-      : data.jobTitle ?? "";
+      : data.jobTitle?.trim() || noJobLabel(data.hourlyRate);
     return {
       id: d.id,
       name: data.name ?? "",

@@ -57,6 +57,9 @@ export type ApprovalRow = {
   // "(Default)" label - not necessarily what jobId above was saved with,
   // since the employee's assignment can change after a day was approved.
   defaultJobId: string | null;
+  // The employee's own hourly rate when they have no job: the Job
+  // dropdown then reads Customized, else Not specified (lib/jobLabels.ts).
+  defaultCustomRate: number | null;
   // Every Settings > Alerts warning type that fired on this session,
   // already carrying its evidence (see lib/sessionWarnings.ts) - replaces
   // the old hasGeofenceWarning/hasSiteMismatchWarning/hasNoSiteDetectedWarning
@@ -462,6 +465,7 @@ export function useTimesheetApprovals(startDate: string, endDate: string = start
               punchComments: sessionComments(clockInEvent, clockOutEvent),
               jobId: approval?.jobId ?? null,
               defaultJobId: employee.jobId ?? null,
+              defaultCustomRate: employee.jobId ? null : employee.hourlyRate ?? null,
               tipCents: typeof approval?.tipCents === "number" ? approval.tipCents : 0,
               tipUpdatedByName: approval?.tipUpdatedByName ?? null,
               tipUpdatedAt: approval?.tipUpdatedAt?.toDate?.() ?? null,

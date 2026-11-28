@@ -887,6 +887,9 @@ export interface EmployeeSummary {
   sessionCount: number;
   openSessions: number;
   hourlyRate: number | null;
+  // The employee's assigned job (null = none: Customized / Not specified,
+  // lib/jobLabels.ts). Filled by useReports.
+  jobId?: string | null;
   // Wages + tips (Tips, Task 3: tips are added into Est. Pay).
   estimatedPay: number | null;
   subcontractorId?: string | null;

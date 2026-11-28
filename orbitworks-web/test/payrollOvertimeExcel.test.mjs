@@ -68,8 +68,10 @@ test("Payroll Hours (OT ON): headers, OT column, single-day dropdown, locked spl
   const sheet = wb.getWorksheet("Payroll Hours");
   const jobsSheet = wb.getWorksheet("Jobs");
 
-  // Jobs lookup gets the OT rate column (fixed, else rate x multiplier).
-  assert.deepEqual([2, 3].map((r) => [jobsSheet.getCell(r, 1).value, jobsSheet.getCell(r, 3).value]), [
+  // Jobs lookup: rows 1-2 are Customized / Not specified (no rate), then
+  // each job with its OT rate column (fixed, else rate x multiplier).
+  assert.deepEqual([1, 2].map((r) => jobsSheet.getCell(r, 1).value), ["Customized", "Not specified"]);
+  assert.deepEqual([3, 4].map((r) => [jobsSheet.getCell(r, 1).value, jobsSheet.getCell(r, 3).value]), [
     ["Laborer", 22.5],
     ["Foreman", 40],
   ]);
