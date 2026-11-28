@@ -53,3 +53,8 @@ next-env.d.ts
 
 # E2E test credentials
 /test/dev-e2e/creds.json
+
+# Sales demo + dev seed scripts (run locally, never committed) and the
+# demo's AI-generated faces
+functions/scripts/demo/
+functions/demo-faces/
