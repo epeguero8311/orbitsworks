@@ -9,6 +9,14 @@ import AddTimestampModal from "@/components/dashboard/timesheetApprovals/AddTime
 import ColumnsModal from "@/components/dashboard/timesheetApprovals/ColumnsModal";
 import { useApprovalsColumns } from "@/lib/hooks/useApprovalsColumns";
 import { dateKey, startOfWeek, APPROVALS_CUTOVER_DATE } from "@/lib/reportUtils";
+import {
+  EMPTY_APPROVALS_FILTERS,
+  activeApprovalsFilterCount,
+  approvalsFilterOptions,
+  filterApprovalRows,
+  type ApprovalsFilters,
+} from "@/lib/approvalsFilters";
+import { ApprovalsFilterPanel } from "@/components/dashboard/timesheetApprovals/ApprovalsFilterPanel";
 
 function clampToCutover(d: string) {
   return d < APPROVALS_CUTOVER_DATE ? APPROVALS_CUTOVER_DATE : d;
@@ -52,6 +60,17 @@ export default function TimesheetApprovalsPage() {
   // Task 2: the company's Approve Hours columns (Columns modal).
   const approvalsColumns = useApprovalsColumns();
   const [columnsOpen, setColumnsOpen] = useState(false);
+  // Filter: kept while the day / week changes. Options come from the rows
+  // in range, so a site-limited admin only sees their own sites.
+  const [filters, setFilters] = useState<ApprovalsFilters>(EMPTY_APPROVALS_FILTERS);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const visibleColumns = approvalsColumns.visible;
+  const filteredRows = useMemo(
+    () => filterApprovalRows(rows, filters, visibleColumns),
+    [rows, filters, visibleColumns]
+  );
+  const filterOptions = useMemo(() => approvalsFilterOptions(rows), [rows]);
+  const filterCount = activeApprovalsFilterCount(filters, visibleColumns);
 
   function applyDate(next: string) {
     setDate(clampToCutover(next));
@@ -80,7 +99,22 @@ export default function TimesheetApprovalsPage() {
 
       <ApprovalsTable
         key={`${mode}-${rangeStart}-${rangeEnd}`}
-        rows={rows}
+        rows={filteredRows}
+        filter={{
+          count: filterCount,
+          open: filterOpen,
+          onToggle: () => setFilterOpen((v) => !v),
+          totalRows: rows.length,
+          panel: (
+            <ApprovalsFilterPanel
+              filters={filters}
+              onChange={setFilters}
+              options={filterOptions}
+              columns={visibleColumns}
+              jobs={jobs}
+            />
+          ),
+        }}
         // Also wait for the company's columns, so a custom set never
         // flashes the default columns first.
         loading={loading || approvalsColumns.loading}

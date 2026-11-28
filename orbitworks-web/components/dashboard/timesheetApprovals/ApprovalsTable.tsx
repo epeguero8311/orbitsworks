@@ -1,7 +1,7 @@
 "use client";
 
-import { Fragment, useEffect, useRef, useState } from "react";
-import { Pencil, Trash2, Plus, ShieldAlert, MessageSquare, Settings2 } from "lucide-react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { Pencil, Trash2, Plus, ShieldAlert, MessageSquare, Settings2, SlidersHorizontal } from "lucide-react";
 import type { ApprovalRow } from "@/lib/hooks/useTimesheetApprovals";
 import type { ClockEvent, Job } from "@/lib/types";
 import { useSites } from "@/lib/hooks/useSites";
@@ -72,6 +72,7 @@ export function ApprovalsTable({
   onOpenColumns,
   tipsEnabled,
   onSetTip,
+  filter,
 }: {
   rows: ApprovalRow[];
   loading: boolean;
@@ -97,6 +98,16 @@ export function ApprovalsTable({
   // comes through `columns`, already hidden while Tips is OFF).
   tipsEnabled: boolean;
   onSetTip: (eventId: string, amountCents: number) => Promise<void>;
+  // The Filter button + panel (page.tsx owns the filters, so they stay
+  // while the day/week changes). `rows` above are already filtered;
+  // totalRows is the count before filtering.
+  filter?: {
+    count: number;
+    open: boolean;
+    onToggle: () => void;
+    panel: ReactNode;
+    totalRows: number;
+  };
 }) {
   const { sites } = useSites();
   const [editingRow, setEditingRow] = useState<ApprovalRow | null>(null);
@@ -513,7 +524,27 @@ export function ApprovalsTable({
 
   return (
     <div className="overflow-hidden rounded-xl border border-gray-200 bg-white">
-      <div className="flex justify-end gap-2 border-b border-gray-200 px-6 py-3">
+      <div className="flex items-center justify-end gap-2 border-b border-gray-200 px-6 py-3">
+        {filter && (
+          <>
+            {filter.count > 0 && (
+              <span className="mr-auto text-xs text-gray-600">
+                Showing {rows.length} of {filter.totalRows} shifts
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={filter.onToggle}
+              aria-expanded={filter.open}
+              className={`inline-flex items-center gap-1 rounded-md border bg-white px-3 py-1.5 text-xs font-medium hover:border-gray-300 ${
+                filter.count > 0 ? "border-accent text-accent" : "border-gray-200 text-gray-600"
+              }`}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              Filter{filter.count > 0 ? ` (${filter.count})` : ""}
+            </button>
+          </>
+        )}
         <button
           type="button"
           onClick={onOpenColumns}
@@ -531,6 +562,7 @@ export function ApprovalsTable({
           Add Timestamp
         </button>
       </div>
+      {filter?.open && filter.panel}
       {selectedKeys.size > 0 && (
         <div className="flex items-center justify-between border-b border-gray-200 bg-accent/5 px-6 py-2.5">
           <span className="text-sm font-medium text-gray-950">
@@ -558,6 +590,10 @@ export function ApprovalsTable({
       )}
       {loading ? (
         <p className="p-6 text-sm text-gray-600">Loading...</p>
+      ) : rows.length === 0 && filter && filter.totalRows > 0 ? (
+        <p className="p-6 text-sm text-gray-600">
+          No shifts this {mode === "week" ? "week" : "day"} match these filters.
+        </p>
       ) : rows.length === 0 ? (
         <p className="p-6 text-sm text-gray-600">
           No timesheets for this {mode === "week" ? "week" : "day"} yet. Use Add Timestamp above
