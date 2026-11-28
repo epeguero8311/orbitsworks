@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react";
 import type { Job } from "@/lib/types";
+import { useSites } from "@/lib/hooks/useSites";
 import {
   EMPTY_APPROVALS_FILTERS,
   NO_JOB,
@@ -37,11 +38,18 @@ function YesNoSelect({ value, onChange, yes, no }: { value: YesNo; onChange: (v:
   );
 }
 
+// A value picked earlier stays in its list even when the rows now in range
+// don't have it (an empty day) - otherwise the box would read "Any" while
+// the filter is still on.
+function withValue(list: string[], value: string): string[] {
+  return value && !list.includes(value) ? [...list, value] : list;
+}
+
 function LabelSelect({ value, onChange, options }: { value: string; onChange: (v: string) => void; options: string[] }) {
   return (
     <select className={inputClass} value={value} onChange={(e) => onChange(e.target.value)}>
       <option value="">Any</option>
-      {options.map((o) => (
+      {withValue(options, value).map((o) => (
         <option key={o} value={o}>{o}</option>
       ))}
     </select>
@@ -64,6 +72,11 @@ export function ApprovalsFilterPanel({
   const set = (patch: Partial<ApprovalsFilters>) => onChange({ ...filters, ...patch });
   const has = (col: string) => columns.includes(col);
   const jobName = (id: string) => jobs.find((j) => j.id === id)?.name ?? "Removed job";
+  const { sites } = useSites();
+  const siteOptions =
+    filters.siteId && filters.siteId !== NO_SITE && !options.sites.some((s) => s.id === filters.siteId)
+      ? [...options.sites, { id: filters.siteId, name: sites.find((s) => s.id === filters.siteId)?.name ?? "Selected site" }]
+      : options.sites;
 
   return (
     <div className="border-b border-gray-200 bg-gray-50 px-6 py-3">
@@ -71,16 +84,16 @@ export function ApprovalsFilterPanel({
         <Field label="Site">
           <select className={inputClass} value={filters.siteId} onChange={(e) => set({ siteId: e.target.value })}>
             <option value="">All sites</option>
-            {options.sites.map((s) => (
+            {siteOptions.map((s) => (
               <option key={s.id} value={s.id}>{s.name}</option>
             ))}
-            {options.anyNoSite && <option value={NO_SITE}>No site</option>}
+            {(options.anyNoSite || filters.siteId === NO_SITE) && <option value={NO_SITE}>Not specified</option>}
           </select>
         </Field>
         <Field label="Company">
           <select className={inputClass} value={filters.company} onChange={(e) => set({ company: e.target.value })}>
             <option value="">All companies</option>
-            {options.companies.map((c) => (
+            {withValue(options.companies, filters.company).map((c) => (
               <option key={c} value={c}>{c}</option>
             ))}
           </select>
@@ -125,10 +138,10 @@ export function ApprovalsFilterPanel({
           <Field label="Job">
             <select className={inputClass} value={filters.jobId} onChange={(e) => set({ jobId: e.target.value })}>
               <option value="">All jobs</option>
-              {options.jobIds.filter(Boolean).map((id) => (
+              {withValue(options.jobIds, filters.jobId === NO_JOB ? "" : filters.jobId).filter(Boolean).map((id) => (
                 <option key={id} value={id}>{jobName(id)}</option>
               ))}
-              {options.jobIds.includes("") && <option value={NO_JOB}>Not specified</option>}
+              {(options.jobIds.includes("") || filters.jobId === NO_JOB) && <option value={NO_JOB}>Not specified</option>}
             </select>
           </Field>
         )}
