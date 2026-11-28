@@ -47,10 +47,21 @@ async function waitFor(fn, { timeoutMs = 10000, intervalMs = 300 } = {}) {
 }
 
 async function main() {
+  // Emulator only. Without FIRESTORE_EMULATOR_HOST, initializeApp() below
+  // would use the machine's real Google credentials and write a fake
+  // "companyA" into whatever project gcloud points at (it did, into dev,
+  // 11/25-11/28). So outside `firebase emulators:exec` this skips. The
+  // project id is forced to a demo- id too, which the Admin SDK can never
+  // reach outside the emulator.
+  if (!process.env.FIRESTORE_EMULATOR_HOST) {
+    console.log("SKIP: deviceTracking needs the Firestore + Functions emulators (FIRESTORE_EMULATOR_HOST not set). See the run command at the top of this file.");
+    return;
+  }
+
   const enabled = process.env.DEVICE_TRACKING_ENABLED === "true";
   console.log(`--- DEVICE_TRACKING_ENABLED=${enabled} ---`);
 
-  initializeApp();
+  initializeApp({ projectId: process.env.GCLOUD_PROJECT || "demo-orbitworks-test" });
   const db = getFirestore();
 
   await db.collection("companies").doc(COMPANY_ID).set({ planTier: "pro_tier1" });
