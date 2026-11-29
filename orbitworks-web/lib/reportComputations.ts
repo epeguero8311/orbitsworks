@@ -417,6 +417,10 @@ export function computePayrollAndSessions(
     };
 
     const tips = tipCents / 100;
+    // Ethan fix A (Nov 29): an employee with no shift STARTING in the range
+    // (e.g. only the clock-out of a shift that began the day before) gets no
+    // row - the shift belongs to the day it started.
+    if (sessionCount === 0 && openSessions === 0) continue;
     results.push({
       employeeId,
       employeeName: employeeEvents[0].employeeName,

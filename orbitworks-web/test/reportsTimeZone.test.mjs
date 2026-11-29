@@ -159,3 +159,19 @@ test("Time History (Overtime OFF) week: Sunday 9 PM Chicago shift is in the week
   const sunday9pm = Date.UTC(2026, 10, 30, 3, 0); // Mon Nov 30 03:00 UTC
   assert.equal(overtimeWeekKey(overtimeDayKey(sunday9pm, "America/Chicago"), 1), "2026-11-23");
 });
+
+test("Ethan fix A: no shift starting in the range = no Summary/Payroll row (lone clock-out of a shift from the day before)", () => {
+  // Range starts Nov 23: Ethan's shift began Sun Nov 22 6:52 PM, so only its
+  // clock-out (Mon 1:59 AM) is in the events; Ana has a real shift.
+  const events = [
+    ev("ethan", "out0", "out", ct(23, 1, 59)),
+    ev("ana", "in1", "in", ct(23, 8)),
+    ev("ana", "out1", "out", ct(23, 12)),
+  ];
+  const r = computePayrollAndSessions(events, new Map(), new Map([["ana", 15], ["ethan", 12]]), 0, 0, new Map(), new Map(), "America/Chicago");
+  assert.deepEqual(r.summaries.map((s) => s.employeeId), ["ana"]);
+  assert.equal(r.avgHoursPerEmployee, 4, "Ethan no longer counts as a 0-hour employee");
+  // An open shift that started in the range still gets its row.
+  const open = computePayrollAndSessions([ev("bo", "in9", "in", ct(23, 9))], new Map(), new Map(), 0, 0, new Map(), new Map(), "America/Chicago");
+  assert.deepEqual(open.summaries.map((s) => [s.employeeId, s.openSessions]), [["bo", 1]]);
+});
