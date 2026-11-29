@@ -148,7 +148,7 @@ test("OT Test Co Emilio: Nov 25 evening shift stays on Nov 25; Nov 26 has $234 t
   assert.equal(nov26.pay, 288);
 });
 
-test("OT Test Co Emilio: Payroll Hours Excel from a fresh run has OT columns, $234 tips, $288.00 / $288.30", () => {
+test("OT Test Co Emilio: Payroll Hours Excel from a fresh run has OT columns, $234 tips, $288.00 - Excel pay = screen to the cent (Task 10)", () => {
   const rows = emilioRows();
   const opts = payrollExportOptions({
     overtimeRows: rows,
@@ -173,10 +173,14 @@ test("OT Test Co Emilio: Payroll Hours Excel from a fresh run has OT columns, $2
   assert.equal(sheet.getCell(9, 2).value, "Nov 26, 2026");
   assert.deepEqual([num(9, 5), num(9, 6), num(9, 8), num(9, 9), num(9, 10)], [5.72, 2.12, 0, 3.6, 234]);
   assert.match(String(sheet.getCell(8, 4).value.formula), /^IF\(C8="Customized",15,/);
-  // Est. Pay = D x Regular + OT rate x OT + Tips, Regular = Total Worked - OT.
-  const pay = (r) => Math.round((rate * (num(r, 9) - num(r, 8)) + 22.5 * num(r, 8) + num(r, 10)) * 100) / 100;
-  assert.equal(pay(8), 0.3);
+  // Task 10 (B): Est. Pay = D x (worked - OT minutes)/60 + OT rate x OT
+  // minutes/60 + Tips, from the hidden exact-minutes columns P / Q - the
+  // shown 2-decimal hours (0.02 on Nov 25) no longer price the day, so the
+  // file = the screen (was $288.30 vs the screen's exact minutes).
+  const pay = (r) => Math.round((rate * (num(r, 16) - num(r, 17)) / 60 + 22.5 * num(r, 17) / 60 + num(r, 10)) * 100) / 100;
   assert.equal(pay(9), 288);
-  assert.equal(Math.round((pay(8) + pay(9)) * 100) / 100, 288.3);
-  assert.equal(sheet.getCell(9, 11).value.formula, "D9*G9+N9*H9+J9");
+  const screen = rows.filter((x) => x.kind !== "total").reduce((sum, x) => sum + (x.pay ?? 0), 0);
+  assert.equal(Math.round((pay(8) + pay(9)) * 100), Math.round(screen * 100));
+  assert.equal(sheet.getCell(9, 11).value.formula, "D9*(P9-Q9)/60+N9*Q9/60+J9");
+  assert.ok(sheet.getColumn(16).hidden && sheet.getColumn(17).hidden);
 });
