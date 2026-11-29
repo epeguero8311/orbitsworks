@@ -56,6 +56,24 @@ export type ServerShiftOvertime = {
   workedMinutes?: number;
 };
 
+// Task 9 (A1): what Overview shows, for every site, as plain values
+// (functions/src/shiftReads.ts overviewFromEvents) - an Admin limited to
+// some sites never gets another site's raw clock events or site exits.
+export type OverviewActive = {
+  employeeId: string;
+  employeeName: string;
+  status: "working" | "break";
+  siteId: string | null;
+  siteName: string;
+  sinceMs: number;
+  workedMinutes: number;
+};
+export type OverviewSummary = {
+  active: OverviewActive[];
+  attendance: { dayKey: string; count: number }[];
+  exits: Record<string, unknown>[];
+};
+
 export type ShiftDataResult = {
   clockEvents: DocLike[];
   approvals: DocLike[];
@@ -64,6 +82,8 @@ export type ShiftDataResult = {
   overrideEvents: DocLike[];
   tipEdits: DocLike[];
   overtime: Record<string, ServerShiftOvertime>;
+  // Task 9: only on purpose "overview" for an Admin limited to some sites.
+  overview: OverviewSummary | null;
 };
 
 // { __ts: millis } (server) -> Timestamp, recursively.
@@ -102,6 +122,7 @@ export async function fetchShiftData(req: ShiftDataRequest): Promise<ShiftDataRe
     overrideEvents: toDocs(res.overrideEvents),
     tipEdits: toDocs(res.tipEdits),
     overtime: (res.overtime as Record<string, ServerShiftOvertime> | undefined) ?? {},
+    overview: (res.overview as OverviewSummary | undefined) ?? null,
   };
 }
 

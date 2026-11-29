@@ -646,3 +646,10 @@ Emilio, Nov 28, 2026 (after step 0): A1, B1, C1, D1, E1, F1, G1 (as TASK 9), H1,
   - C. Leave as is (cosmetic only).
 - DECIDED (Emilio, Nov 29): A - employees with no shift STARTING in the range are left out of Summary / Payroll everywhere. The open-shift Detail row work (decision A above) is CANCELLED.
 - Build order (Emilio, Nov 29), same branch, full suites + dev data check after each: Task 9 (A1 + text-only other-site alerts) -> E1 change -> Ethan fix A -> Task 10 (B). Ask Emilio before deciding anything new.
+
+## TASK 9 built (Nov 29) - decisions A1 + other-site alerts text-only (B1 for Analytics, B2 = TASK 11)
+- getShiftData "overview" for an Admin limited to some sites: full clock events / site exits of THEIR sites only + `overview` values for every site: clocked-in list (name, site, working/break, since, worked minutes), weekly attendance counts per company-time-zone day, site exits reduced to name / site / kind / times / break flag. No other site's raw records (emulator test: zero site-C records for a site-A admin).
+- Website: Overview builds the clocked-in list, worked hours, site counts and the weekly chart from those values (lib/overviewSummary.ts); "Left the job site" card from the reduced exits; Alerts: another site's alert is text only (no clock / profile photo, no face result) and its action buttons say "Not your site" (uses the alert's own siteId when the event isn't loaded). Owner / Full access / All-sites admins: unchanged (direct reads).
+
+## Follow-up: Time Tracking clock-in site list for restricted admins (found Nov 29, NOT built)
+- Time Tracking's "Record clock event" site dropdown (and the lookup's site filter) lists EVERY site for an Admin limited to some sites. The server already refuses a clock action on another site (adminClockAction, Task 4 D18), so this is UI only. Follow-up: list only their sites (+ Unassigned only with access) there, like the Reports picker. Ask Emilio before building.

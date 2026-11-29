@@ -338,16 +338,48 @@ test("getShiftData siteIds (Task 8 picker): only narrows, never past the caller'
   }
 });
 
-test("getShiftData overview: every site, but only the recent window (D13)", async () => {
+test("getShiftData overview (Task 9 A1): a restricted admin gets ZERO other-site records - Overview values only; all-sites admins unchanged (D13)", async () => {
   const u = await seed();
   const old = await read({ purpose: "overview", ...RANGE, want: { clockEvents: true } }, u.nothing);
   assert.equal(old.clockEvents.length, 0, "Nov 16 is outside the last 8 days of the real clock");
+  // Juan clocks in on site C now; a site-C exit today with location fields.
   await run("adminClockAction", { employeeId: "juan", action: "in", siteId: "siteC" }, u.owner);
-  const now = await read({ purpose: "overview", startMs: Date.now() - 86400000, endMs: Date.now() + 60000, want: { clockEvents: true } }, u.nothing);
-  // (Earlier tests' "now" punches can still be in the emulator.) Every site,
-  // and nothing older than the window.
-  assert.ok(now.clockEvents.some((e) => e.type === "in" && e.siteId === "siteC"));
-  assert.ok(now.clockEvents.every((e) => e.timestamp.__ts >= Date.now() - 8 * 86400000));
+  const nowMs = Date.now();
+  await company().collection("siteExits").doc("xC").set({
+    employeeId: "juan", employeeName: "Juan", siteId: "siteC", siteName: "Site C", clockInEventId: "none-in-window",
+    kind: "left", startMs: nowMs - 60000, endMs: null, onBreak: false, lat: 29.95, lng: -90.07, accuracyM: 12,
+  });
+  const win = { startMs: nowMs - 86400000, endMs: nowMs + 60000 };
+  try {
+    // Restricted to site A: not one site-C clock event or site exit record.
+    const r = await read({ purpose: "overview", ...win, want: { clockEvents: true, siteExits: true } }, u.restricted);
+    assert.ok(r.clockEvents.every((e) => e.siteId !== "siteC"), "no site-C clock events");
+    assert.equal(r.siteExits.length, 0, "no site-C site exit records");
+    // ...but Overview still counts every site, as plain values.
+    const juan = r.overview.active.find((a) => a.employeeId === "juan");
+    assert.ok(juan, "Juan (site C) is in the clocked-in list");
+    assert.deepEqual(Object.keys(juan).sort(), ["employeeId", "employeeName", "sinceMs", "siteId", "siteName", "status", "workedMinutes"]);
+    assert.equal(juan.siteId, "siteC");
+    assert.equal(juan.status, "working");
+    assert.ok(r.overview.attendance.some((a) => a.count >= 1));
+    const x = r.overview.exits.find((e) => e.id === "xC");
+    assert.ok(x, "the site-C exit is in the card's list");
+    assert.equal(x.lat, undefined, "no location on another site's exit");
+    assert.equal(x.accuracyM, undefined);
+    assert.equal(x.siteName, "Site C");
+    // No access yet: same - values only.
+    const n = await read({ purpose: "overview", ...win, want: { clockEvents: true } }, u.nothing);
+    assert.equal(n.clockEvents.length, 0);
+    assert.ok(n.overview.active.some((a) => a.employeeId === "juan"));
+    // All-sites admin: full records as before, no summary.
+    const all = await read({ purpose: "overview", ...win, want: { clockEvents: true, siteExits: true } }, u.plain);
+    assert.ok(all.clockEvents.some((e) => e.type === "in" && e.siteId === "siteC"));
+    assert.ok(all.siteExits.some((e) => e.id === "xC" && e.lat === 29.95));
+    assert.equal(all.overview, undefined);
+    assert.ok(all.clockEvents.every((e) => e.timestamp.__ts >= Date.now() - 8 * 86400000), "nothing older than the window");
+  } finally {
+    await company().collection("siteExits").doc("xC").delete();
+  }
 });
 
 test("getShiftData: re-approve 'OT changed' + weekly hours count every site for a restricted admin (gaps 1-2)", async () => {

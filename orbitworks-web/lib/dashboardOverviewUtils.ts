@@ -57,6 +57,10 @@ export type AlertItem = {
   label: string;
   detail: string;
   employeeId: string;
+  // Task 9: the site the alert is about (alert doc siteId) - lets "Not your
+  // site" work when the event itself isn't loaded (another site's event is
+  // never sent to an Admin limited to some sites).
+  siteId?: string | null;
   event?: ClockEvent;
   // Set for server-generated alerts (useServerAlerts.ts). clockedInOutsideGeofence/
   // siteMismatch are both about a specific past clock-in, not an

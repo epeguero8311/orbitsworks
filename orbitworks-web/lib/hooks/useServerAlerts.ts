@@ -54,6 +54,7 @@ export function useServerAlerts() {
             label: data.employeeName ?? data.siteName ?? "All Sites",
             detail: data.message,
             employeeId: data.employeeId ?? "",
+            siteId: data.siteId ?? null,
             eventId: data.eventId,
             // employeeUpdated's severity is per-instance (set by
             // createEmployeeUpdatedAlert), not the fixed ALERT_SEVERITY[type]

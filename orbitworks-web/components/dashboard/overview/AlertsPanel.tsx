@@ -22,6 +22,7 @@ import {
   toDatetimeLocalValue,
 } from "@/lib/dashboardOverviewUtils";
 import { toastIfPermissionDenied } from "@/lib/permissionErrors";
+import { OVERVIEW_ONLY_PREFIX } from "@/lib/overviewSummary";
 
 const SEVERITY_DOT_CLASSES: Record<AlertSeverity, string> = {
   urgent: "bg-red-500",
@@ -119,10 +120,17 @@ export default function AlertsPanel({
   // Task 4 (rule 4 / D18): every admin sees every alert, but the clock
   // actions need Approve hours and the shift's site (the server checks too).
   const shiftActionTypes = new Set(["breakTooLong", "maxHours", "missedClockOut", "clockedInOutsideGeofence", "faceMismatch", "faceNoFace"]);
+  // Task 9: another site's alert (for an Admin limited to some sites) is
+  // text only - its event isn't sent to them, so no photos / face details.
+  function otherSite(alert: AlertItem): boolean {
+    if (adminAccess.allSites) return false;
+    if (alert.event) return !adminAccess.canSite(alert.event.siteId) || alert.event.id.startsWith(OVERVIEW_ONLY_PREFIX);
+    return alert.siteId !== undefined && !adminAccess.canSite(alert.siteId);
+  }
   function actionBlocked(alert: AlertItem): string | null {
     if (!shiftActionTypes.has(alert.alertType)) return null;
     if (!adminAccess.can("approveHours")) return "You don't have the Approve hours permission";
-    if (alert.event && !adminAccess.canSite(alert.event.siteId)) return "Not your site";
+    if (otherSite(alert)) return "Not your site";
     return null;
   }
 
@@ -296,7 +304,7 @@ export default function AlertsPanel({
                     <p className="text-xs text-gray-600">{alert.detail}</p>
 
                     {(alert.alertType === "faceMismatch" || alert.alertType === "faceNoFace") &&
-                      alert.event && (
+                      alert.event && !otherSite(alert) && (
                         <div className="mt-3 grid max-w-xs grid-cols-2 gap-2">
                           <div>
                             <p className="mb-1 text-center text-xs text-gray-500">Clock photo</p>

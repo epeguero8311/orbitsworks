@@ -21,6 +21,7 @@ import { ClockEvent } from "@/lib/types";
 import { deriveStatus, getAccumulatedWorkedMs } from "@/lib/clockStatus";
 import { DayAttendance, effectiveDate } from "@/lib/dashboardOverviewUtils";
 import { STATUS_WINDOW_MS, mergeEvents, useOpenSessionBackfill } from "@/lib/hooks/useOpenSessionBackfill";
+import { activeAsEvents, attendanceForDays } from "@/lib/overviewSummary";
 
 const DISPLAY_LIMIT = 8;
 
@@ -44,7 +45,10 @@ export function useDashboardStatus() {
   // Task 4 (D13): Overview isn't filtered by site. A restricted admin can't
   // read clock events directly, so theirs comes from the server ("overview":
   // every site, last 8 days), refreshed every 30 s.
-  const { serverReads } = useAdminAccess();
+  const { serverReads, canSite } = useAdminAccess();
+  // Task 9 (A1): a restricted admin's worked time per clocked-in employee,
+  // from the server (every site) - their own-site events alone can't give it.
+  const [serverWorkedMs, setServerWorkedMs] = useState<Map<string, number> | null>(null);
 
   function dismissDeactivatedBackfill(key: string) {
     setDeactivatedBackfills((prev) => prev.filter((b) => b.key !== key));
@@ -58,9 +62,21 @@ export function useDashboardStatus() {
         fetchShiftData({ purpose: "overview", startMs: Date.now() - 8 * 86400000, endMs: Date.now() + 60000, want: { clockEvents: true } })
           .then((res) => {
             if (cancelled) return;
+            // Task 9 (A1): full events of their own sites only; someone
+            // clocked in on another site comes as a plain entry (name, site,
+            // status, time) from the server's Overview values.
+            const own = res.clockEvents.map((d) => ({ id: d.id, ...(d.data() as Omit<ClockEvent, "id">) }));
+            const others = res.overview
+              ? (activeAsEvents(
+                  res.overview.active.filter((a) => !canSite(a.siteId)),
+                  (ms) => Timestamp.fromMillis(ms)
+                ) as unknown as ClockEvent[])
+              : [];
+            setServerWorkedMs(
+              res.overview ? new Map(res.overview.active.map((a) => [a.employeeId, a.workedMinutes * 60 * 1000])) : null
+            );
             setWindowEvents(
-              res.clockEvents
-                .map((d) => ({ id: d.id, ...(d.data() as Omit<ClockEvent, "id">) }))
+              [...own, ...others]
                 // The server sends the whole 8-day window - no head-count
                 // cap here (it used to keep 200 events, so a big crew lost
                 // people from "clocked in").
@@ -110,7 +126,7 @@ export function useDashboardStatus() {
     );
 
     return unsubscribe;
-  }, [userData?.companyId, serverReads]);
+  }, [userData?.companyId, serverReads, canSite]);
 
   useEffect(() => {
     if (!userData?.companyId) return;
@@ -134,13 +150,20 @@ export function useDashboardStatus() {
           where("type", "==", "in"),
           orderBy("timestamp", "asc")
         );
-        const snapshot = serverReads
-          ? {
-              docs: (
-                await fetchShiftData({ purpose: "overview", startMs: sevenDaysAgo.getTime(), endMs: Date.now() + 60000, want: { clockEvents: true } })
-              ).clockEvents.filter((d) => d.data().type === "in"),
-            }
-          : await getDocs(q);
+        // Task 9 (A1): a restricted admin gets the counts per day from the
+        // server (every site), never the clock events themselves.
+        if (serverReads) {
+          const res = await fetchShiftData({ purpose: "overview", startMs: sevenDaysAgo.getTime(), endMs: Date.now() + 60000, want: { clockEvents: true } });
+          const days = Array.from({ length: 7 }, (_, i) => {
+            const d = new Date(sevenDaysAgo);
+            d.setDate(d.getDate() + i);
+            return d;
+          });
+          const counts = attendanceForDays(res.overview?.attendance ?? [], days);
+          setWeeklyAttendance(days.map((d, i) => ({ label: d.toLocaleDateString(undefined, { weekday: "short" }), count: counts[i] })));
+          return;
+        }
+        const snapshot = await getDocs(q);
 
         const dayBuckets = new Map<string, Set<string>>();
         const dayLabels: string[] = [];
@@ -221,6 +244,13 @@ export function useDashboardStatus() {
   const nowForShift = new Date();
   const workedMsByEmployee = new Map<string, number>();
   for (const event of currentlyActive) {
+    // Task 9: a restricted admin's worked time comes from the server (every
+    // site, at its last load); everyone else's from the events here.
+    const fromServer = serverWorkedMs?.get(event.employeeId);
+    if (serverReads && fromServer !== undefined) {
+      workedMsByEmployee.set(event.employeeId, fromServer);
+      continue;
+    }
     const employeeEvents = events.filter(
       (e) => e.employeeId === event.employeeId
     );

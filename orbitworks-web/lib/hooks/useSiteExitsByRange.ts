@@ -30,8 +30,10 @@ export function useSiteExitsByRange(companyId: string | undefined, startMs: numb
         fetchShiftData({ purpose: "overview", startMs, endMs, want: { siteExits: true } })
           .then((res) => {
             if (cancelled) return;
-            const exits = res.siteExits
-              .map((d) => ({ id: d.id, ...(d.data() as Omit<SiteExit, "id">) }))
+            // Task 9 (A1): every site's exits, reduced to what the card shows
+            // (name, site, time, kind) - never another site's full records.
+            const exits = (res.overview?.exits ?? [])
+              .map((x) => x as unknown as SiteExit)
               .sort((a, b) => b.startMs - a.startMs);
             setLoaded({ key: myKey, exits, error: "" });
           })

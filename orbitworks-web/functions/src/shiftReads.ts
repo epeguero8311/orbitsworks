@@ -4,7 +4,7 @@ import { z } from "zod";
 import { db } from "./shared";
 import { canAccessSite, hasAllSites, UNASSIGNED_SITE, type AdminAccess } from "./adminAccessModel";
 import { loadAdminCaller, requirePermission } from "./adminAccess";
-import type { MinimalClockEvent } from "./clockStatus";
+import { deriveStatus, getAccumulatedWorkedMs, type MinimalClockEvent } from "./clockStatus";
 import { computeOvertime, overtimeDayKey, overtimeWeekKey, type OvertimeShiftInput } from "./overtime";
 import { companyOvertimeSettings, shiftsFromClockEvents } from "./overtimeShifts";
 import { applyAutoBreak } from "./autoBreak";
@@ -25,7 +25,12 @@ import { applyAutoBreak } from "./autoBreak";
 //                 "shifts" (Time History Excel). Never every site for a
 //                 restricted admin.
 //  - "analytics": everything (rule 5) - needs Analytics.
-//  - "overview":  everything, last ~8 days only (rule 5 / D13).
+//  - "overview":  last ~8 days only (rule 5 / D13). Task 9 (A1): an Admin
+//                 limited to some sites gets full records of THEIR sites
+//                 only, plus `overview` - what Overview shows for every
+//                 site as plain values (clocked-in list, attendance counts,
+//                 site exits reduced to name / site / time) - never another
+//                 site's raw clock events or site exits.
 // siteIds (Task 8, "shifts" / "export" only): the Reports site picker's
 // selection (job site ids + "unassigned"). It can only NARROW what the
 // caller may see - a site outside their access never comes back, whatever
@@ -109,8 +114,11 @@ export const getShiftData = onCall(async (request) => {
   // Task 8: "shifts" and "export" are limited to the caller's sites (and
   // narrowed by siteIds); "analytics" / "overview" stay every site (rule 5,
   // D13 - TASK 9 reworks "overview").
-  const siteLimited = input.purpose === "shifts" || input.purpose === "export";
-  const picked = siteLimited && input.siteIds ? new Set(input.siteIds) : null;
+  const siteLimited = input.purpose === "shifts" || input.purpose === "export" || input.purpose === "overview";
+  const picked = siteLimited && input.purpose !== "overview" && input.siteIds ? new Set(input.siteIds) : null;
+  // Task 9: Overview numbers for every site, as plain values.
+  const overviewSummary = input.purpose === "overview" && !hasAllSites(caller.access);
+  const overview: OverviewSummary = { active: [], attendance: [], exits: [] };
   const seesAll = !siteLimited || (hasAllSites(caller.access) && !picked);
   const siteOk = (siteId: string | null | undefined): boolean =>
     canAccessSite(caller.access as AdminAccess, siteId) && (!picked || picked.has(siteId ? siteId : UNASSIGNED_SITE));
@@ -196,6 +204,7 @@ export const getShiftData = onCall(async (request) => {
       return seesAll || (!!clockInId && canSee(clockInId));
     });
     out.clockEvents = visible.map(docOut);
+    if (overviewSummary) Object.assign(overview, await overviewFromEvents(caller.companyId, inRange, sessionOf));
     visibleClockIns = [...new Set(visible.map((d) => sessionOf.get(d.id)).filter((v): v is string => !!v))];
   }
 
@@ -226,6 +235,7 @@ export const getShiftData = onCall(async (request) => {
     }
     await resolveSessionSites(docs.map((d) => String(d.data().clockInEventId ?? "")).filter(Boolean));
     out.siteExits = docs.filter((d) => canSee(d.data().clockInEventId as string | undefined, d.data().siteId as string | null)).map(docOut);
+    if (overviewSummary) overview.exits = docs.map(exitSummary);
   }
 
   // ---- shift notes (employee comments tie to a shift; site notes to a site) ----
@@ -276,8 +286,86 @@ export const getShiftData = onCall(async (request) => {
     out.overtime = await overtimeForShifts(caller.companyId, visibleClockIns, input.weekFromMs);
   }
 
+  if (overviewSummary) out.overview = overview;
   return out;
 });
+
+// ---- Task 9 (A1): Overview as plain values, every site ----
+export type OverviewActive = {
+  employeeId: string;
+  employeeName: string;
+  status: "working" | "break";
+  siteId: string | null;
+  siteName: string;
+  // Effective time of the employee's latest event (what Overview sorts by).
+  sinceMs: number;
+  // Current shift's worked time (breaks excluded), same rule as the website.
+  workedMinutes: number;
+};
+export type OverviewSummary = {
+  active: OverviewActive[];
+  // Company-time-zone day ("YYYY-MM-DD") -> distinct employees who clocked in.
+  attendance: { dayKey: string; count: number }[];
+  // Site exits, only what the Overview card shows.
+  exits: Record<string, unknown>[];
+};
+
+const EXIT_FIELDS = ["employeeId", "employeeName", "siteName", "kind", "startMs", "endMs", "endReason", "onBreak", "offReason"];
+function exitSummary(d: FirebaseFirestore.DocumentSnapshot): Record<string, unknown> {
+  const data = d.data() ?? {};
+  const out: Record<string, unknown> = { id: d.id };
+  for (const k of EXIT_FIELDS) if (k in data) out[k] = data[k];
+  return out;
+}
+
+async function overviewFromEvents(
+  companyId: string,
+  events: FirebaseFirestore.QueryDocumentSnapshot[],
+  sessionOf: Map<string, string | null>
+): Promise<Pick<OverviewSummary, "active" | "attendance">> {
+  const companyData = (await db.collection("companies").doc(companyId).get()).data() ?? {};
+  const timeZone = companyOvertimeSettings(companyData as Record<string, unknown>).timeZone;
+  const byId = new Map(events.map((d) => [d.id, d]));
+  const byEmployee = new Map<string, FirebaseFirestore.QueryDocumentSnapshot[]>();
+  const attendance = new Map<string, Set<string>>();
+  for (const d of events) {
+    const data = d.data();
+    const emp = String(data.employeeId ?? "");
+    if (!emp) continue;
+    const list = byEmployee.get(emp) ?? [];
+    list.push(d);
+    byEmployee.set(emp, list);
+    if (data.type === "in") {
+      const day = overtimeDayKey(effectiveMs(data), timeZone);
+      const set = attendance.get(day) ?? new Set<string>();
+      set.add(emp);
+      attendance.set(day, set);
+    }
+  }
+  const now = new Date();
+  const active: OverviewActive[] = [];
+  for (const [employeeId, list] of byEmployee) {
+    const latest = list.reduce((a, b) => (effectiveMs(b.data()) > effectiveMs(a.data()) ? b : a));
+    const status = deriveStatus(latest.data().type);
+    if (status === "out") continue;
+    const clockInId = sessionOf.get(latest.id) ?? null;
+    const site = (clockInId && byId.get(clockInId)?.data()) || latest.data();
+    const minimal = list.map((d) => ({ id: d.id, ...(d.data() as Omit<MinimalClockEvent, "id">) }));
+    active.push({
+      employeeId,
+      employeeName: String(latest.data().employeeName ?? ""),
+      status: status === "break" ? "break" : "working",
+      siteId: (site.siteId as string | null | undefined) ?? null,
+      siteName: String(site.siteName ?? ""),
+      sinceMs: effectiveMs(latest.data()),
+      workedMinutes: Math.round(getAccumulatedWorkedMs(minimal, now) / MINUTE_MS),
+    });
+  }
+  return {
+    active: active.sort((a, b) => b.sinceMs - a.sinceMs),
+    attendance: [...attendance.entries()].map(([dayKey, set]) => ({ dayKey, count: set.size })).sort((a, b) => (a.dayKey < b.dayKey ? -1 : 1)),
+  };
+}
 
 // Per visible clock-in (rule 2 / D3), computed from EVERY site's shifts of
 // that employee with the shared overtime function - only numbers come back,
