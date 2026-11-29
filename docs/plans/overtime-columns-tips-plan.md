@@ -264,7 +264,7 @@ Juan  Mon  Site C  2pm-11pm  -> Admin 1 does NOT see
 ```
 Admin 1 sees: Juan Mon, Site A 5h | Day total 14h | OT 6h (lands on another site's shift)
 ```
-3. Export payroll is its own permission. When allowed, the export shows EVERYTHING, no matter the site.
+3. ~~Export payroll is its own permission. When allowed, the export shows EVERYTHING, no matter the site.~~ REPLACED Nov 28, 2026 by TASK 8 (Reports job site picker): Export payroll still decides whether an admin can export at all, but the export is limited to the admin's allowed sites and is exactly the Reports view on screen (same dates + same selected sites).
 4. Alerts: every admin gets all alerts (not filtered by site).
 5. Analytics / Overview: NOT filtered by site. The Analytics permission controls who can open the Analytics tab.
 6. Creating employees: admins can assign employees to ANY site.
@@ -377,7 +377,7 @@ D10. Task 4: tip edits = "Edit pay rates & wages" + the admin's site access (not
 D1 (1A). Storage: users/{uid}.adminAccess = { level: "full" | "admin", sites: "all" | [siteIds..., "unassigned"], permissions: { approveHours, employees, editPay, exportPayroll, analytics, billing, settings, invites } } - server-written only (setAdminAccess). Custom claims carry a small fixed-size mirror for the rules: { lvl, allSites, perms } (no site list). Changes reach the browser through the RC1 roleChangedAt refresh.
 D2 (2A). Admins with every site (owner, Full access, Admin on "All sites") keep today's direct reads + live listeners. An Admin limited to some sites cannot read clockEvents / timesheetApprovals / tipEdits / siteExits / shiftNotes directly; their pages load through server calls filtered by the SHIFT's site (the clock-in's). Every write callable checks permission + shift site server-side. Rules enforce the permissions that are plain client writes: employees (employees), editPay (jobs + pay fields on employees), settings (company settings fields), invites (invites create). Billing: Stripe routes allow owner / Full access / Billing permission. Requirement: each page keeps ONE hook with the same output shape for both sources (live listeners vs server calls) - no duplicated components.
 D3 (3A). Restricted admins get each employee-day's full total + OT from the same server call (plain numbers, no other sites' shift details), computed with the server's shared overtime code.
-D4 (4A). getPayrollExportData(range), gated on Export payroll, returns the raw data the export uses today for ALL sites; the browser builds the files as now. Known limit: for an All-sites admin, Export payroll and Analytics are UI-only gates (they can already read every shift).
+D4 (4A). [Reports part REPLACED by TASK 8, Nov 28] getPayrollExportData(range), gated on Export payroll, returns the raw data the export uses today for ALL sites; the browser builds the files as now. Known limit: for an All-sites admin, Export payroll and Analytics are UI-only gates (they can already read every shift).
 D5 (5A). setAdminAccess is the only way to change level / sites / permissions: nobody touches the owner; only the owner grants/edits/removes Full access; Full access sets regular Admins only; nobody edits their own access. Same hierarchy checks in setEmployeeRole, setEmployeeActive, deleteEmployee, deactivateEmployeesBulk, deleteEmployeesBulk.
 D6 (6A). No migration: missing adminAccess = legacy admin = All sites + all permissions except Billing (D8). New job sites: picker after create adds the site to the chosen admins' lists (server); All-sites admins see it automatically.
 D7 (7A). setShiftTip requires Edit pay rates & wages + access to the shift's site (approval doc siteId), for every admin.
@@ -385,7 +385,7 @@ D8 (8.1A). Existing admins get every permission EXCEPT Billing (billing stays ow
 D9 (8.2A). New admins (invited later) start with no sites + no permissions until the owner / Full access sets them. Dashboard shows a clear "No access yet - ask the owner" state, not a broken page.
 D10 (8.3A). Time edits (Adjust time, reassign session, Add timestamp, delete session, assign site) = Approve hours.
 D11 (8.4A). Titles & Pay (title/rate create/edit) = Edit pay. Job site create/edit = Settings.
-D12 (8.5A). Reports for a restricted admin: on-screen tables show only their sites (with full day totals); the export download shows everything (Export payroll).
+D12 (8.5A). [REPLACED by TASK 8, Nov 28 - downloads = the on-screen view, their sites only] Reports for a restricted admin: on-screen tables show only their sites (with full day totals); the export download shows everything (Export payroll).
 D13 (8.6A). Overview stays unfiltered (rule 5): restricted admins get it from a server call too.
 D14 (8.7). Option 2A confirmed (restricted admins load Approve Hours, Reports, Time pages, Overview, Analytics from the server).
 D15 (G1 A). Rule changes only bite on an Admin limited to some sites; supervisor + employee rules and claims stay exactly as today (prod apps). Emulator tests prove the supervisor-app and employee-app reads/writes still pass. G1 sub A: a restricted admin who is ALSO a supervisor (employee isSupervisor) keeps supervisor-level reads (all sites, like any supervisor today); the server still limits their admin actions to their sites.
@@ -540,8 +540,59 @@ Things that could not be tested on dev for Task 2, and what each needs:
 - Type labels Supervisor App / Quick Link / Employee App / Auto clock-out: punches from the supervisor app (pin / supervisorPin / supervisorOverride), a temp clock-in link, the employee app, and an auto clock-out in one test company. Dev today: only Shipmate (Pro-dev) has employeeApp + autoClockOut events (no login on hand); nobody on dev has supervisor-app or tempLink punches.
 - Test company for the restricted-admin checks below (Nov 25): Security Test Co (functions/scripts/devSeedSecurity.js) - Site A + Site C, Worker A (site A) / Worker C (site C) with pending shifts Nov 23-24, restricted admin "Ada Restricted" (Site A only, every permission but Billing), existing-style admin "Lee Legacy" (no access fields), supervisor, Employee App login; logins in functions/scripts/.dev-seed-logins.local (passwords for all Security Test Co logins + the OT Test Co kiosk login changed Nov 26 - see that file). Realistic history (functions/scripts/devSeedSecurityHistory.js, Nov 26): 8 more employees, jobs Foreman $24 (OT $36) / Operator $26, device "Gate iPad", 123 shifts Nov 9-25 on both sites (breaks, Saturdays, a split day, two 11 h days), approved before Nov 23 (11 with tips), pending after, Tom Nguyen + Maria Lopez clocked in on Nov 26 (Clocked In badge), 4 shift notes. The live server-side checks already pass (functions/scripts/devLiveSecurityChecks.mjs, 81/81) - what's left is the browser view. Re-run that script + liveClientsCompat right before prod.
 - Admin Permissions (Task 4) D23: restricted admin (site A) - approve a site-A shift with OT, then edit an earlier site-C shift of the same week so its OT moves -> the re-approve warning shows on the site-A row; Overtime warning fires on the week's all-sites hours (site C hours count); upgrade / billing links: owner + Full access + Billing permission see links, an admin without Billing sees "Ask your account owner to upgrade" (PRO pills not clickable) on Sites, Devices, Analytics, Job site report, Crew Access, past-due banner, upgrade toast.
-- Admin Permissions (Task 4), browser checks on dev: ALERT ACTIONS + Time page clock in/out/break for ALL admins (path changed for existing customers - now the adminClockAction server call); a restricted admin (sites A only) on Approve Hours / Reports (screen = their sites + "All sites that day" line, downloads = every site with Export payroll) / Time / Overview (unfiltered) / Analytics; Permissions modal (owner vs Full access vs Admin; Full access read-only to a Full access admin); Make admin opens the modal; "No access yet" page; new job site picker + a restricted creator gets their new site; nav hides Analytics / Billing / Settings without the permission; billing for a Full access admin.
+- Admin Permissions (Task 4), browser checks on dev: ALERT ACTIONS + Time page clock in/out/break for ALL admins (path changed for existing customers - now the adminClockAction server call); a restricted admin (sites A only) on Approve Hours / Reports (screen = their sites + "All sites that day" line, downloads = the screen view, their sites only - see TASK 8; was "every site with Export payroll" before Task 8) / Time / Overview (unfiltered) / Analytics; Permissions modal (owner vs Full access vs Admin; Full access read-only to a Full access admin); Make admin opens the modal; "No access yet" page; new job site picker + a restricted creator gets their new site; nav hides Analytics / Billing / Settings without the permission; billing for a Full access admin.
 - Tips (Task 3), browser checks on dev (OT Test Co, Tips ON): Session review Tips field save/edit before AND after approval (status, job, frozen OT unchanged), "Last edited by" + (i) history order, $0 / 2 decimals / $1,000.01 refused; Columns modal Tips greyed while Tips OFF; Reports + Payroll CSV/Excel + Full Report + Time History show Tips before Est. Pay with OT ON and OFF; Tips OFF hides the field + every Tips column and Est. Pay drops back to wages (saved tips come back when ON); a pending shift's tip stays out of Reports until approved; supervisor never sees tips.
 - Device names: supervisor-app punches from a NAMED device (Settings > Devices) and from an unnamed one ("Unnamed device"); employee-app punches show "Employee's phone".
 - RESOLVED Nov 25 (was MUST EXPLAIN BEFORE PROD) - live-clients compat test: the 2 failures ("website admin/owner: jobs, job sites, subcontractors") came from Task 4 rule D17 requiring createdByUid on a new job site, which the live prod website never sends. Fix: required only for a restricted admin (they only exist after the new website ships); owner / Full access / all-sites admins may leave it out, and fillJobSiteCreator (new trigger, onDocumentCreatedWithAuthContext) fills it from the writer's uid - checked on dev with a real login (created without it -> filled with the creator). Compat 14/14. At prod release deploy fillJobSiteCreator together with the rules. Still re-run liveClientsCompat against the final rules right before prod.
 - Kiosk (Task 5) on an iPad, dev build 32 (1.1.6): docs/plans/kiosk-ipad-test-list.md (seed: functions/scripts/devSeedKiosk.js, logins in functions/scripts/.dev-seed-logins.local). K21 decided: flag, don't block.
+
+---
+
+## TASK 8 - Reports job site picker (planned Nov 28, 2026 - decisions made, building on feature/reports-site-picker)
+
+Goal: the Reports page gets a job site picker. It decides what the admin SEES on Reports, and every Reports download is exactly that view (same date range + same selected sites). REPLACES Task 4 rule 3 / D4 (Reports part) / D12.
+
+### Requirements (Emilio, Nov 28)
+1. Multi-select job site picker right next to End date (date range row).
+2. Picker controls the on-screen Reports; the Excel/CSV export is always exactly the current view (same dates + same sites).
+3. Picker lists ONLY the options the signed-in admin has access to. "Unassigned" (shifts with no job site) is an option like a site and only appears if the admin's access includes Unassigned. Options they can't access never appear.
+4. Default = all of their allowed options checked.
+   - Company A, B, C + Unassigned:
+     - Owner / Full access / "All sites" admin -> A, B, C, Unassigned, all checked
+     - Admin allowed A + B -> A, B, both checked
+     - Admin allowed A + B + Unassigned -> A, B, Unassigned, all checked
+5. Access to only ONE option: no picker, a plain "Site: A" label instead.
+6. Export payroll still decides whether they can export at all; the export is limited to their allowed sites / current selection (replaces rule 3).
+7. Overtime still from the employee's FULL day/week across all sites (Task 4 rule 2 + shared lib/overtime.ts); only the selected sites' rows show. Example: Juan Mon 5h Site A + 9h Site C, daily OT after 8 -> Site A view = A row 5h, OT 0 (the 6h OT is on the C shift).
+8. Job sites only. No new subcontractor/Company picker (the existing Company filter stays as is).
+9. Enforced on the server/rules, not just the UI: no other sites' data (or Unassigned without access) can reach Reports or the export by changing the selection client-side.
+
+### Step 0 findings (Nov 28)
+- Site of a shift = the clock-in's siteId (approval doc siteId first on the server; assignSessionSite writes both, so they agree). No site = Unassigned (UNASSIGNED_SITE "unassigned" in the admin's list; canAccessSite in lib/adminAccess.ts + functions/src/adminAccessModel.ts).
+- Owner / Full access / All-sites admins read Firestore directly (rules allow it); an Admin limited to some sites reads through getShiftData (functions/src/shiftReads.ts): purpose "shifts" = their sites only + per-shift OT and full day totals from every site (overtimeForShifts); purpose "export" = EVERY site (needs Export payroll) - this is the rule-3 hole to close.
+- Reports today: lib/hooks/useReports.ts computeReport (source direct / shifts / export) -> lib/reportComputations.ts + lib/reportOvertime.ts; ReportsPageView.tsx loads a SECOND all-sites data set for a restricted admin's downloads (loadExportData, purpose "export"); downloads built in the browser (ExportMenu.tsx, lib/reportExcelUtils.ts / reportExcelSheets.ts, reportUtils toTimesheetsCsv).
+- Other "export" callers: Time History Excel (lib/hooks/useEmployeeTimesheet.ts uses purpose "export" when the admin has Export payroll -> every site).
+- Known gaps found: (1) Overtime ON + Automatic Break once per day: a filtered view re-runs computeOvertime on its own subset of shifts, so the day's auto break (and so worked minutes) can land differently from the full-day run - already true for restricted admins today. (2) The downloads use the live Start/End date inputs for titles/file names while the data is from the last run (dates can be edited without Refresh). (3) getShiftData purpose "overview" returns every site's full clock events (last ~8 days) to ANY restricted admin, and "analytics" returns every site with the Analytics permission (rule 5 / D13 - pre-existing, by design, but it means other sites' shift details are reachable outside Reports).
+
+### Decisions
+Emilio, Nov 28, 2026 (after step 0): A1, B1, C1, D1, E1, F1, G1 (as TASK 9), H1, I.
+- A1. Changing the site selection re-runs the report straight away (like the Company filter).
+- B1. The picker lists active AND inactive sites the admin can access (inactive marked). Every option checked = no site filter at all (shifts on deleted sites included).
+- C1. Time History Excel is limited to the admin's allowed sites too (no picker there): getShiftData purpose "export" = the caller's sites only. OT on it still from every site (server per-shift numbers).
+- D1. Reports downloads are built from the data on screen; Export payroll shows/hides the Export button. The server already limits that data to the admin's sites (no second "export" load).
+- E1. The Employees sheet keeps every employee (employees are not site data, rule 6).
+- F1. "All sites that day" line shows whenever the view is narrowed (owner with fewer sites checked too), Overtime ON.
+- G1. getShiftData "overview" returning every site's full clock events = TASK 9, built right after this task, ships to prod TOGETHER with Task 8.
+- H1. In this task: a narrowed view takes each shift's worked minutes (incl. its Automatic Break share) AND OT from the full-day/week run, so it always matches the unfiltered view's rows for those shifts.
+- I. Branch feature/reports-site-picker off main 5110310.
+- Also: the downloads take their dates (titles, file names, data) from the LAST RUN, not the live date inputs.
+- Build order: types -> validator -> server (getShiftData siteIds + export purpose fix + workedMinutes per shift) -> hooks -> components -> page. Dev only, no prod deploy.
+- Unit tests: Juan (Site A view = 5h, OT 0; the 6h OT stays on the C shift) + Automatic Break with Overtime ON where the narrowed view matches the full-day run.
+
+---
+
+## TASK 9 - Overview server read: no other sites' clock events (planned Nov 28, 2026 - NEXT after Task 8, ships to prod WITH Task 8)
+- Today getShiftData purpose "overview" returns every site's FULL clock events (last ~8 days) to ANY restricted admin, no permission needed (D13 = Overview unfiltered).
+- Change: the server returns only what Overview shows (counts / clocked-in list / the numbers it needs), not raw clock event docs of other sites. Rule 5 (Overview not filtered by site) stays as far as the numbers go.
+- Also review "analytics" (every site with the Analytics permission, rule 5) - by design, confirm with Emilio whether it should return aggregates only.
+- Step 0 first (what Overview / Analytics read), decisions from Emilio, then build.
