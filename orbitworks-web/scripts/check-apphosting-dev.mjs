@@ -48,8 +48,15 @@ check("No empty values (App Hosting rejects value: \"\")", empty.length === 0, e
 const missing = [...prod.vars.keys()].filter((k) => !dev.vars.has(k));
 check(`Every apphosting.yaml variable redefined for dev (${prod.vars.size})`, missing.length === 0, missing.join(", "));
 
+// Keys whose dev value may equal prod. Only feature flags that are ON in both
+// on purpose belong here - never an ID, URL or key.
+//  - NEXT_PUBLIC_KIOSK_ENABLED: Kiosk is "true" on dev (Task 5) and on prod
+//    since 11/27 (c3c0e43); same value is correct, not a leaked prod value.
+const MAY_EQUAL_PROD = new Set(["NEXT_PUBLIC_KIOSK_ENABLED"]);
 const prodValues = new Set([...prod.vars.values()].map((v) => v.value).filter(Boolean));
-const reused = [...dev.vars.values()].filter((v) => v.value && prodValues.has(v.value)).map((v) => v.name);
+const reused = [...dev.vars.values()]
+  .filter((v) => v.value && !MAY_EQUAL_PROD.has(v.name) && prodValues.has(v.value))
+  .map((v) => v.name);
 check("No dev value equals a prod value", reused.length === 0, reused.join(", "));
 
 const marked = [...dev.vars.values()].filter((v) => v.value && PROD_MARKERS.some((m) => v.value.includes(m))).map((v) => v.name);
