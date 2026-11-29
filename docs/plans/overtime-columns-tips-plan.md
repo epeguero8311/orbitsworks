@@ -620,6 +620,7 @@ Emilio, Nov 28, 2026 (after step 0): A1, B1, C1, D1, E1, F1, G1 (as TASK 9), H1,
   - C. Write pay as a fixed value (no formula). Exact, but picking a Job in Excel no longer recalculates pay (breaks the Excel Job dropdown, decision 6).
   - D. Make the screen / CSV price the rounded hours instead. Everything agrees, but pay is no longer from the real minutes (cents off from the true wage).
 - Test: unit test on a day like 7h 3m at $17 (screen = Excel to the cent), OT ON + OFF, tips; re-check Crescent Krewe on dev.
+- DECIDED (Emilio, Nov 28): B - hidden exact-minutes columns drive pay, shown hours unchanged. Build AFTER the Task 8 screen checks + Task 9, same branch (feature/reports-site-picker). Tests: 7h 3m at $17, OT ON + OFF, tips, and Miguel Santos on Crescent Krewe (Nov 23-28, Pier 424 unchecked) = $459.57 on screen AND in Excel.
 
 ## TASK 11 - Analytics totals only (Task 9 decision B2, follow-up)
 - getShiftData purpose "analytics" still sends every site's clock events + approvals to an admin with the Analytics permission (rule 5, kept for now = B1). Follow-up: the server computes the Analytics numbers and sends totals only (no other-site records). Step 0 first.
