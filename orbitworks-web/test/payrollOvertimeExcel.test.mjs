@@ -96,7 +96,7 @@ test("Payroll Hours (OT ON): headers, OT column, single-day dropdown, locked spl
   assert.equal(sheet.getCell(single, 9).value, 10);
   assert.equal(sheet.getCell(single, 7).value.formula, `I${single}-H${single}`);
   assert.match(sheet.getCell(single, 13).value.formula, /VLOOKUP\(C\d+,JobsTable,3,FALSE\)/);
-  assert.equal(sheet.getCell(single, 10).value.formula, `D${single}*G${single}+M${single}*H${single}`);
+  assert.equal(sheet.getCell(single, 10).value.formula, `D${single}*(O${single}-P${single})/60+M${single}*P${single}/60`);
 
   // 2-job day (Nov 12): locked job rows with plain values + Day total.
   const lab = single + 1;
@@ -173,7 +173,7 @@ test("Time History (OT ON): Overtime column, OT-aware pay formula, weekly OT sum
   assert.equal(sheet.getCell(r, 10).value, 2);
   assert.equal(sheet.getCell(r, 9).value.formula, `K${r}-J${r}`);
   assert.equal(sheet.getCell(r, 11).value.formula, `G${r}-H${r}`);
-  assert.equal(sheet.getCell(r, 12).value.formula, `D${r}*I${r}+Q${r}*J${r}`);
+  assert.equal(sheet.getCell(r, 12).value.formula, `D${r}*(S${r}-T${r})+Q${r}*T${r}`);
   assert.match(sheet.getCell(r, 17).value.formula, /VLOOKUP\(C\d+,JobsTable,3,FALSE\)/);
   const buf = await wb.xlsx.writeBuffer();
   assert.ok(buf.byteLength > 1000);
@@ -215,7 +215,7 @@ test("Overtime OFF Excel: same layout as before, only the hours labels changed (
   assert.deepEqual([5, 6, 7, 8].map((c) => sheet.getCell(header, c).value), ["Shift Hours", "Break", "Total Worked", "Estimated Pay (Excluding Break)"]);
   const r = header + 1;
   assert.equal(sheet.getCell(r, 7).value, 9.5); // same number as before
-  assert.equal(sheet.getCell(r, 8).value.formula, `D${r}*G${r}`); // same formula as before
+  assert.equal(sheet.getCell(r, 8).value.formula, `D${r}*K${r}/60`); // Task 10 (B): exact minutes in hidden K
   assert.equal(sheet.getCell(2, 3).note, "Unpaid break");
   assert.deepEqual((await import("../lib/xlsxIgnoredErrors.ts")).ignoredFormulaErrorsOf(wb), []);
 });

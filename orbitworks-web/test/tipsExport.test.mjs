@@ -143,7 +143,7 @@ test("Payroll Hours Excel (OT ON) + Tips: Tips column before Est. Pay, Est. Pay 
   assert.equal(sheet.getCell(total, 3).value, "Day total");
   assert.equal(sheet.getCell(fore, 10).value, 45);
   assert.equal(sheet.getCell(lab, 10).value, 0);
-  assert.equal(sheet.getCell(fore, 11).value.formula, `D${fore}*G${fore}+N${fore}*H${fore}+J${fore}`);
+  assert.equal(sheet.getCell(fore, 11).value.formula, `D${fore}*(P${fore}-Q${fore})/60+N${fore}*Q${fore}/60+J${fore}`);
   const estPay = (r) =>
     cellNum(sheet, r, 4) * (cellNum(sheet, r, 9) - cellNum(sheet, r, 8)) + cellNum(sheet, r, 14) * cellNum(sheet, r, 8) + cellNum(sheet, r, 10);
   assert.equal(money(estPay(lab)), 75);
@@ -161,7 +161,7 @@ test("Payroll Hours Excel (OT ON) with Tips OFF is unchanged", () => {
   addPayrollSheetWithOvertime(wb, SUMMARY, JOB_LIST, juanRows(new Map()), 1.5, 0, "Acme", "2026-11-09", "2026-11-15");
   const sheet = wb.getWorksheet("Payroll Hours");
   assert.equal(sheet.getCell(2, 10).value, "Estimated Pay (Excluding Break)");
-  assert.equal(sheet.getCell(9, 10).value.formula, "D9*G9+M9*H9");
+  assert.equal(sheet.getCell(9, 10).value.formula, "D9*(O9-P9)/60+M9*P9/60");
 });
 
 test("Payroll Hours Excel (OT OFF) + Tips: H Tips, I Est. Pay = D*G + H, summary SUMIFs", () => {
@@ -177,7 +177,7 @@ test("Payroll Hours Excel (OT OFF) + Tips: H Tips, I Est. Pay = D*G + H, summary
   assert.ok(sheet.getColumn(11).hidden);
   const r = dailyHeader + 1;
   assert.equal(sheet.getCell(r, 8).value, 45);
-  assert.equal(sheet.getCell(r, 9).value.formula, `D${r}*G${r}+H${r}`);
+  assert.equal(sheet.getCell(r, 9).value.formula, `D${r}*L${r}/60+H${r}`);
   assert.match(sheet.getCell(r, 4).value.formula, new RegExp(`K${r}`));
   assert.equal(sheet.getCell(3, 8).value.formula, `SUMIF(A${r}:A${r},A3,H${r}:H${r})`);
   assert.equal(sheet.getCell(3, 9).value.formula, `SUMIF(A${r}:A${r},A3,I${r}:I${r})`);
@@ -187,7 +187,7 @@ test("Payroll Hours Excel (OT OFF) + Tips: H Tips, I Est. Pay = D*G + H, summary
   addPayrollSheet(wb2, SUMMARY, JOB_LIST, dayRows, 0, "Acme", "2026-11-09", "2026-11-15");
   const s2 = wb2.getWorksheet("Payroll Hours");
   assert.equal(s2.getCell(2, 8).value, "Estimated Pay (Excluding Break)");
-  assert.equal(s2.getCell(r, 8).value.formula, `D${r}*G${r}`);
+  assert.equal(s2.getCell(r, 8).value.formula, `D${r}*K${r}/60`);
   assert.ok(s2.getColumn(10).hidden);
 });
 
@@ -244,7 +244,7 @@ test("Time History (OT OFF) + Tips: Est. Pay adds tips; the OT premium is worked
   assert.deepEqual([10, 11, 12, 13].map((c) => sheet.getCell(dailyHeader, c).value), ["Tips", "Estimated Pay (Excluding Break)", "Notes", "Adjusted"]);
   const r = dailyHeader + 1;
   assert.equal(sheet.getCell(r, 10).value, 45);
-  assert.equal(sheet.getCell(r, 11).value.formula, `D${r}*I${r}+J${r}`);
+  assert.equal(sheet.getCell(r, 11).value.formula, `D${r}*P${r}+J${r}`);
   assert.equal(sheet.getCell(r, 15).value, "Nov 9"); // Week Of helper moved to O
   assert.ok(sheet.getColumn(14).hidden && sheet.getColumn(15).hidden);
   assert.equal(sheet.getCell(3, 5).value.formula, `SUMIF(O${r}:O${r},A3,J${r}:J${r})`);
@@ -255,7 +255,7 @@ test("Time History (OT OFF) + Tips: Est. Pay adds tips; the OT premium is worked
   addEmployeeHistorySheet(wb2, "Juan", 15, "laborer", JOB_LIST, [HISTORY_ROW], [{ weekLabel: "Nov 9", hours: 5 }], 40, "2026-11-09", "2026-11-15");
   const s2 = wb2.getWorksheet("Time History");
   assert.equal(s2.getCell(2, 5).value, "Estimated Pay (Excluding Break)");
-  assert.equal(s2.getCell(r, 10).value.formula, `D${r}*I${r}`);
+  assert.equal(s2.getCell(r, 10).value.formula, `D${r}*O${r}`);
   assert.equal(s2.getCell(r, 14).value, "Nov 9");
 });
 
@@ -269,7 +269,7 @@ test("Time History (OT ON) + Tips: L Tips, M Est. Pay = D*I + Q*J + L (hidden he
   const r = dailyHeader + 1;
   assert.equal(sheet.getCell(dailyHeader, 12).value, "Tips");
   assert.equal(sheet.getCell(r, 12).value, 45);
-  assert.equal(sheet.getCell(r, 13).value.formula, `D${r}*I${r}+R${r}*J${r}+L${r}`);
+  assert.equal(sheet.getCell(r, 13).value.formula, `D${r}*(T${r}-U${r})+R${r}*U${r}+L${r}`);
   assert.equal(sheet.getCell(r, 17).value, "Nov 9");
   for (const c of [16, 17, 18, 19]) assert.ok(sheet.getColumn(c).hidden, `col ${c} hidden`);
   assert.equal(sheet.getCell(3, 8).value.formula, `SUMIF(Q${r}:Q${r},A3,M${r}:M${r})`);

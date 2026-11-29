@@ -62,6 +62,9 @@ export type PayrollDayRow = {
   hours: number;
   breakHours: number;
   workedHours: number;
+  // Task 10 (B): the day's whole worked minutes (what the screen prices) -
+  // a hidden column drives Est. Pay so Excel = the screen to the cent.
+  workedMinutes: number;
   defaultRate: number | null;
   defaultJobName: string | null;
   subcontractorName: string | null;
@@ -119,6 +122,7 @@ export function buildDayRows(
       hours: shown.shift,
       breakHours: shown.brk,
       workedHours: shown.worked,
+      workedMinutes,
       defaultRate: rateById.get(employeeId) ?? null,
       defaultJobName,
       subcontractorName: companyById.get(employeeId) ?? null,
@@ -187,6 +191,8 @@ export function addPayrollSheet(
   const PAY = 8 + T;
   const COMPANY = 9 + T;
   const DEFAULT_RATE = 10 + T;
+  // Task 10 (B): hidden exact worked minutes - Est. Pay = rate x minutes/60.
+  const WORKED_MIN = 11 + T;
   const L = colLetter;
 
   sheet.columns = [
@@ -201,6 +207,7 @@ export function addPayrollSheet(
     { width: 34 }, // Estimated Pay (Excluding Break) - full header shows
     { width: 22 },
     { width: 12 },
+    { width: 12 }, // Worked Minutes (hidden, Task 10)
   ];
 
   addTitleRow(sheet, `Payroll Hours: ${rangeLabel}`, COMPANY);
@@ -281,6 +288,8 @@ export function addPayrollSheet(
   styleHeaderRow(dailyHeader);
   addHoursHeaderNotes(dailyHeader, { shift: 5, break: 6, worked: 7 });
   sheet.getColumn(DEFAULT_RATE).hidden = true;
+  dailyHeader.getCell(WORKED_MIN).value = "Worked Minutes";
+  sheet.getColumn(WORKED_MIN).hidden = true;
 
   const sortedDayRows = sortByCompanyThen(
     dayRows,
@@ -343,7 +352,11 @@ export function addPayrollSheet(
       row.getCell(TIPS).value = Number((d.tips ?? 0).toFixed(2));
       row.getCell(TIPS).numFmt = '"$"#,##0.00';
     }
-    row.getCell(PAY).value = { formula: showTips ? `D${r}*G${r}+${L(TIPS)}${r}` : `D${r}*G${r}` };
+    // Task 10 (B): priced from the exact minutes (hidden), not the shown
+    // 2-decimal hours - the same number as the Reports screen.
+    row.getCell(WORKED_MIN).value = d.workedMinutes;
+    const exactWorked = `${L(WORKED_MIN)}${r}/60`;
+    row.getCell(PAY).value = { formula: showTips ? `D${r}*${exactWorked}+${L(TIPS)}${r}` : `D${r}*${exactWorked}` };
     row.getCell(PAY).numFmt = '"$"#,##0.00';
 
     row.getCell(COMPANY).value = companyLabelFor(d.subcontractorName, companyName);
@@ -444,6 +457,8 @@ export function addEmployeeHistorySheet(
   const ADJUSTED = 12 + T;
   const DEFAULT_RATE = 13 + T;
   const WEEK_OF = 14 + T;
+  // Task 10 (B): hidden exact worked hours (not rounded) drive Est. Pay.
+  const WORKED_EXACT = 15 + T;
   const rangeLabel = formatDateRangeLabel(startDate, endDate);
 
   // Columns are shared by the weekly summary and daily breakdown blocks.
@@ -475,6 +490,7 @@ export function addEmployeeHistorySheet(
     { width: 11 }, // L Adjusted
     { width: 12 }, // M Default Rate (hidden)
     { width: 14 }, // N Week Of (hidden)
+    { width: 12 }, // Worked (exact, hidden - Task 10)
   ];
 
   const wrapHeaderRow = (row: any) => {
@@ -605,6 +621,7 @@ export function addEmployeeHistorySheet(
   // visible column between Break and Estimated Pay, so it stays shown.
   sheet.getColumn(DEFAULT_RATE).hidden = true; // Default Rate (helper)
   sheet.getColumn(WEEK_OF).hidden = true; // Week Of (helper)
+  sheet.getColumn(WORKED_EXACT).hidden = true; // exact worked hours (Task 10)
 
   const defaultJobName = defaultJobId
     ? jobs.find((j) => j.id === defaultJobId)?.name ?? null
@@ -646,7 +663,10 @@ export function addEmployeeHistorySheet(
       row.getCell(D_TIPS).value = Number((d.tips ?? 0).toFixed(2));
       row.getCell(D_TIPS).numFmt = '"$"#,##0.00';
     }
-    row.getCell(D_PAY).value = { formula: showTips ? `D${r}*I${r}+${L(D_TIPS)}${r}` : `D${r}*I${r}` };
+    // Task 10 (B): priced from the exact worked hours (hidden).
+    row.getCell(WORKED_EXACT).value = Math.max(0, d.hours - d.breakHours);
+    const exactWorked = `${L(WORKED_EXACT)}${r}`;
+    row.getCell(D_PAY).value = { formula: showTips ? `D${r}*${exactWorked}+${L(D_TIPS)}${r}` : `D${r}*${exactWorked}` };
     row.getCell(D_PAY).numFmt = '"$"#,##0.00';
     row.getCell(NOTES).value = d.note || "-";
     row.getCell(NOTES).alignment = { wrapText: true, vertical: "middle" };
@@ -760,6 +780,9 @@ export function addPayrollSheetWithOvertime(
   const DEFAULT_RATE = 12 + T;
   const OT_RATE = 13 + T;
   const DEFAULT_OT_RATE = 14 + T;
+  // Task 10 (B): hidden exact worked + OT minutes drive Est. Pay.
+  const WORKED_MIN = 15 + T;
+  const OT_MIN = 16 + T;
   const L = colLetter;
   const sheet = workbook.addWorksheet(SHEET_NAME);
   const rangeLabel = formatDateRangeLabel(startDate, endDate);
@@ -780,6 +803,8 @@ export function addPayrollSheetWithOvertime(
     { width: 12 }, // Default Rate
     { width: 12 }, // OT Rate
     { width: 12 }, // Default OT Rate
+    { width: 12 }, // Worked Minutes (hidden, Task 10)
+    { width: 12 }, // OT Minutes (hidden, Task 10)
   ];
 
   addTitleRow(sheet, `Payroll Hours: ${rangeLabel}`, COMPANY);
@@ -877,6 +902,10 @@ export function addPayrollSheetWithOvertime(
   sheet.getColumn(DEFAULT_RATE).hidden = true;
   sheet.getColumn(OT_RATE).hidden = true;
   sheet.getColumn(DEFAULT_OT_RATE).hidden = true;
+  dailyHeader.getCell(WORKED_MIN).value = "Worked Minutes";
+  dailyHeader.getCell(OT_MIN).value = "OT Minutes";
+  sheet.getColumn(WORKED_MIN).hidden = true;
+  sheet.getColumn(OT_MIN).hidden = true;
 
   const kindOrder: Record<OvertimeReportRow["kind"], number> = { single: 0, job: 0, total: 1 };
   const sortedRows = sortByCompanyThen(
@@ -972,8 +1001,13 @@ export function addPayrollSheetWithOvertime(
       row.getCell(OT_RATE).value = d.overtimeRate;
     }
     // Est. Pay = rate x Regular + OT rate x Overtime (+ Tips, Task 3).
+    // Task 10 (B): from the exact minutes (hidden), so Excel = the screen.
+    row.getCell(WORKED_MIN).value = d.workedMinutes;
+    row.getCell(OT_MIN).value = d.overtimeMinutes;
+    const wm = `${L(WORKED_MIN)}${r}`;
+    const om = `${L(OT_MIN)}${r}`;
     row.getCell(PAY).value = {
-      formula: `D${r}*G${r}+${L(OT_RATE)}${r}*H${r}${showTips ? `+${L(TIPS)}${r}` : ""}`,
+      formula: `D${r}*(${wm}-${om})/60+${L(OT_RATE)}${r}*${om}/60${showTips ? `+${L(TIPS)}${r}` : ""}`,
     };
     r += 1;
   });
@@ -1063,6 +1097,9 @@ export function addEmployeeHistorySheetWithOvertime(
   const WEEK_OF = 16 + T;
   const OT_RATE = 17 + T;
   const DEFAULT_OT_RATE = 18 + T;
+  // Task 10 (B): hidden exact worked + OT hours drive Est. Pay.
+  const WORKED_EXACT = 19 + T;
+  const OT_EXACT = 20 + T;
   const rangeLabel = formatDateRangeLabel(startDate, endDate);
 
   const longest = (values: (string | null | undefined)[]) =>
@@ -1092,6 +1129,8 @@ export function addEmployeeHistorySheetWithOvertime(
     { width: 14 }, // Week Of
     { width: 12 }, // OT Rate
     { width: 12 }, // Default OT Rate
+    { width: 12 }, // Worked (exact, hidden - Task 10)
+    { width: 12 }, // OT (exact, hidden - Task 10)
   ];
 
   const wrapHeaderRow = (row: Row) => {
@@ -1191,7 +1230,7 @@ export function addEmployeeHistorySheetWithOvertime(
   styleHeaderRow(dailyHeader);
   wrapHeaderRow(dailyHeader);
   addHoursHeaderNotes(dailyHeader, { shift: 7, break: 8, regular: 9, overtime: 10, worked: 11 });
-  for (const c of [DEFAULT_RATE, WEEK_OF, OT_RATE, DEFAULT_OT_RATE]) sheet.getColumn(c).hidden = true;
+  for (const c of [DEFAULT_RATE, WEEK_OF, OT_RATE, DEFAULT_OT_RATE, WORKED_EXACT, OT_EXACT]) sheet.getColumn(c).hidden = true;
 
   dayRows.forEach((d, idx) => {
     const r = dailyFirstDataRow + idx;
@@ -1246,8 +1285,13 @@ export function addEmployeeHistorySheetWithOvertime(
       row.getCell(D_TIPS).value = Number((d.tips ?? 0).toFixed(2));
       row.getCell(D_TIPS).numFmt = '"$"#,##0.00';
     }
+    // Task 10 (B): priced from the exact hours (hidden).
+    row.getCell(WORKED_EXACT).value = Math.max(0, d.hours - d.breakHours);
+    row.getCell(OT_EXACT).value = d.overtimeHours;
+    const we = `${L(WORKED_EXACT)}${r}`;
+    const oe = `${L(OT_EXACT)}${r}`;
     row.getCell(D_PAY).value = {
-      formula: `D${r}*I${r}+${L(OT_RATE)}${r}*J${r}${showTips ? `+${L(D_TIPS)}${r}` : ""}`,
+      formula: `D${r}*(${we}-${oe})+${L(OT_RATE)}${r}*${oe}${showTips ? `+${L(D_TIPS)}${r}` : ""}`,
     };
     row.getCell(D_PAY).numFmt = '"$"#,##0.00';
     row.getCell(NOTES).value = d.note || "-";
