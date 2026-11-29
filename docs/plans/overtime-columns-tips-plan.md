@@ -627,3 +627,15 @@ Emilio, Nov 28, 2026 (after step 0): A1, B1, C1, D1, E1, F1, G1 (as TASK 9), H1,
 
 ## Release gate (Emilio, Nov 28)
 - Tasks 8 + 9 are tested on dev only. NO prod deploy until Emilio's final review and testing.
+
+## Task 8 changes from dev testing (Nov 28, Crescent Krewe)
+- E1 CHANGED (Emilio): the Employees sheet (and any per-employee list in the downloads) = only employees with a shift in the CHECKED sites OR assigned to a checked site - no other site's staff / pay in the file. Queued after the screen checks, same branch (feature/reports-site-picker).
+- FIXED 2a45756: a restricted admin with every site checked (their default view) got "Couldn't generate the report" - the callable SDK sends an undefined siteIds as null and the schema refused it. Server: siteIds null = no narrowing; fetchShiftData drops undefined fields. getShiftData redeployed to dev.
+
+## Follow-up: open shift (no clock-out) in the downloads
+- Seen: Ethan Landry (Crescent Krewe, Nov 23-28) is in Summary / Payroll Hours (Open Sessions count) but has no Detail row, because Detail lists closed sessions only.
+- Question: should Detail show the open shift, flagged as missing clock-out (rule 10 - counted as 0, never assumed)?
+- Options (Claude's pick starred, Emilio decides):
+  - A.* Detail gets a row for each open shift: Clock In set, Clock Out blank, Hours 0, a "Missing clock-out" flag in the row (same rule as the screen's "Missing clock-out" column). Summary / Payroll unchanged.
+  - B. Keep Detail closed-only; add a short "Open shifts" sheet (employee, site, clock-in, how long open).
+  - C. Leave the files as they are; only add a note under Summary ("n open shifts not in Detail").
