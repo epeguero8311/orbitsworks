@@ -95,3 +95,30 @@ A new "Schedule" tab on the web dashboard. Admins plan who works where and when,
 12. Plan doc committed on scheduling-v1.
 
 Note: Approve Hours uses browser-local dates while Scheduling uses the company time zone - known difference, left alone for V1.
+
+## Progress
+- Step 0: done (1928708).
+- Step 1: done (55aa761) - Shift type, validator, converter, shifts rules, Scheduling permission; setAdminAccess treats a missing `scheduling` key as false. Dev config unblock: bbfc7fd. Rules + functions + website on orbitworks-dev-ew; checked on Crescent Krewe.
+- Step 2: done (ca151a2) - Add/Edit shift modal + temporary /dashboard/schedule list (Step 3 replaces it).
+
+## Testing rule (from 2026-11-29, after Step 2)
+- Test on localhost (`npm run dev` in orbitworks-web, uses .env.development.local + .env.local = orbitworks-dev-ew). Never `next build`/`next start` for testing: .env.production.local points at prod.
+- Do NOT run scripts\dev-site-deploy.ps1 after each step. The dev website gets ONE deploy at the end, before the final Crescent Krewe test.
+- Rules / functions changes still deploy to orbitworks-dev-ew only (never orbitworks-7ef59).
+
+## Step 2 decisions (Emilio, 2026-11-29)
+1. Schedule sidebar link: every admin + owner except "no access yet"; right after Approve Hours.
+2. Employee picker: active employees only, plus the shift's current one if inactive.
+3. Job site picker: active sites only, plus the current one if inactive.
+4. Job picker: all active titles + current if inactive, default = main job. No-title employee: default option "Custom rate ($X/h)"; picking a title shows the pay notice with that title's rate.
+5. Repeat: the shift's date is the first; ticked weekdays (week-start order, date's weekday pre-ticked) for 1-8 weeks counted from the date's week, only days on/after the date. Example: Mon Nov 30, Mon/Wed/Fri, 2 weeks -> Nov 30, Dec 2, 4, 7, 9, 11.
+6. "This and following": time/site/job/break/employee changes go to this and every later shift of the group, each keeps its own date. Date change only with "Just this shift".
+7. "Very long shift" = one shift over 16 h. "Over max hours in a day" stays separate (12 h total for the day, default until Step 7).
+8. Weekly overtime warning uses `weeklyOvertimeThreshold` even when `overtimeEnabled` is off.
+9. "Starts in the past": on add, or when date/start changed on edit (company time zone). Opening an old shift unchanged doesn't warn.
+10. Read-only admins on the temporary page: list only, rows not clickable.
+11. Start/end pickers in 15-minute steps.
+12. Warnings read: one-off read of that employee's shifts from 1 day before the first candidate to 1 day after the last, widened to whole weeks (weekly OT), not just the shown week. Unit test covers a repeat crossing into week 2 over OT.
+
+## To do in Step 6
+- Add a composite index on shifts (employeeId + day) for the warnings query (today it reads by employeeId and filters days in the browser) - same query the punch -> shift matching needs.
