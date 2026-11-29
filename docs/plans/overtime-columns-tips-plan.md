@@ -598,3 +598,12 @@ Emilio, Nov 28, 2026 (after step 0): A1, B1, C1, D1, E1, F1, G1 (as TASK 9), H1,
 - Change: the server returns only what Overview shows (counts / clocked-in list / the numbers it needs), not raw clock event docs of other sites. Rule 5 (Overview not filtered by site) stays as far as the numbers go.
 - Also review "analytics" (every site with the Analytics permission, rule 5) - by design, confirm with Emilio whether it should return aggregates only.
 - Step 0 first (what Overview / Analytics read), decisions from Emilio, then build.
+
+### Task 9 step 0 findings (Nov 28, read-only)
+- getShiftData purpose "overview" callers (restricted admins only; everyone else reads Firestore directly):
+  - lib/hooks/useDashboardStatus.ts: (1) last 8 days of clock events, every 30 s -> latest event per employee (clocked in / on break lists, site counts by siteName, avg hours), each active employee's events for worked ms (getAccumulatedWorkedMs), and `events` passed to AlertsPanel as recentEvents (correction review + geofence alert items); (2) last 7 days again, "in" events only -> Weekly attendance chart (distinct employees per day).
+  - lib/hooks/useSiteExitsByRange.ts (Overview "Job site exits" panel): today's site exits (employee name, site, start time, tone).
+- What travels today: the FULL clock event / site exit docs of every site (all fields: notes, comments, location + geofence fields, device, adjustments, photo refs, sources...), no permission needed. Rule 4 (alerts for every admin) and rule 5 / D13 (Overview not filtered by site) mean the NUMBERS and the clocked-in list cover every site by design; the problem is the raw other-site docs.
+- getShiftData purpose "analytics" (lib/hooks/useSiteCosts.ts): every site's clock events + approvals for the range (up to 400 days), needs the Analytics permission; feeds the site cost / hours charts (rule 5).
+- Alert action buttons are already server-checked by site (adminClockAction, D18), so the gap is reads only.
+
