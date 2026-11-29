@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { APPROVED_LOCKED_TITLE } from "@/lib/approvalLock";
 import { Info } from "lucide-react";
 import { useTipHistory } from "@/lib/hooks/useTipHistory";
 import { formatTipCents, tipAmountSchema } from "@/lib/validators/shiftTip";
@@ -20,11 +21,14 @@ export function SessionTips({
   tipCents,
   lastEditedByName,
   onSave,
+  locked = false,
 }: {
   clockInEventId: string;
   tipCents: number;
   lastEditedByName: string | null;
   onSave: (amountCents: number) => Promise<void>;
+  // Approved = locked (Nov 29): read-only until the shift is set to Pending.
+  locked?: boolean;
 }) {
   const [value, setValue] = useState(tipCents > 0 ? (tipCents / 100).toFixed(2) : "");
   const [saving, setSaving] = useState(false);
@@ -81,12 +85,14 @@ export function SessionTips({
             onKeyDown={(e) => {
               if (e.key === "Enter" && !unchanged && !saving) handleSave();
             }}
-            className="w-full bg-transparent px-1 py-1.5 text-sm text-gray-950 outline-none"
+            disabled={locked}
+            title={locked ? APPROVED_LOCKED_TITLE : undefined}
+            className="w-full bg-transparent px-1 py-1.5 text-sm text-gray-950 outline-none disabled:cursor-not-allowed disabled:text-gray-500"
           />
         </div>
         <button
           type="button"
-          disabled={saving || unchanged}
+          disabled={saving || unchanged || locked}
           onClick={handleSave}
           className="rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-white hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
         >

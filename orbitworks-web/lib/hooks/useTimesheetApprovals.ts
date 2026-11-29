@@ -83,6 +83,10 @@ export type ApprovalRow = {
   // changed it, from the approval doc (live). Shown only while Tips is ON.
   tipCents: number;
   tipUpdatedByName: string | null;
+  // Approval trail fallback (Nov 29): the current approver, for sessions
+  // approved before statusEdits existed.
+  approvedByName: string | null;
+  approvedAtMs: number | null;
   tipUpdatedAt: Date | null;
 };
 
@@ -468,6 +472,8 @@ export function useTimesheetApprovals(startDate: string, endDate: string = start
               defaultCustomRate: employee.jobId ? null : employee.hourlyRate ?? null,
               tipCents: typeof approval?.tipCents === "number" ? approval.tipCents : 0,
               tipUpdatedByName: approval?.tipUpdatedByName ?? null,
+              approvedByName: approval?.approvedByName ?? null,
+              approvedAtMs: approval?.approvedAt?.toMillis?.() ?? null,
               tipUpdatedAt: approval?.tipUpdatedAt?.toDate?.() ?? null,
             });
           }

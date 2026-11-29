@@ -1,4 +1,5 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
+import { APPROVED_SESSION_MESSAGE, isApproved } from "./approvalLock";
 import * as admin from "firebase-admin";
 import { db } from "./shared";
 import { buildSelfHealData, resolveApprovedByName } from "./timesheetApprovals";
@@ -55,6 +56,11 @@ export const setShiftTip = onCall(async (request) => {
     const snap = await tx.get(approvalRef);
     if (!snap.exists && !healData) {
       throw new HttpsError("not-found", "Shift not found.");
+    }
+    // Approved = locked (Nov 29, replaces Task 3 "tips editable after
+    // approval"): set the shift to Pending to change its tip.
+    if (isApproved(snap.data())) {
+      throw new HttpsError("failed-precondition", APPROVED_SESSION_MESSAGE);
     }
     const previous = snap.exists ? (snap.data()?.tipCents as unknown) : undefined;
     const previousAmountCents = typeof previous === "number" && Number.isFinite(previous) ? previous : 0;

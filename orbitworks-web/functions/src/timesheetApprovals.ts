@@ -1,4 +1,5 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
+import { APPROVED_SESSION_MESSAGE, isApproved } from "./approvalLock";
 import * as admin from "firebase-admin";
 import { db, localDateKey } from "./shared";
 import { resolveOvertimeFreezeFields } from "./overtimeFreeze";
@@ -54,6 +55,29 @@ export async function buildSelfHealData(
     siteName: eventData.siteName ?? "",
     status: "pending",
     createdAt: admin.firestore.FieldValue.serverTimestamp(),
+  };
+}
+
+// Approval trail (Emilio, Nov 29): every Pending <-> Approved change gets
+// one append-only entry at timesheetApprovals/{id}/statusEdits (who, when,
+// from -> to), written here only, in the same batch as the change. Read by
+// the (i) next to the Approved/Pending tag in Session review.
+function statusEditEntry(
+  companyId: string,
+  clockInEventId: string,
+  status: "pending" | "approved",
+  previousStatus: string,
+  editedByUid: string,
+  editedByName: string
+): Record<string, unknown> {
+  return {
+    companyId,
+    clockInEventId,
+    status,
+    previousStatus,
+    editedByUid,
+    editedByName,
+    editedAt: admin.firestore.FieldValue.serverTimestamp(),
   };
 }
 
@@ -161,6 +185,12 @@ export const setApprovalStatus = onCall(async (request) => {
     .doc(eventId);
   const approvalSnap = await approvalRef.get();
 
+  // Approved = locked (Nov 29): an approved session can only be set back to
+  // Pending - no re-approve (that would re-freeze OT / change the job).
+  if (status === "approved" && isApproved(approvalSnap.data())) {
+    throw new HttpsError("failed-precondition", APPROVED_SESSION_MESSAGE);
+  }
+
   if (!approvalSnap.exists) {
     const healData = await buildSelfHealData(callerCompanyId, eventId);
     if (!healData) {
@@ -170,6 +200,8 @@ export const setApprovalStatus = onCall(async (request) => {
   }
 
   const approvedByName = status === "approved" ? await resolveApprovedByName(request.auth.uid) : "";
+  const editorName = approvedByName || (await resolveApprovedByName(request.auth.uid));
+  const previousStatus = String(approvalSnap.exists ? approvalSnap.data()?.status ?? "pending" : "pending");
   const jobFields = await resolveJobFields(callerCompanyId, status, jobId);
   const autoBreakFields = await resolveAutoBreakFields(callerCompanyId, status);
   // Overtime (Task 1) rule 11: freeze this shift's OT (Overtime ON only).
@@ -183,12 +215,20 @@ export const setApprovalStatus = onCall(async (request) => {
   ).get(eventId) ?? {
     overtimeApplied: admin.firestore.FieldValue.delete(),
   };
-  await approvalRef.update({
+  const writeBatch = db.batch();
+  writeBatch.update(approvalRef, {
     ...statusUpdateFields(status, request.auth.uid, approvedByName),
     ...jobFields,
     ...autoBreakFields,
     ...overtimeFields,
   });
+  if (previousStatus !== status) {
+    writeBatch.create(
+      approvalRef.collection("statusEdits").doc(),
+      statusEditEntry(callerCompanyId, eventId, status, previousStatus, request.auth.uid, editorName)
+    );
+  }
+  await writeBatch.commit();
 
   return { success: true };
 });
@@ -250,7 +290,9 @@ export const setApprovalStatusBulk = onCall(async (request) => {
   });
 
   const approvedByName = status === "approved" ? await resolveApprovedByName(request.auth.uid) : "";
+  const editorName = approvedByName || (await resolveApprovedByName(request.auth.uid));
   const statusFields = statusUpdateFields(status, request.auth.uid, approvedByName);
+  const editorUid = request.auth.uid;
   // Same status for every row in this batch, so the Auto Break snapshot
   // (unlike the per-row Job picks below) only needs resolving once.
   const autoBreakFields = await resolveAutoBreakFields(callerCompanyId, status);
@@ -282,6 +324,9 @@ export const setApprovalStatusBulk = onCall(async (request) => {
   const batch = db.batch();
   approvalRefs.forEach((ref, i) => {
     const eventId = eventIds[i];
+    // Approved = locked (Nov 29): an already-approved row in an "Approve
+    // all" selection is left exactly as it is (never re-frozen).
+    if (status === "approved" && isApproved(approvalSnaps[i].data())) return;
     const healData = healDataByEventId.get(eventId);
     const updateFields = {
       ...statusFields,
@@ -295,6 +340,13 @@ export const setApprovalStatusBulk = onCall(async (request) => {
       batch.set(ref, { ...healData, ...updateFields });
     } else {
       batch.update(ref, updateFields);
+    }
+    const previousStatus = String(approvalSnaps[i].exists ? approvalSnaps[i].data()?.status ?? "pending" : "pending");
+    if (previousStatus !== status) {
+      batch.create(
+        ref.collection("statusEdits").doc(),
+        statusEditEntry(callerCompanyId, eventId, status, previousStatus, editorUid, editorName)
+      );
     }
   });
   await batch.commit();
@@ -335,6 +387,11 @@ export const deleteTimesheetSession = onCall(async (request) => {
     .doc(callerCompanyId)
     .collection("timesheetApprovals")
     .doc(approvalId);
+
+  // Approved = locked (Nov 29): set it to Pending before deleting it.
+  if (isApproved((await approvalRef.get()).data())) {
+    throw new HttpsError("failed-precondition", APPROVED_SESSION_MESSAGE);
+  }
 
   // Verify every event actually belongs to this company before deleting
   // anything - a batch has no read-then-check, so this happens up front.

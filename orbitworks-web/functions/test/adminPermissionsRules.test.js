@@ -44,6 +44,7 @@ test.beforeEach(async () => {
     await set(["companies", A, "clockEvents", "eveIn"], { employeeId: "selfEmp", siteId: "siteA", type: "in", createdByUid: "x" });
     await set(["companies", A, "timesheetApprovals", "inA"], { employeeId: "emp1", siteId: "siteA", status: "pending" });
     await set(["companies", A, "timesheetApprovals", "inA", "tipEdits", "t1"], { companyId: A, amountCents: 100 });
+    await set(["companies", A, "timesheetApprovals", "inA", "statusEdits", "s1"], { companyId: A, status: "approved", editedByName: "Boss" });
     await set(["companies", A, "siteExits", "x1"], { employeeId: "emp1", clockInEventId: "inA" });
     await set(["companies", A, "shiftNotes", "n1"], { employeeId: "emp1", note: "hi" });
     await set(["companies", A, "overrideEvents", "o1"], { siteId: "siteA" });
@@ -74,6 +75,7 @@ test("restricted admin: no direct reads of shift data (any site)", async () => {
   await assertFails(getDoc(ref(db, "timesheetApprovals", "inA")));
   await assertFails(getDocs(collection(db, "companies", A, "timesheetApprovals")));
   await assertFails(getDocs(collection(db, "companies", A, "timesheetApprovals", "inA", "tipEdits")));
+  await assertFails(getDocs(collection(db, "companies", A, "timesheetApprovals", "inA", "statusEdits")));
   await assertFails(getDocs(collection(db, "companies", A, "siteExits")));
   await assertFails(getDocs(collection(db, "companies", A, "shiftNotes")));
   await assertFails(getDoc(ref(db, "overrideEvents", "o1")));
@@ -112,6 +114,10 @@ test("all-sites admins, Full access, owner and legacy admins keep direct reads",
     await assertSucceeds(getDocs(collection(db, "companies", A, "clockEvents")));
     await assertSucceeds(getDocs(collection(db, "companies", A, "timesheetApprovals")));
     await assertSucceeds(getDocs(collection(db, "companies", A, "timesheetApprovals", "inA", "tipEdits")));
+    await assertSucceeds(getDocs(collection(db, "companies", A, "timesheetApprovals", "inA", "statusEdits")));
+    // Approval trail: append-only, server-written - no client writes.
+    await assertFails(setDoc(doc(db, "companies", A, "timesheetApprovals", "inA", "statusEdits", "s2"), { companyId: A, status: "pending" }));
+    await assertFails(deleteDoc(doc(db, "companies", A, "timesheetApprovals", "inA", "statusEdits", "s1")));
     await assertSucceeds(getDocs(collection(db, "companies", A, "siteExits")));
   }
 });

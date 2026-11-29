@@ -1014,6 +1014,18 @@ service cloud.firestore {
             !isRestrictedAdmin();
           allow write: if false;
         }
+
+        // Approval trail (Nov 29): every Pending <-> Approved change (who,
+        // when), append-only, written by setApprovalStatus /
+        // setApprovalStatusBulk (Admin SDK) only. Same read rule as tipEdits
+        // (restricted admins read it through getShiftData, site-checked).
+        match /statusEdits/{editId} {
+          allow read: if request.auth != null &&
+            request.auth.token.companyId == companyId &&
+            isAdminOrOwner() &&
+            !isRestrictedAdmin();
+          allow write: if false;
+        }
       }
 
       match /overrideEvents/{overrideEventId} {

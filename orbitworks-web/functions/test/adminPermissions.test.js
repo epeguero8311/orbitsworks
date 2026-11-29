@@ -17,6 +17,9 @@ process.env.PUSH_NOTIFICATIONS_ENABLED = "false";
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const admin = require("firebase-admin");
+// Run in UTC like Cloud Functions: addManualTimestamp's zonedTimeToUtc
+// assumes a UTC machine clock (the approved-lock test uses it).
+process.env.TZ = "UTC";
 const { db } = require("../lib/shared.js");
 const funcs = require("../lib/index.js");
 
@@ -218,6 +221,57 @@ test("setSiteAdmins (owner / Full only) + a restricted creator gets their new si
   });
   assert.deepEqual((await user("restricted")).adminAccess.sites, ["siteA", "siteD", "siteE"]);
   assert.deepEqual((await claims("restricted")).perms.sort(), ["ah", "inv", "pay"]);
+});
+
+test("approved = locked (Nov 29): job site, manual timestamp inside it, delete, tip, re-approve/job all refused until Pending; bulk approve skips it", async () => {
+  const u = await seed();
+  // Earlier tests' trail entries can survive the reset - start clean.
+  for (const id of ["sA", "sC"]) {
+    const old = await company().collection("timesheetApprovals").doc(id).collection("statusEdits").get();
+    await Promise.all(old.docs.map((d) => d.ref.delete()));
+  }
+  const locked = /approved\. Set it to Pending/;
+  await run("setApprovalStatus", { eventId: "sA", status: "approved" }, u.owner);
+  const approvedBefore = (await company().collection("timesheetApprovals").doc("sA").get()).data();
+  await assert.rejects(run("setApprovalStatus", { eventId: "sA", status: "approved", jobId: null }, u.owner), locked);
+  await assert.rejects(run("assignSessionSite", { approvalId: "sA", eventIds: ["sA", "sA-out"], siteId: "siteC" }, u.owner), locked);
+  await assert.rejects(run("deleteTimesheetSession", { approvalId: "sA", eventIds: ["sA", "sA-out"] }, u.owner), locked);
+  await assert.rejects(run("setShiftTip", { eventId: "sA", amountCents: 500 }, u.owner), locked);
+  // Manual timestamp inside the approved 8:00-13:00 shift, or wrapping it.
+  const manual = (from, to) => run("addManualTimestamp", { employeeId: "juan", date: "2026-11-16", clockInTime: from, clockOutTime: to, siteId: "siteA", reason: "test" }, u.owner);
+  await assert.rejects(manual("09:00", "10:00"), locked);
+  await assert.rejects(manual("07:00", "08:30"), locked);
+  await assert.rejects(manual("06:00", "07:59").then(() => manual("07:30", "13:30")), locked);
+  // Bulk approve with the approved row in the selection: it isn't rewritten.
+  await run("setApprovalStatusBulk", { eventIds: ["sA", "sC"], status: "approved" }, u.owner);
+  const approvedAfter = (await company().collection("timesheetApprovals").doc("sA").get()).data();
+  assert.deepEqual(approvedAfter.approvedAt, approvedBefore.approvedAt, "sA untouched");
+  assert.equal((await company().collection("timesheetApprovals").doc("sC").get()).data().status, "approved");
+  // Set back to Pending: everything works again.
+  await run("setApprovalStatus", { eventId: "sA", status: "pending" }, u.owner);
+  // Approval trail: approve -> (refused re-approve: nothing) -> pending; the
+  // bulk skip of sA added nothing; sC got its own entry.
+  const trail = async (id) => (await company().collection("timesheetApprovals").doc(id).collection("statusEdits").orderBy("editedAt", "asc").get()).docs.map((d) => d.data());
+  const tA = await trail("sA");
+  assert.deepEqual(tA.map((e) => [e.previousStatus, e.status, e.editedByUid]), [["pending", "approved", "owner"], ["approved", "pending", "owner"]]);
+  assert.ok(tA.every((e) => e.editedByName && e.editedAt && e.clockInEventId === "sA"));
+  assert.deepEqual((await trail("sC")).map((e) => e.status), ["approved"]);
+  await run("setShiftTip", { eventId: "sA", amountCents: 500 }, u.owner);
+  await run("assignSessionSite", { approvalId: "sA", eventIds: ["sA", "sA-out"], siteId: "siteA" }, u.owner);
+  await manual("09:00", "10:00").catch((e) => assert.doesNotMatch(String(e.message), locked));
+  await run("setApprovalStatus", { eventId: "sA", status: "approved" }, u.owner);
+  assert.deepEqual((await trail("sA")).map((e) => e.status), ["approved", "pending", "approved"], "approved again = third entry");
+  // A restricted admin reads the trail through getShiftData (their site only).
+  const viaServer = await read({ purpose: "shifts", clockInEventIds: ["sA"], want: { statusEdits: true } }, u.restricted);
+  assert.equal(viaServer.statusEdits.length, 3);
+  const otherSite = await read({ purpose: "shifts", clockInEventIds: ["sC"], want: { statusEdits: true } }, u.restricted);
+  assert.equal(otherSite.statusEdits.length, 0, "not their site");
+  // Clean up the manual sessions this test made (later tests count Nov 16 events).
+  const seeded = new Set(["sA", "sA-out", "sC", "sC-out"]);
+  const evs = await company().collection("clockEvents").where("employeeId", "==", "juan").get();
+  await Promise.all(evs.docs.filter((d) => !seeded.has(d.id)).map((d) => d.ref.delete()));
+  const aps = await company().collection("timesheetApprovals").get();
+  await Promise.all(aps.docs.filter((d) => !seeded.has(d.id)).map((d) => d.ref.delete()));
 });
 
 // ---- getShiftData (server read path, D2-D4, D13) ----

@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { APPROVED_LOCKED_TITLE } from "@/lib/approvalLock";
 import { jobOrNoJobLabel } from "@/lib/jobLabels";
 import { Pencil, Trash2, Plus, ShieldAlert, MessageSquare, Settings2, SlidersHorizontal } from "lucide-react";
 import type { ApprovalRow } from "@/lib/hooks/useTimesheetApprovals";
@@ -380,7 +381,10 @@ export function ApprovalsTable({
             <select
               value={effectiveJobId(row)}
               onChange={(e) => handleJobChange(row, e.target.value)}
-              className="w-full max-w-[160px] rounded-md border border-gray-200 px-2 py-1.5 text-xs text-gray-950 outline-none focus:border-accent focus:ring-1 focus:ring-accent"
+              // Approved = locked (Nov 29): set to Pending to change the job.
+              disabled={(optimisticStatus.get(row.key) ?? row.status) === "approved"}
+              title={(optimisticStatus.get(row.key) ?? row.status) === "approved" ? APPROVED_LOCKED_TITLE : undefined}
+              className="w-full max-w-[160px] rounded-md border border-gray-200 px-2 py-1.5 text-xs text-gray-950 outline-none focus:border-accent focus:ring-1 focus:ring-accent disabled:cursor-not-allowed disabled:bg-gray-50 disabled:text-gray-500"
             >
               <option value="">{defaultJobLabel(row)}</option>
               {activeJobs.map((j) => (
@@ -439,7 +443,10 @@ export function ApprovalsTable({
                 <button
                   type="button"
                   onClick={() => setDeletingRow(row)}
-                  className="rounded-md p-1 text-gray-600 hover:bg-red-50 hover:text-red-600"
+                  // Approved = locked (Nov 29): set to Pending to delete it.
+                  disabled={displayStatus === "approved"}
+                  title={displayStatus === "approved" ? APPROVED_LOCKED_TITLE : undefined}
+                  className="rounded-md p-1 text-gray-600 hover:bg-red-50 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-gray-600"
                   aria-label="Delete session"
                 >
                   <Trash2 className="h-4 w-4" />

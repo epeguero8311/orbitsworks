@@ -69,6 +69,8 @@ const schema = z.object({
       shiftNotes: z.boolean().optional(),
       overrideEvents: z.boolean().optional(),
       tipEdits: z.boolean().optional(),
+      // Approval trail (Nov 29): one visible shift's status history.
+      statusEdits: z.boolean().optional(),
       overtime: z.boolean().optional(),
     })
     .default({}),
@@ -275,6 +277,11 @@ export const getShiftData = onCall(async (request) => {
   }
 
   // ---- tip history of one visible shift ----
+  if (want.statusEdits && input.clockInEventIds?.length === 1) {
+    const id = input.clockInEventIds[0];
+    await resolveSessionSites([id]);
+    out.statusEdits = canSee(id) ? (await approvalsCol.doc(id).collection("statusEdits").orderBy("editedAt", "desc").get()).docs.map(docOut) : [];
+  }
   if (want.tipEdits && input.clockInEventIds?.length === 1) {
     const id = input.clockInEventIds[0];
     await resolveSessionSites([id]);

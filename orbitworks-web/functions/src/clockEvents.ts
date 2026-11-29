@@ -158,8 +158,55 @@ async function alertIfLateIntoApproved(
 // before it (raw timestamp - same lookup as alertIfLateIntoApproved; index
 // employeeId + type + timestamp). No approval doc (pre-cutover history) =
 // not approved.
-export const APPROVED_SESSION_MESSAGE =
-  "This session is approved. Set it to Pending on Timesheet Approvals before changing it.";
+import { APPROVED_SESSION_MESSAGE, isApproved } from "./approvalLock";
+export { APPROVED_SESSION_MESSAGE };
+
+// Approved = locked: is `ms` inside an approved session of this employee
+// (its clock-in at or before ms, its clock-out after ms or not yet)?
+async function insideApprovedSession(companyId: string, employeeId: string, ms: number): Promise<boolean> {
+  const companyRef = db.collection("companies").doc(companyId);
+  const ts = admin.firestore.Timestamp.fromMillis(ms);
+  const inSnap = await companyRef
+    .collection("clockEvents")
+    .where("employeeId", "==", employeeId)
+    .where("type", "==", "in")
+    .where("timestamp", "<=", ts)
+    .orderBy("timestamp", "desc")
+    .limit(1)
+    .get();
+  if (inSnap.empty) return false;
+  const clockIn = inSnap.docs[0];
+  if (!isApproved((await companyRef.collection("timesheetApprovals").doc(clockIn.id).get()).data())) return false;
+  // Existing index (employeeId + timestamp ASC): the events after the
+  // clock-in, first "out" or next "in" ends the session.
+  const after = await companyRef
+    .collection("clockEvents")
+    .where("employeeId", "==", employeeId)
+    .where("timestamp", ">", clockIn.data().timestamp)
+    .orderBy("timestamp", "asc")
+    .limit(50)
+    .get();
+  const end = after.docs.find((d) => d.data().type === "out" || d.data().type === "in");
+  if (!end) return true; // still open
+  return (end.data().timestamp as admin.firestore.Timestamp).toMillis() >= ms;
+}
+
+// Approved = locked: does an approved session START between fromMs and toMs?
+async function approvedSessionStartsBetween(companyId: string, employeeId: string, fromMs: number, toMs: number): Promise<boolean> {
+  const companyRef = db.collection("companies").doc(companyId);
+  // Existing index (employeeId + timestamp ASC), "in" filtered here.
+  const evs = await companyRef
+    .collection("clockEvents")
+    .where("employeeId", "==", employeeId)
+    .where("timestamp", ">=", admin.firestore.Timestamp.fromMillis(fromMs))
+    .where("timestamp", "<=", admin.firestore.Timestamp.fromMillis(toMs))
+    .orderBy("timestamp", "asc")
+    .get();
+  for (const d of evs.docs.filter((x) => x.data().type === "in")) {
+    if (isApproved((await companyRef.collection("timesheetApprovals").doc(d.id).get()).data())) return true;
+  }
+  return false;
+}
 
 async function sessionIsApproved(
   companyId: string,
@@ -1365,6 +1412,10 @@ export const assignSessionSite = onCall(async (request) => {
   if (!approvalSnap.exists) {
     throw new HttpsError("not-found", "Timesheet approval not found.");
   }
+  // Approved = locked (Nov 29): the job site too.
+  if (isApproved(approvalSnap.data())) {
+    throw new HttpsError("failed-precondition", APPROVED_SESSION_MESSAGE);
+  }
   const site = siteSnap.data() as {
     name?: string;
     lat?: number;
@@ -1549,6 +1600,20 @@ export const addManualTimestamp = onCall(async (request) => {
     subcontractorId: sessionSubcontractorId,
     subcontractorName: sessionSubcontractorName,
   };
+
+  // Approved = locked (Nov 29): a manual session may not land inside, or
+  // wrap around, an approved session of this employee.
+  {
+    const inMs = toTimestamp(clockInTime).toMillis();
+    const outMs = clockOutTime ? toTimestamp(clockOutTime).toMillis() : inMs;
+    if (
+      (await insideApprovedSession(callerCompanyId, employeeId, inMs)) ||
+      (await insideApprovedSession(callerCompanyId, employeeId, outMs)) ||
+      (await approvedSessionStartsBetween(callerCompanyId, employeeId, Math.min(inMs, outMs), Math.max(inMs, outMs)))
+    ) {
+      throw new HttpsError("failed-precondition", APPROVED_SESSION_MESSAGE);
+    }
+  }
 
   const eventsRef = db.collection("companies").doc(callerCompanyId).collection("clockEvents");
   const batch = db.batch();

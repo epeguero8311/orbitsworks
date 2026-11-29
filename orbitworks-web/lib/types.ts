@@ -845,6 +845,19 @@ export interface TimesheetApproval {
 // companies/{companyId}/timesheetApprovals/{clockInEventId}/tipEdits/{autoId}.
 // Append-only: written only by setShiftTip (Admin SDK), clients can read
 // (admin/owner) but never write. Kept when the shift is deleted (audit).
+// Approval trail (Nov 29): one Pending <-> Approved change of a session
+// (timesheetApprovals/{id}/statusEdits, written by the server only).
+export interface StatusEdit {
+  id: string;
+  companyId: string;
+  clockInEventId: string;
+  status: "pending" | "approved";
+  previousStatus: string;
+  editedByUid: string;
+  editedByName: string;
+  editedAt: Timestamp | null;
+}
+
 export interface TipEdit {
   id: string;
   companyId: string;

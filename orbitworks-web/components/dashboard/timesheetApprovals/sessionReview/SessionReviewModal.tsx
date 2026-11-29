@@ -1,7 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, Info } from "lucide-react";
+import { APPROVED_LOCKED_INFO, formatTrailWhen } from "@/lib/approvalLock";
+import { useApprovalHistory } from "@/lib/hooks/useApprovalHistory";
 import type { ApprovalRow } from "@/lib/hooks/useTimesheetApprovals";
 import type { JobSite } from "@/lib/types";
 import { useSessionReview } from "@/lib/hooks/useSessionReview";
@@ -65,6 +67,10 @@ function SessionReviewBody({
   const d = r.detail;
   const [statusSubmitting, setStatusSubmitting] = useState(false);
   const [statusError, setStatusError] = useState<string | null>(null);
+  // Approval trail (Nov 29): the (i) next to the Approved/Pending tag opens
+  // who approved / set to Pending / approved again, and when.
+  const [trailOpen, setTrailOpen] = useState(false);
+  const trail = useApprovalHistory(row.eventId, trailOpen, status);
 
   const index = siblings.findIndex((s) => s.key === row.key);
   const prev = index > 0 ? siblings[index - 1] : null;
@@ -125,6 +131,15 @@ function SessionReviewBody({
               >
                 {status === "approved" ? "Approved" : "Pending"}
               </span>
+              <button
+                type="button"
+                onClick={() => setTrailOpen((o) => !o)}
+                aria-expanded={trailOpen}
+                aria-label="Approval history"
+                className="rounded p-0.5 text-gray-500 hover:bg-gray-100 hover:text-gray-950"
+              >
+                <Info className="h-3.5 w-3.5" />
+              </button>
             </div>
             <p className="mt-0.5 text-sm text-gray-600">
               {dateLabel} - {row.siteName}
@@ -160,10 +175,34 @@ function SessionReviewBody({
         </div>
       </div>
 
-      {r.isApproved && d.isAdmin && (
-        <p className="mt-3 rounded-md bg-gray-50 px-3 py-2 text-xs text-gray-600">
-          This session is approved. Set it to Pending to edit times or change the employee.
-        </p>
+      {trailOpen && (
+        <div className="mt-3 rounded-md border border-gray-200 px-3 py-2">
+          <p className="mb-1 text-xs font-medium uppercase tracking-wide text-gray-600">Approval history</p>
+          {trail.loading && trail.edits.length === 0 && <p className="text-xs text-gray-500">Loading...</p>}
+          {trail.error && <p className="text-xs text-red-600">{trail.error}</p>}
+          {!trail.loading && !trail.error && trail.edits.length === 0 && (
+            <p className="text-xs text-gray-500">
+              {row.approvedByName
+                ? `Approved by ${row.approvedByName}${row.approvedAtMs ? ` - ${formatTrailWhen(new Date(row.approvedAtMs))}` : ""} (before the history was kept).`
+                : "No approval changes yet."}
+            </p>
+          )}
+          <ul className="space-y-1">
+            {trail.edits.map((e) => (
+              <li key={e.id} className="grid grid-cols-[6.5rem_minmax(0,1fr)_auto] gap-2 text-xs text-gray-600">
+                <span className={`font-medium ${e.status === "approved" ? "text-green-700" : "text-amber-700"}`}>
+                  {e.status === "approved" ? "Approved" : "Set to Pending"}
+                </span>
+                <span className="truncate">{e.editedByName}</span>
+                <span className="whitespace-nowrap">{formatTrailWhen(e.editedAt?.toDate?.() ?? null)}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {status === "approved" && d.isAdmin && (
+        <p className="mt-3 rounded-md bg-gray-50 px-3 py-2 text-xs text-gray-600">{APPROVED_LOCKED_INFO}</p>
       )}
 
       {r.pendingEmployeeId && (
@@ -258,8 +297,8 @@ function SessionReviewBody({
         </div>
 
         <div>
-          {/* Tips (Task 3, D10 recon): admin/owner only, editable whether
-              the session is pending or approved - never changes approval. */}
+          {/* Tips (Task 3): admin/owner only. Approved = locked (Nov 29,
+              replaces "editable after approval"): read-only until Pending. */}
           {tipsEnabled && d.isAdmin && (
             <div className="mb-4">
               <SessionTips
@@ -267,6 +306,7 @@ function SessionReviewBody({
                 tipCents={row.tipCents}
                 lastEditedByName={row.tipUpdatedByName}
                 onSave={onSaveTip}
+                locked={status === "approved"}
               />
             </div>
           )}

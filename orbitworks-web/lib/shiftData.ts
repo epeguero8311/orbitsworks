@@ -31,6 +31,7 @@ export type ShiftDataRequest = {
     shiftNotes?: boolean;
     overrideEvents?: boolean;
     tipEdits?: boolean;
+    statusEdits?: boolean;
     overtime?: boolean;
   };
 };
@@ -81,6 +82,7 @@ export type ShiftDataResult = {
   shiftNotes: DocLike[];
   overrideEvents: DocLike[];
   tipEdits: DocLike[];
+  statusEdits: DocLike[];
   overtime: Record<string, ServerShiftOvertime>;
   // Task 9: only on purpose "overview" for an Admin limited to some sites.
   overview: OverviewSummary | null;
@@ -121,6 +123,7 @@ export async function fetchShiftData(req: ShiftDataRequest): Promise<ShiftDataRe
     shiftNotes: toDocs(res.shiftNotes),
     overrideEvents: toDocs(res.overrideEvents),
     tipEdits: toDocs(res.tipEdits),
+    statusEdits: toDocs(res.statusEdits),
     overtime: (res.overtime as Record<string, ServerShiftOvertime> | undefined) ?? {},
     overview: (res.overview as OverviewSummary | undefined) ?? null,
   };

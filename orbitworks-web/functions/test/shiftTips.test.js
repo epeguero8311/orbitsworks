@@ -89,7 +89,7 @@ test("same amount again is a no-op (no history entry)", async () => {
   assert.equal((await edits("t2", "s2")).length, 0);
 });
 
-test("editing a tip never changes approval state, job, frozen OT or auto-break", async () => {
+test("approved = locked (Nov 29): a tip can't change on an approved shift; on a pending one it never touches approval / job / frozen fields", async () => {
   await seed("t3");
   const frozen = {
     status: "approved",
@@ -103,11 +103,21 @@ test("editing a tip never changes approval state, job, frozen OT or auto-break",
   };
   await clockIn("t3", "s1", { approval: frozen });
   const before = await approval("t3", "s1");
-  await setTip("t3", "s1", 4500);
-  await setTip("t3", "s1", 0);
+  await assert.rejects(setTip("t3", "s1", 4500), /approved\. Set it to Pending/);
   const after = await approval("t3", "s1");
   for (const k of Object.keys(frozen)) assert.deepEqual(after[k], before[k], k);
-  assert.equal(after.tipCents, 0);
+  assert.equal(after.tipCents, undefined);
+  assert.equal((await edits("t3", "s1")).length, 0, "no history entry for a refused edit");
+  // Pending: the tip saves and nothing else on the doc moves.
+  await company("t3").collection("timesheetApprovals").doc("s1").update({ status: "pending" });
+  const pendingBefore = await approval("t3", "s1");
+  await setTip("t3", "s1", 4500);
+  await setTip("t3", "s1", 0);
+  const pendingAfter = await approval("t3", "s1");
+  for (const k of ["status", "jobId", "jobName", "autoBreakMinutesApplied", "autoBreakMinShiftHoursApplied", "overtimeApplied"]) {
+    assert.deepEqual(pendingAfter[k], pendingBefore[k], k);
+  }
+  assert.equal(pendingAfter.tipCents, 0);
   assert.equal((await edits("t3", "s1")).length, 2);
 });
 

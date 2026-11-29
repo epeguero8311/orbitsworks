@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef } from "react";
+import { APPROVED_LOCKED_HEADER } from "@/lib/approvalLock";
 import { Calendar } from "lucide-react";
 
 export function ApprovalsHeader({
@@ -63,6 +64,7 @@ export function ApprovalsHeader({
         <h1 className="text-2xl font-semibold text-gray-950">Timesheet Approvals</h1>
         <p className="mt-1 text-sm text-gray-600">
           {pendingCount} pending {mode === "week" ? "this week" : "today"}
+          <span className="text-gray-500"> · {APPROVED_LOCKED_HEADER}</span>
         </p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
