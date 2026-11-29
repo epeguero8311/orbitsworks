@@ -1,0 +1,97 @@
+# Scheduling V1 - plan (spec as given, 2026-11-29)
+
+We're building Scheduling V1 for OrbitsWorks (web admin = orbitworks-web, mobile = orbitworks-app). Deadline: Tuesday Dec 1. Work on a NEW branch "scheduling-v1" off main. Use the DEV Firebase project (orbitworks-dev-ew) only. NEVER deploy anything to prod (orbitworks-7ef59) unless Emilio says so in the chat.
+
+## How to work
+- Always ask before deciding anything on Emilio's behalf. Don't assume. If something in the spec is unclear or conflicts with the code, stop and ask.
+- Start every reply with one short line: "What we're doing here: ..."
+- One step at a time (steps below). After each step: say what changed, how to test it, and wait for OK before the next step.
+- Repo conventions: types -> validator (zod) -> hook/API route -> components -> page. Types in lib/types.ts, converters for Firestore, page.tsx = composition only, one onSnapshot hook per collection. No admin/secret SDK in client code. Every doc has companyId; Firestore rules check the tenant.
+- Reuse what already exists (admin permissions, Titles & Pay jobs/rates, Approve Hours Job column, Overtime settings, Settings tabs, clock event write path) instead of rebuilding.
+
+## UI / styling
+- The Schedule page must look like the rest of OrbitsWorks. Reuse the existing components and patterns (page header, buttons, selects, search input, modals, tags, tables, cards) from pages like Approve Hours and Employees. No new design system and no new colors except the shift status colors.
+- Calm, not bundled up. Proposed layout (show before building):
+  - Page header: "Schedule" title like other pages; right side: Issues (count badge) + Add shift (primary).
+  - One toolbar row: prev / Today / next + week range, Week|Day toggle, Search, a Filters button (job site, role, only people with shifts), and a "..." menu (Copy last week, Download PDF, Schedule settings).
+  - Active filters as small removable chips under the toolbar.
+  - Color legend behind a small "Colors" info icon, not a full row.
+  - Hide/show employee column = small icon at the top of that column.
+
+## Step 0 (no code): explore and report back
+Where admin permissions live and how to add a "Scheduling" permission; how jobs/titles and pay rates are stored (Titles & Pay); how the Job column on Approve Hours works; every path that writes a clock event (employee app callable, supervisor app, Kiosk, offline sync, admin manual) and which Cloud Functions run on them; where Overtime settings live; how Settings tabs are built; which shared UI components the Schedule page should reuse; whether a PDF library is installed. Then propose the data model and ask:
+1. Reuse the existing Overtime setting for scheduling, or a separate number?
+2. Can admins WITHOUT the Scheduling permission still view the schedule read-only?
+3. OK with the proposed compact toolbar layout?
+plus anything else that needs deciding.
+
+## The feature
+A new "Schedule" tab on the web dashboard. Admins plan who works where and when, then compare it to real clock-ins. All plans. Warn, never block: every rule is a warning and saving is always allowed ("Save anyway").
+
+**Permission:** new admin permission "Scheduling", all-or-nothing (not site-scoped). Owner and Full access have it.
+
+**Shift data (proposal, confirm in step 0):** `companies/{companyId}/shifts/{shiftId}`: employeeId, siteId, jobId (defaults to the employee's main job), day (YYYY-MM-DD = the day it starts), start (minutes from midnight), end (minutes, can be > 1440 for overnight), breakMin, repeatGroupId (optional), createdBy, updatedBy, createdAt, updatedAt, companyId.
+
+**Week view (default):** one row per employee, grouped by main role group, Mon-Sun columns. Row header: avatar, name, role, worked/scheduled hours (e.g. 16/40), OT tag, warning tag, inactive tag. Each cell = shift chips (time, planned break, status, "as {Job}" if different from their main job). Click an empty cell -> add shift prefilled with that person's most common times. The employee column can be fully hidden (chips then show the name). Shifts at another location than the site filter stay in the row but faded.
+
+**Day view:** 24h timeline (vertical hours, scroll 1 AM to 11 PM), one column per person scheduled that day, opens at the "Day view opens at" setting. Clicking a day name in week view opens it. People whose only shift started the night before go last ("from last night").
+
+**Controls:** prev / Today / next, Week|Day, job site filter, role filter, search, "Only people with shifts", click a person to show only them, Issues, Copy last week, PDF, schedule settings, Add shift.
+
+**Add/Edit shift modal:** employee, job site, job (any job, never restricted; changing it shows "This changes their pay to the {Job} rate ($X/h) for this shift."), date, start, end (end before start = ends next day), scheduled break (none/15m/30m/45m/1h/1.5h/2h, "expected only, they can go longer, nothing is blocked"), repeat on weekdays for 1-8 weeks (add only). Edit/delete of a repeated shift asks "Just this shift / This and following". Edit shows the matched punch (clocked in at X at site Y / no clock-in). Live warnings, none blocking: scheduled hours after break, inactive employee, not assigned to this site, ends next day, very long shift, starts in the past, double-booked same site, also at another site at the same time (allowed, hours counted once), short rest between shifts, over max hours in a day, over weekly overtime.
+
+**Hours:** scheduled = time covered by shifts (overlaps counted once) minus planned breaks. Worked = from clock events using the existing worked-hours rules. Overnight shifts belong to the start day.
+
+**Status colors:** green scheduled, blue working now, orange late, red no clock-in, gray done, dashed gray = worked with no shift. Punches are matched to shifts by employee + time (not site). Late = clock-in more than "Late after" min after start. No clock-in = none by "No clock-in after" min after start.
+
+**Issues panel** (week, respects filters): double-booked same site, at two locations at once (allowed), short rest, late, no clock-in, overtime, inactive employee still scheduled, worked but not scheduled. Click an item to jump to it.
+
+**Copy last week:** copies the previous week's shifts (respecting the site filter) into the shown week, skipping exact duplicates.
+
+**Job on the timestamp** (server side, no app change for Tuesday): when a punch is written or synced, match it to that employee's shift that day and save shiftId + jobId on the clock event. Two overlapping shifts -> the one at the punch's site, else the earlier one. No shift -> main job (same as today). If a shift's job changes later, update the matched clock events' job ONLY if those hours are not approved. Approved hours never change. Admins can still change the job in Approve Hours. Pay and overtime then use that job's rate from Titles & Pay (existing rules). "Clocked in as {Job}" on the app/Kiosk is NOT for Tuesday.
+
+**Settings:** in the Schedule page "..." menu AND a new "Scheduling" tab on the Settings page, both editing the same saved values: Late after (min, default 5), No clock-in after (min, default 15), Day view opens at (default 8 AM), Overtime after (h/week, default 40 or reuse existing), Min rest between shifts (h, default 8), Max hours in a day (default 12).
+
+**PDF (download only):**
+- Location week schedule: one location, only people scheduled there that week, grouped by role, Mon-Sun columns + hours (after breaks), "as {Job}" when different, header = location name, week, company name, printed date. Landscape.
+- One employee's schedule: their shifts at every location, day by day (Off if none), location, start, end, break, hours, total. Portrait.
+- File name like `Gilded-Oyster_week-of_Nov-30.pdf`.
+
+## Build order (stop after each)
+1. Types + zod validator + shifts collection + converter + Firestore rules + Scheduling permission
+2. Add/Edit shift modal
+3. Week view + header/toolbar/filters/... menu + search + hide list + hours (OrbitsWorks styling)
+4. Day view (cut first if behind)
+5. Status colors + Issues panel
+6. Server-side punch -> shift job matching
+7. Scheduling settings (... menu + Settings tab)
+8. PDFs
+9. Test on Crescent Krewe (dev) with Emilio, then Emilio decides on prod
+
+**Out of scope:** employee app schedule view, notifications, drag-to-create, publish/draft, availability, swaps, labor cost, auto-schedule.
+
+## Step 0 findings (short)
+- Permissions: `lib/adminAccess.ts` (source), mirrored by hand in `functions/src/adminAccessModel.ts` + `functions/src/adminAccessValidators.ts`; claims codes checked by `hasPerm(code)` in firestore.rules; UI `components/dashboard/employees/PermissionsModal.tsx`; nav gate `app/dashboard/layout.tsx`.
+- Jobs: `companies/{c}/jobs/{jobId}` (name, hourlyRate, rateHistory, overtimeRate). Main job = `employee.jobId` (null = custom `employee.hourlyRate`).
+- Approve Hours Job column: stored on `timesheetApprovals/{clockInEventId}.jobId`, written only when a row is approved (`functions/src/timesheetApprovals.ts`); pending = employee's main job. Reports/overtime read approval.jobId -> main job.
+- Clock event writers: `employeeClockPunch` + `kioskPunch` (shared `runClockPunch`, incl. their offline queues), supervisor app direct client writes (`orbitworks-app/lib/queueSync.js`), `addManualTimestamp` / `adminClockAction` (adminManual), temp links, auto clock-out / auto break. All fire `onClockEventCreated` (`functions/src/clockEvents.ts`). Post-hoc edits: `correctClockEvent`, `reassignClockEvent`, `reassignClockSession`, `assignSessionSite`.
+- Overtime settings: top-level company fields (`weeklyOvertimeThreshold`, `overtimeWeekStartsOn`, ...), Settings > Export Settings. Existing `attendanceRules.gracePeriodMinutes`.
+- Settings tabs: `lib/hooks/useSettingsTabs.ts` + `SettingsTabBar`.
+- No shared UI primitives - Tailwind patterns per page (ApprovalsHeader, filter panels, EditJobModal, tags). No PDF library (exceljs only).
+- Restricted (site-limited) admins can't read clockEvents directly; they go through `functions/src/shiftReads.ts`.
+
+## Step 0 decisions (Emilio, 2026-11-29)
+1. Overtime: reuse `weeklyOvertimeThreshold`. The Scheduling tab shows and edits the same value (one source).
+2. Admins WITHOUT Scheduling get a read-only view: no Add shift, no edit, no Copy last week, no schedule settings. PDF download allowed. Firestore rules must block their writes, not just the UI.
+3. Compact layout OK, but the Job site dropdown stays visible in the toolbar. Role and "Only people with shifts" go inside Filters.
+4. Option (a): `scheduledJobId` (+ `shiftId`) on the clock-in. Approve Hours, reports and overtime use approved job -> scheduled job -> main job. When a row is approved, the approval doc freezes the scheduled job if no job was picked manually. Before changing the readers, list every file to be touched and wait for OK.
+5. Admins set up before Task 4 (legacy, no stored adminAccess) do NOT get Scheduling - excluded the same way as Billing. The owner turns it on.
+6. Site-limited admins see all shifts. Their worked hours come through the shiftReads server path.
+7. Rows grouped by main job title; no title -> "Other".
+8. Week start follows `overtimeWeekStartsOn`. Shift days and times use the company time zone. Approve Hours keeps its browser-local dates for now (noted, not changed).
+9. "Late after" = existing `attendanceRules.gracePeriodMinutes`. No new setting; the Scheduling tab shows and edits that same field.
+10. Add `jspdf` + `jspdf-autotable`.
+11. Redo the shift match on correct / reassign / site change, only while the hours aren't approved.
+12. Plan doc committed on scheduling-v1.
+
+Note: Approve Hours uses browser-local dates while Scheduling uses the company time zone - known difference, left alone for V1.
