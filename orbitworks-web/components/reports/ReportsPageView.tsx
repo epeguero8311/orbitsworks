@@ -9,6 +9,8 @@ import { useCompanySettings } from "@/lib/hooks/useCompanySettings";
 import { useReports, type ReportData } from "@/lib/hooks/useReports";
 import { useAdminAccess } from "@/lib/hooks/useAdminAccess";
 import { useSubcontractors } from "@/lib/hooks/useSubcontractors";
+import { useSites } from "@/lib/hooks/useSites";
+import { reportSiteOptions, siteFilterFor, type ReportSiteFilter } from "@/lib/reportSiteFilter";
 import { ALL_COMPANIES, type CompanyFilter } from "@/lib/reportCompanyFilter";
 import { defaultReportRange } from "@/lib/reportUtils";
 import { toTimesheetsCsv, downloadCsv } from "@/lib/reportUtils";
@@ -24,6 +26,7 @@ import ShiftNotesTable from "@/components/reports/ShiftNotesTable";
 import ExportMenu, { ExportDropdown } from "@/components/reports/ExportMenu";
 import CompanyFilterSelect from "@/components/reports/CompanyFilterSelect";
 import SiteExitsReportTable from "@/components/reports/SiteExitsReportTable";
+import SiteFilterPicker from "@/components/reports/SiteFilterPicker";
 
 // Placeholder before the first run finishes (Export is hidden until then).
 const NOT_RUN_YET: ReportComputedWith = { overtimeEnabled: false, tipsEnabled: false, overtimeMultiplier: 1.5 };
@@ -38,6 +41,8 @@ const ROUNDING_LABELS: Record<number, string> = {
 // The Reports page (app/dashboard/reports/page.tsx renders only this, to
 // keep page.tsx small). Phase 9: one company filter for every section and
 // export (H9 a/a) and the "Job site exits" table + Excel data (H7 a).
+// Task 8: a job site picker (the admin's own sites only); every download is
+// exactly the report on screen - same run dates, same sites, same company.
 export default function ReportsPageView() {
   const { userData } = useAuth();
   const { settings, loading: settingsLoading } = useCompanySettings();
@@ -66,6 +71,12 @@ export default function ReportsPageView() {
   const [overrides, setOverrides] = useState<Record<string, string>>({});
   const { subcontractors } = useSubcontractors();
   const [companyFilter, setCompanyFilter] = useState<CompanyFilter>(ALL_COMPANIES);
+  // Task 8: the job site picker. null = every option checked (default).
+  const { sites } = useSites();
+  const { access, can, serverReads } = useAdminAccess();
+  const siteOptions = useMemo(() => reportSiteOptions(sites, access), [sites, access]);
+  const [selectedSites, setSelectedSites] = useState<string[] | null>(null);
+  const siteFilter: ReportSiteFilter = useMemo(() => siteFilterFor(siteOptions, selectedSites), [siteOptions, selectedSites]);
 
   const {
     loading,
@@ -89,39 +100,21 @@ export default function ReportsPageView() {
     overtimeRows,
     computedWith,
     allSitesDayTotals,
+    runRange,
     runReport,
-    loadExportData,
   } = useReports();
-  // Task 4: downloads need Export payroll (D4). A restricted admin's screen
-  // shows only their sites (D12) while the downloads show EVERY site, so
-  // their export data set is loaded from the server after each run.
-  const { can, serverReads } = useAdminAccess();
-  const canExport = can("exportPayroll");
-  const [serverExport, setServerExport] = useState<{ forSummaries: unknown; data: ReportData } | null>(null);
-  useEffect(() => {
-    if (!serverReads || !canExport || !summaries) return;
-    let cancelled = false;
-    loadExportData()
-      .then((data) => {
-        if (!cancelled && data) setServerExport({ forSummaries: summaries, data });
-      })
-      .catch((err) => console.error("Export data load error:", err));
-    return () => {
-      cancelled = true;
-    };
-  }, [serverReads, canExport, summaries, loadExportData]);
-  // Never export before the settings and the report run they belong to are
+  // Downloads need Export payroll (Task 4 D21). Task 8 (D1): they are built
+  // from the report on screen - a restricted admin's data already comes from
+  // the server limited to their (picked) sites, so no other site can be in
+  // a file. Never export before the settings and the run they belong to are
   // loaded (the first run used to go out on the default settings).
-  const exportReady =
-    canExport &&
-    !settingsLoading &&
-    computedWith !== null &&
-    (!serverReads || serverExport?.forSummaries === summaries);
-  // What the downloads use: the all-sites set (restricted) or the screen's.
-  const ex: Omit<ReportData, "allSitesDayTotals"> =
-    serverReads && serverExport
-      ? serverExport.data
-      : {
+  const canExport = can("exportPayroll");
+  const exportReady = canExport && !settingsLoading && computedWith !== null && runRange !== null;
+  // The run's dates: the downloads AND the tables below use these, never the
+  // live date inputs (they can be edited without Refresh).
+  const exportStart = runRange?.startDate ?? startDate;
+  const exportEnd = runRange?.endDate ?? endDate;
+  const ex: Omit<ReportData, "allSitesDayTotals"> = {
           summaries: summaries ?? [],
           attendance,
           hoursPerDay,
@@ -179,14 +172,25 @@ export default function ReportsPageView() {
     };
   }, [overtimeRows, overrides, jobs, overtimeMultiplier, roundTotalMinutes]);
 
-  function handleRunReport(start: string, end: string, filter: CompanyFilter = companyFilter) {
+  function handleRunReport(
+    start: string,
+    end: string,
+    filter: CompanyFilter = companyFilter,
+    sitesFilter: ReportSiteFilter = siteFilter
+  ) {
     setOverrides({});
-    runReport(start, end, filter);
+    runReport(start, end, filter, sitesFilter);
   }
 
   function handleCompanyChange(filter: CompanyFilter) {
     setCompanyFilter(filter);
     handleRunReport(startDate, endDate, filter);
+  }
+
+  // A1: a new site pick re-runs the report straight away.
+  function handleSitesChange(next: string[] | null) {
+    setSelectedSites(next);
+    handleRunReport(startDate, endDate, companyFilter, siteFilterFor(siteOptions, next));
   }
 
   // First run once the settings have loaded (overrides start empty, so
@@ -199,7 +203,7 @@ export default function ReportsPageView() {
     const range = defaultReportRange(settings.timeZone);
     setStartDate(range.start);
     setEndDate(range.end);
-    runReport(range.start, range.end, ALL_COMPANIES);
+    runReport(range.start, range.end, ALL_COMPANIES, null);
   }, [settingsLoading, settings.timeZone, runReport]);
 
   function handleOverrideChange(employeeId: string, date: string, jobId: string) {
@@ -265,8 +269,8 @@ export default function ReportsPageView() {
                 roundDailyMinutes,
                 roundTotalMinutes,
                 companyName,
-                startDate,
-                endDate,
+                exportStart,
+                exportEnd,
                 ex.siteExits,
                 exportPayroll.overtime,
                 exportPayroll.tips
@@ -274,8 +278,8 @@ export default function ReportsPageView() {
             }
             onCsv={() =>
               downloadCsv(
-                toTimesheetsCsv(ex.sessions, startDate, endDate),
-                buildExportFilename(companyName, "Timesheets", "csv", startDate, endDate)
+                toTimesheetsCsv(ex.sessions, exportStart, exportEnd),
+                buildExportFilename(companyName, "Timesheets", "csv", exportStart, exportEnd)
               )
             }
           />
@@ -313,6 +317,7 @@ export default function ReportsPageView() {
                 className="rounded-md border border-gray-200 px-3 py-2 text-sm text-gray-950 outline-none focus:border-accent focus:ring-1 focus:ring-accent"
               />
             </div>
+            <SiteFilterPicker options={siteOptions} selected={selectedSites} onChange={handleSitesChange} />
             <CompanyFilterSelect value={companyFilter} onChange={handleCompanyChange} subcontractors={subcontractors} mainCompanyName={companyName} />
           </div>
           <div className="flex items-center gap-2">
@@ -376,8 +381,8 @@ export default function ReportsPageView() {
               overrides={overrides}
               roundDailyMinutes={roundDailyMinutes}
               roundTotalMinutes={roundTotalMinutes}
-              startDate={startDate}
-              endDate={endDate}
+              startDate={exportStart}
+              endDate={exportEnd}
               companyName={companyName}
               siteExits={ex.siteExits}
               overtime={exportOvertimeView}
@@ -385,10 +390,13 @@ export default function ReportsPageView() {
               tipsEnabled={ex.computedWith.tipsEnabled}
             />
           )}
-          {serverReads && (
+          {(serverReads || siteFilter) && (
             <p className="text-xs text-gray-600">
-              This report shows the job sites you have access to. Day totals and overtime count every site.
-              {canExport && " Downloads include every site."}
+              {serverReads && !siteFilter
+                ? "This report shows the job sites you have access to."
+                : "This report shows the job sites you picked."}{" "}
+              Day totals and overtime count every site.
+              {canExport && " Downloads match this view."}
             </p>
           )}
           <AttendanceCards attendance={attendance} />
@@ -399,15 +407,15 @@ export default function ReportsPageView() {
           />
           <PayrollTable
             summaries={summaries}
-            startDate={startDate}
-            endDate={endDate}
+            startDate={exportStart}
+            endDate={exportEnd}
             roundedTotalsByEmployee={roundedTotalsByEmployee}
             overtimeTotals={overtimeView?.totals ?? null}
             tipsEnabled={tipsEnabled}
           />
           <PayrollDayView
-            startDate={startDate}
-            endDate={endDate}
+            startDate={exportStart}
+            endDate={exportEnd}
             summaries={summaries}
             jobs={jobs}
             hoursByEmployeeDay={hoursByEmployeeDay}

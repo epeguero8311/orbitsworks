@@ -20,6 +20,10 @@ export type ShiftDataRequest = {
   clockInEventIds?: string[];
   overrideEventIds?: string[];
   weekFromMs?: number;
+  // Task 8 ("shifts" / "export"): the Reports site picker's selection (job
+  // site ids + "unassigned"). The server only ever narrows with it - never
+  // past the caller's own site access. Omitted = all their sites.
+  siteIds?: string[];
   want: {
     clockEvents?: boolean;
     approvals?: boolean;
@@ -46,6 +50,10 @@ export type ServerShiftOvertime = {
   overtimeChanged: { frozenMinutes: number; liveMinutes: number } | null;
   // Net worked minutes from weekFromMs through this shift, all sites.
   weekWorkedMinutesThrough: number;
+  // Task 8 (H1): this shift's own net worked minutes from the same
+  // all-sites run (closed shifts only) - Overtime ON puts the Automatic
+  // Break once on the FULL day, so a narrowed view must not recompute it.
+  workedMinutes?: number;
 };
 
 export type ShiftDataResult = {

@@ -17,6 +17,7 @@ import { useCompanySettings, overtimeSettingsFrom } from "@/lib/hooks/useCompany
 import { overtimeWeekKey } from "@/lib/overtime";
 import {
   buildOvertimeReportRows,
+  dayTotalsFromRows,
   pairReportShifts,
   type OvertimeReportRow,
   type ReportEmployee,
@@ -48,6 +49,13 @@ import {
 } from "@/lib/reportComputations";
 import { toastIfPermissionDenied } from "@/lib/permissionErrors";
 import { reportComputedWith, reportSettingsKey, type ReportComputedWith } from "@/lib/reportRunSettings";
+import {
+  filterEventsBySite,
+  linkedRecordAllowed,
+  siteAllowed,
+  siteIdsForServer,
+  type ReportSiteFilter,
+} from "@/lib/reportSiteFilter";
 
 // Everything one report run produces (Task 4: computed once per source).
 export type ReportData = {
@@ -70,8 +78,10 @@ export type ReportData = {
   tipsByEmployeeDay: Map<string, number>;
   approvedJobIdByEmployeeDay: Map<string, string | null>;
   overtimeRows: OvertimeReportRow[] | null;
-  // Task 4 rule 2: a restricted admin's employee-days' FULL (all sites)
-  // worked + OT minutes, "employeeId__date" -> totals. null otherwise.
+  // Task 4 rule 2 / Task 8 F1: the employee-days' FULL (all sites) worked +
+  // OT minutes whenever the view is narrowed to some sites (restricted
+  // admin, or fewer sites picked), "employeeId__date" -> totals. Overtime
+  // ON only; null otherwise.
   allSitesDayTotals: Map<string, { workedMinutes: number; overtimeMinutes: number }> | null;
   // The settings this run was computed with - the downloads follow these,
   // never the live settings (lib/reportRunSettings.ts).
@@ -88,14 +98,17 @@ export function useReports() {
 
   // Task 4: the server data for a restricted admin's report - the widest
   // window any part of the report reads (the OT week before startDate).
+  // Task 8: their sites only, narrowed to the picked sites (siteIds) - the
+  // downloads use this same data (D1), so they never hold other sites.
   const overtimeWeekStartsOn = settings.overtimeWeekStartsOn;
   const loadServerReportData = useCallback(async (
-    purpose: "shifts" | "export",
     startDate: string,
     endDate: string,
     start: Date,
-    end: Date
+    end: Date,
+    siteIds: string[] | undefined
   ): Promise<ShiftDataResult> => {
+    const purpose = "shifts" as const;
     const wideStart = new Date(`${overtimeWeekKey(startDate, overtimeWeekStartsOn)}T00:00:00`);
     wideStart.setDate(wideStart.getDate() - 1);
     if (wideStart > start) wideStart.setTime(start.getTime());
@@ -110,9 +123,10 @@ export function useReports() {
         endMs: wideEnd.getTime(),
         startDate: approvalsStart,
         endDate,
-        want: { clockEvents: true, approvals: true, overtime: purpose === "shifts" },
+        siteIds,
+        want: { clockEvents: true, approvals: true, overtime: true },
       }),
-      fetchShiftData({ purpose, startMs: start.getTime(), endMs: end.getTime(), want: { shiftNotes: true, siteExits: true } }),
+      fetchShiftData({ purpose, startMs: start.getTime(), endMs: end.getTime(), siteIds, want: { shiftNotes: true, siteExits: true } }),
     ]);
     return { ...shiftsPart, shiftNotes: notesPart.shiftNotes, siteExits: notesPart.siteExits };
   }, [overtimeWeekStartsOn]);
@@ -155,16 +169,19 @@ export function useReports() {
   // The settings the report on screen was computed with (null = no run yet).
   const [computedWith, setComputedWith] = useState<ReportComputedWith | null>(null);
 
-  // Task 4 (D2/D4): one report computation, from a source - Firestore
-  // directly ("direct"), or the server for an Admin limited to some sites:
-  // their sites only ("shifts", the on-screen report, D12) or every site
-  // ("export", the downloads - needs Export payroll, D4).
+  // Task 4 (D2): one report computation, from a source - Firestore directly
+  // ("direct"), or the server for an Admin limited to some sites ("server",
+  // their sites only). Task 8: siteFilter = the Reports site picker (null =
+  // no narrowing). The direct path filters here; the server path sends it
+  // as siteIds and the server applies it together with their access. The
+  // downloads are built from this same result (D1).
   const computeReport = useCallback(
     async (
       startDate: string,
       endDate: string,
       companyFilter: CompanyFilter,
-      source: "direct" | "shifts" | "export"
+      siteFilter: ReportSiteFilter,
+      source: "direct" | "server"
     ): Promise<ReportData> => {
       if (!companyId) throw new Error("No company loaded.");
       const out = { allSitesDayTotals: null } as unknown as ReportData;
@@ -179,9 +196,10 @@ export function useReports() {
           where("timestamp", "<=", Timestamp.fromDate(end)),
           orderBy("timestamp", "asc")
         );
-        // Task 4 (D2/D4): a restricted admin's data comes from the server -
-        // their sites only ("shifts") or every site for the export ("export").
-        const serverData = source === "direct" ? null : await loadServerReportData(source, startDate, endDate, start, end);
+        // Task 4 (D2): a restricted admin's data comes from the server -
+        // their sites only, narrowed by the picker (Task 8).
+        const serverData =
+          source === "direct" ? null : await loadServerReportData(startDate, endDate, start, end, siteIdsForServer(siteFilter));
         const inNarrowRange = (d: DocLike) => {
           const ms = (d.data().timestamp as Timestamp | undefined)?.toMillis() ?? 0;
           return ms >= start.getTime() && ms <= end.getTime();
@@ -241,6 +259,7 @@ export function useReports() {
             autoBreakMinutesApplied?: number;
             autoBreakMinShiftHoursApplied?: number;
             tipCents?: number;
+            siteId?: string | null;
           };
           approvalStatusByClockInId.set(d.id, data.status ?? "pending");
           readTip(d.id, data.tipCents);
@@ -250,7 +269,10 @@ export function useReports() {
               minShiftHours: data.autoBreakMinShiftHoursApplied ?? 0,
             });
           }
-          if (data.jobId && data.employeeId && data.date) {
+          // Task 8: a narrowed view's day job comes from its own sites' shifts
+          // (the server path only returns those approvals anyway).
+          const voteCounts = !!serverData || siteAllowed(siteFilter, data.siteId);
+          if (voteCounts && data.jobId && data.employeeId && data.date) {
             const key = `${data.employeeId}__${data.date}`;
             const votes = approvedJobIdVotesByDay.get(key) ?? new Set<string>();
             votes.add(data.jobId);
@@ -264,13 +286,18 @@ export function useReports() {
         out.approvedJobIdByEmployeeDay = (approvedJobIdByEmployeeDayOut);
 
         const excludedEventIds = computeExcludedEventIds(events, approvalStatusByClockInId);
+        // Task 8: the direct path narrows to the picked sites by each
+        // session's clock-in site (the server path already did).
+        const siteFiltered = serverData ? null : siteFilter;
+        const siteEvents = filterEventsBySite(events, (e) => e.timestamp.toMillis(), siteFiltered);
+        const clockInSiteById = new Map(events.filter((e) => e.type === "in").map((e) => [e.id, e.siteId ?? null]));
 
         const employeesRef = collection(db, "companies", companyId, "employees");
         const employeesSnapshot = await getDocs(employeesRef);
         const companyOfEmployee = new Map(employeesSnapshot.docs.map((d) => [d.id, (d.data().subcontractorId as string | null | undefined) ?? null]));
         const inCompany = (employeeId: string | null | undefined) =>
           !!employeeId && companyMatches(companyFilter, companyOfEmployee.get(employeeId) ?? null);
-        const gatedEvents = events.filter((event) => !excludedEventIds.has(event.id) && inCompany(event.employeeId));
+        const gatedEvents = siteEvents.filter((event) => !excludedEventIds.has(event.id) && inCompany(event.employeeId));
         // Task 5 (K8): kiosk records never clock in - never a report row.
         const employeeDocs = employeesSnapshot.docs.filter((d) => inCompany(d.id) && d.get("kiosk") !== true);
 
@@ -326,8 +353,11 @@ export function useReports() {
           orderBy("timestamp", "asc")
         );
         const notesSnapshot = serverData ? { docs: serverData.shiftNotes } : await getDocs(notesQuery);
+        const notesDocs = (notesSnapshot.docs as DocLike[]).filter((d) =>
+          linkedRecordAllowed(siteFiltered, clockInSiteById, d.data().clockEventId as string | undefined, d.data().siteId as string | null | undefined)
+        );
         out.shiftNotes = (
-          buildShiftNotes(notesSnapshot.docs as unknown as Parameters<typeof buildShiftNotes>[0], nameByUid).filter((n) =>
+          buildShiftNotes(notesDocs as unknown as Parameters<typeof buildShiftNotes>[0], nameByUid).filter((n) =>
             n.employeeId ? inCompany(n.employeeId) : companyFilter === ALL_COMPANIES
           )
         );
@@ -344,6 +374,7 @@ export function useReports() {
           exitsSnapshot.docs
             .map((d) => ({ id: d.id, ...(d.data() as Omit<SiteExit, "id">) }))
             .filter((x) => inCompany(x.employeeId))
+            .filter((x) => linkedRecordAllowed(siteFiltered, clockInSiteById, x.clockInEventId, x.siteId))
         );
 
         const payroll = computePayrollAndSessions(
@@ -446,9 +477,12 @@ export function useReports() {
           });
           // Task 4 rule 2: a restricted admin only has their sites' shifts, so
           // each shift's OT comes from the server (computed from every site).
+          // Task 8 (H1): and each shift's worked minutes from that same run.
+          const allSitesShiftMinutes = new Map<string, { workedMinutes?: number; overtimeMinutes?: number }>();
           if (serverData) {
             for (const [id, o] of Object.entries(serverData.overtime)) {
               if (typeof o.overtimeMinutes === "number") frozenOvertimeMinutesByClockInId.set(id, o.overtimeMinutes);
+              allSitesShiftMinutes.set(id, { workedMinutes: o.workedMinutes, overtimeMinutes: o.overtimeMinutes });
             }
             const employeeOfClockIn = new Map(wideEvents.map((e) => [e.id, e.employeeId]));
             const totals = new Map<string, { workedMinutes: number; overtimeMinutes: number }>();
@@ -481,22 +515,32 @@ export function useReports() {
               subcontractorName: data.subcontractorName ?? null,
             });
           });
-          out.overtimeRows = (
-            buildOvertimeReportRows({
-              shifts: otShifts,
-              employees: otEmployees,
-              jobs: jobsMap,
-              jobIdByClockInId,
-              autoBreakByClockInId: wideAutoBreak,
-              settings: otSettings,
-              roundDailyMinutes: settings.exportSettings.roundDailyMinutes,
-              startDate,
-              endDate,
-              frozenOvertimeMinutesByClockInId,
-              frozenRatesByClockInId,
-              tipCentsByClockInId,
-            })
-          );
+          const rowParams = {
+            shifts: otShifts,
+            employees: otEmployees,
+            jobs: jobsMap,
+            jobIdByClockInId,
+            autoBreakByClockInId: wideAutoBreak,
+            settings: otSettings,
+            roundDailyMinutes: settings.exportSettings.roundDailyMinutes,
+            startDate,
+            endDate,
+            frozenOvertimeMinutesByClockInId,
+            frozenRatesByClockInId,
+            tipCentsByClockInId,
+            allSitesShiftMinutes,
+          };
+          // Task 8 (rule 7 / H1): the direct path computes OT on EVERY
+          // site's shifts (full day + week), then shows only the picked
+          // sites' shifts - their OT, worked hours and Automatic Break share
+          // are exactly the full run's.
+          let visibleClockInIds: Set<string> | undefined;
+          if (siteFiltered) {
+            const siteOfClockIn = new Map(wideEvents.filter((e) => e.type === "in").map((e) => [e.id, e.siteId ?? null]));
+            visibleClockInIds = new Set(otShifts.filter((sh) => siteAllowed(siteFiltered, siteOfClockIn.get(sh.id))).map((sh) => sh.id));
+            out.allSitesDayTotals = dayTotalsFromRows(buildOvertimeReportRows({ ...rowParams, roundDailyMinutes: 0 }));
+          }
+          out.overtimeRows = buildOvertimeReportRows({ ...rowParams, visibleClockInIds });
         }
 
         out.attendanceRecords = (attendanceResult.attendanceRecords);
@@ -510,10 +554,13 @@ export function useReports() {
     [companyId, settings, loadServerReportData]
   );
 
-  const lastRun = useRef<{ startDate: string; endDate: string; companyFilter: CompanyFilter } | null>(null);
   // The latest run asked for (kept even while it waits for the settings or
   // fails) - re-run when a report setting changes.
-  const lastRequest = useRef<{ startDate: string; endDate: string; companyFilter: CompanyFilter } | null>(null);
+  type RunRequest = { startDate: string; endDate: string; companyFilter: CompanyFilter; siteFilter: ReportSiteFilter };
+  const lastRequest = useRef<RunRequest | null>(null);
+  // The dates of the report on screen - the downloads' titles, file names
+  // and data follow these, never the live date inputs (Task 8).
+  const [runRange, setRunRange] = useState<{ startDate: string; endDate: string } | null>(null);
   // Asked for before the settings loaded: runs as soon as they do.
   const waitingForSettings = useRef(false);
   // Only the newest run may write its results (an older one that finishes
@@ -525,24 +572,25 @@ export function useReports() {
     // Phase 9 (H9 a/a): companyFilter narrows EVERY section and export to
     // one company, by the employee's current company (same as the reports
     // already show). Supervisor site notes (no employee) only show under
-    // "All companies".
-    async (startDate: string, endDate: string, companyFilter: CompanyFilter = ALL_COMPANIES) => {
+    // "All companies". Task 8: siteFilter = the job site picker (null =
+    // every option checked, no narrowing).
+    async (startDate: string, endDate: string, companyFilter: CompanyFilter = ALL_COMPANIES, siteFilter: ReportSiteFilter = null) => {
       if (!companyId) return;
-      lastRequest.current = { startDate, endDate, companyFilter };
+      lastRequest.current = { startDate, endDate, companyFilter, siteFilter };
       setError("");
       setLoading(true);
       setSummaries(null);
       setOvertimeRows(null);
       setComputedWith(null);
+      setRunRange(null);
       const seq = ++runSeq.current;
       if (settingsLoading) {
         waitingForSettings.current = true;
         return;
       }
       try {
-        const d = await computeReport(startDate, endDate, companyFilter, serverReads ? "shifts" : "direct");
+        const d = await computeReport(startDate, endDate, companyFilter, siteFilter, serverReads ? "server" : "direct");
         if (seq !== runSeq.current) return;
-        lastRun.current = { startDate, endDate, companyFilter };
         setSummaries(d.summaries);
         setHoursByEmployeeDay(d.hoursByEmployeeDay);
         setBreakHoursByEmployeeDay(d.breakHoursByEmployeeDay);
@@ -564,6 +612,7 @@ export function useReports() {
         setJobSiteReports(d.jobSiteReports);
         setAllSitesDayTotals(d.allSitesDayTotals ?? null);
         setComputedWith(d.computedWith);
+        setRunRange({ startDate, endDate });
       } catch (err) {
         if (seq !== runSeq.current) return;
         console.error("Report generation error:", err);
@@ -589,17 +638,8 @@ export function useReports() {
     const request = lastRequest.current;
     if (!request || (!waitingForSettings.current && !changed)) return;
     waitingForSettings.current = false;
-    void runReport(request.startDate, request.endDate, request.companyFilter);
+    void runReport(request.startDate, request.endDate, request.companyFilter, request.siteFilter);
   }, [settingsLoading, settingsKey, runReport]);
-
-  // Task 4 (D4/D12): what the downloads use. Everyone except a restricted
-  // admin: the report on screen. A restricted admin: the same report for
-  // EVERY site, fetched now (needs Export payroll - the server checks).
-  const loadExportData = useCallback(async (): Promise<ReportData | null> => {
-    if (!serverReads || !lastRun.current) return null;
-    const { startDate, endDate, companyFilter } = lastRun.current;
-    return computeReport(startDate, endDate, companyFilter, "export");
-  }, [computeReport, serverReads]);
 
   return {
     loading,
@@ -625,7 +665,7 @@ export function useReports() {
     overtimeRows,
     computedWith,
     allSitesDayTotals,
+    runRange,
     runReport,
-    loadExportData,
   };
 }

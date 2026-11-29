@@ -169,11 +169,22 @@ export function buildOvertimeReportRows(params: {
   // Tips (Task 3): whole cents per clock-in id (empty while Tips is OFF).
   // Only shifts that reach this function count (same approval gating).
   tipCentsByClockInId?: Map<string, number>;
+  // Task 8 (Reports site picker): OT is computed on EVERY shift given (the
+  // full day / week, all sites), but only these clock-ins become rows.
+  // Omitted = every shift shows.
+  visibleClockInIds?: ReadonlySet<string>;
+  // Task 8 (H1), an Admin limited to some sites: the server's per-shift
+  // numbers from the all-sites run (getShiftData overtime). They replace
+  // this shift's worked minutes (so its Automatic Break share) and OT, since
+  // the browser only has the visible shifts and can't place the day's break.
+  allSitesShiftMinutes?: Map<string, { workedMinutes?: number; overtimeMinutes?: number }>;
 }): OvertimeReportRow[] {
   const { shifts, employees, jobs, jobIdByClockInId, autoBreakByClockInId, settings, roundDailyMinutes, startDate, endDate } = params;
   const frozenOvertime = params.frozenOvertimeMinutesByClockInId ?? new Map<string, number>();
   const frozenRates = params.frozenRatesByClockInId ?? new Map<string, { rate: number; overtimeRate: number | null }>();
   const tipCents = params.tipCentsByClockInId ?? new Map<string, number>();
+  const visible = params.visibleClockInIds ?? null;
+  const allSitesShift = params.allSitesShiftMinutes ?? new Map<string, { workedMinutes?: number; overtimeMinutes?: number }>();
 
   const shiftsByEmployee = new Map<string, ReportShift[]>();
   for (const s of shifts) {
@@ -224,7 +235,10 @@ export function buildOvertimeReportRows(params: {
 
     for (const day of result.days) {
       if (day.dayKey < startDate || day.dayKey > endDate) continue;
-      const dayShifts = result.shifts.filter((s) => s.dayKey === day.dayKey);
+      const allDayShifts = result.shifts.filter((s) => s.dayKey === day.dayKey);
+      const dayShifts = visible ? allDayShifts.filter((s) => visible.has(s.id)) : allDayShifts;
+      if (visible && dayShifts.length === 0) continue;
+      const dayIncomplete = visible ? dayShifts.some((s) => s.incomplete) : day.incomplete;
 
       // One part per job AND rate pair, so a frozen-rate shift never
       // gets priced at another shift's rate (decision 4B).
@@ -248,9 +262,13 @@ export function buildOvertimeReportRows(params: {
           part = { key: partKey, ratesFrozen: frozenRates.has(s.id), jobId: s.jobId, clocked: 0, brk: 0, worked: 0, ot: 0, tipCents: 0, rate: s.rate, overtimeRate: s.overtimeRate };
           parts.push(part);
         }
+        const fixed = allSitesShift.get(s.id);
         part.clocked += s.grossMs;
-        part.brk += s.breakMs;
-        part.ot += s.overtimeMs;
+        part.brk +=
+          fixed?.workedMinutes !== undefined && !s.incomplete
+            ? Math.max(0, s.grossMs - fixed.workedMinutes * MINUTE_MS)
+            : s.breakMs;
+        part.ot += fixed?.overtimeMinutes !== undefined ? fixed.overtimeMinutes * MINUTE_MS : s.overtimeMs;
         // Only a closed shift (one with hours) carries its tip.
         if (!s.incomplete && !s.open) part.tipCents += tipCents.get(s.id) ?? 0;
       }
@@ -261,7 +279,7 @@ export function buildOvertimeReportRows(params: {
         p.ot = Math.min(p.worked, Math.round(p.ot / MINUTE_MS));
       }
       const dayWorked = parts.reduce((sum, p) => sum + p.worked, 0);
-      if (dayWorked <= 0 && !day.incomplete) continue;
+      if (dayWorked <= 0 && !dayIncomplete) continue;
       // Existing "Round daily worked hours": the extra minutes are regular
       // time on the day's last-worked job.
       const extra = ceilTo(dayWorked, roundDailyMinutes) - dayWorked;
@@ -281,7 +299,7 @@ export function buildOvertimeReportRows(params: {
         date: day.dayKey,
         defaultRate,
         defaultOvertimeRate,
-        incomplete: day.incomplete,
+        incomplete: dayIncomplete,
         overrideJobId: "",
       };
 
@@ -444,4 +462,18 @@ export function computeOvertimeTotals(
     });
   }
   return totals;
+}
+
+// Task 8 (F1): each employee-day's FULL worked + OT minutes from rows built
+// over every shift (no visibleClockInIds, no daily rounding) - the "All
+// sites that day" line of a narrowed view. "employeeId__date" -> totals.
+export function dayTotalsFromRows(
+  rows: ReadonlyArray<OvertimeReportRow>
+): Map<string, { workedMinutes: number; overtimeMinutes: number }> {
+  const out = new Map<string, { workedMinutes: number; overtimeMinutes: number }>();
+  for (const r of rows) {
+    if (r.kind === "job") continue;
+    out.set(`${r.employeeId}__${r.date}`, { workedMinutes: r.workedMinutes, overtimeMinutes: r.overtimeMinutes });
+  }
+  return out;
 }

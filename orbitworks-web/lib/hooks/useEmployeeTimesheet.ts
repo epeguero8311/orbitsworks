@@ -131,8 +131,10 @@ export function useEmployeeTimesheet() {
           where("timestamp", "<=", Timestamp.fromDate(end)),
           orderBy("timestamp", "asc")
         );
-        // Task 4 (D2/D4): a restricted admin reads it through the server -
-        // every site with Export payroll (it's an export), else their sites.
+        // Task 4 (D2): a restricted admin reads it through the server. Task 8
+        // (C1): their sites only, with or without Export payroll ("export"
+        // still needs the permission). With Overtime ON each shift's OT and
+        // worked minutes come from the server's all-sites run (rule 2 / H1).
         const serverData = serverReads
           ? await fetchShiftData({
               purpose: can("exportPayroll") ? "export" : "shifts",
@@ -141,7 +143,7 @@ export function useEmployeeTimesheet() {
               startDate: fetchStartKey,
               endDate,
               employeeId,
-              want: { clockEvents: true, approvals: true },
+              want: { clockEvents: true, approvals: true, overtime: !!otSettings },
             })
           : null;
         const snapshot = serverData
@@ -340,14 +342,20 @@ export function useEmployeeTimesheet() {
             const session = otSessions.find((x) => x.input.id === r.id);
             if (!session) return;
             if (!weekKeys.includes(r.weekKey)) weekKeys.push(r.weekKey);
+            // Task 8: a restricted admin only has their sites' shifts here,
+            // so the all-sites numbers from the server win (same as Reports).
+            const all = serverData?.overtime[r.id];
+            const breakMs =
+              typeof all?.workedMinutes === "number" ? Math.max(0, r.grossMs - all.workedMinutes * 60 * 1000) : r.breakMs;
+            const overtimeMs = typeof all?.overtimeMinutes === "number" ? all.overtimeMinutes * 60 * 1000 : r.overtimeMs;
             rows.push({
               ...session.row,
               weekLabel: weekLabelOf(r.weekKey),
-              breakHours: r.breakMs / (1000 * 60 * 60),
+              breakHours: breakMs / (1000 * 60 * 60),
               jobId: r.jobId,
               jobName: r.jobId ? jobsMap.get(r.jobId)?.name ?? null : null,
               rate: r.rate,
-              overtimeHours: r.overtimeMs / (1000 * 60 * 60),
+              overtimeHours: overtimeMs / (1000 * 60 * 60),
               overtimeRate: r.overtimeRate,
               ratesFrozen: session.input.frozenRates !== undefined,
             });

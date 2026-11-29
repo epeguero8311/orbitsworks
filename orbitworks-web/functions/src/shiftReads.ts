@@ -2,7 +2,7 @@ import { onCall, HttpsError } from "firebase-functions/v2/https";
 import * as admin from "firebase-admin";
 import { z } from "zod";
 import { db } from "./shared";
-import { canAccessSite, hasAllSites, type AdminAccess } from "./adminAccessModel";
+import { canAccessSite, hasAllSites, UNASSIGNED_SITE, type AdminAccess } from "./adminAccessModel";
 import { loadAdminCaller, requirePermission } from "./adminAccess";
 import type { MinimalClockEvent } from "./clockStatus";
 import { computeOvertime, overtimeDayKey, overtimeWeekKey, type OvertimeShiftInput } from "./overtime";
@@ -20,9 +20,16 @@ import { applyAutoBreak } from "./autoBreak";
 //                 shift's OT and its employee-day's FULL worked + OT totals,
 //                 computed here from every site (rule 2 / D3) - plain
 //                 numbers, no other sites' shift details.
-//  - "export":    everything (rule 3 / D4) - needs Export payroll.
+//  - "export":    needs Export payroll; since Task 8 (Reports job site
+//                 picker, replaces rule 3 / D4) the SAME site limit as
+//                 "shifts" (Time History Excel). Never every site for a
+//                 restricted admin.
 //  - "analytics": everything (rule 5) - needs Analytics.
 //  - "overview":  everything, last ~8 days only (rule 5 / D13).
+// siteIds (Task 8, "shifts" / "export" only): the Reports site picker's
+// selection (job site ids + "unassigned"). It can only NARROW what the
+// caller may see - a site outside their access never comes back, whatever
+// is sent. Omitted = every site they can access.
 // Timestamps travel as { __ts: millis } and are rebuilt on the client.
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -46,6 +53,8 @@ const schema = z.object({
   // Weekly-hours window start for the per-shift numbers (Approve Hours'
   // fetch start).
   weekFromMs: z.number().int().optional(),
+  // Task 8: the Reports site picker's selection (site ids + "unassigned").
+  siteIds: z.array(z.string().trim().min(1).max(200)).max(1000).optional(),
   want: z
     .object({
       clockEvents: z.boolean().optional(),
@@ -96,7 +105,14 @@ export const getShiftData = onCall(async (request) => {
 
   if (input.purpose === "export") requirePermission(caller, "exportPayroll");
   if (input.purpose === "analytics") requirePermission(caller, "analytics");
-  const seesAll = input.purpose !== "shifts" || hasAllSites(caller.access);
+  // Task 8: "shifts" and "export" are limited to the caller's sites (and
+  // narrowed by siteIds); "analytics" / "overview" stay every site (rule 5,
+  // D13 - TASK 9 reworks "overview").
+  const siteLimited = input.purpose === "shifts" || input.purpose === "export";
+  const picked = siteLimited && input.siteIds ? new Set(input.siteIds) : null;
+  const seesAll = !siteLimited || (hasAllSites(caller.access) && !picked);
+  const siteOk = (siteId: string | null | undefined): boolean =>
+    canAccessSite(caller.access as AdminAccess, siteId) && (!picked || picked.has(siteId ? siteId : UNASSIGNED_SITE));
 
   let startMs = input.startMs ?? 0;
   let endMs = input.endMs ?? 0;
@@ -133,9 +149,9 @@ export const getShiftData = onCall(async (request) => {
   }
   const canSee = (clockInId: string | null | undefined, fallbackSiteId?: string | null): boolean => {
     if (seesAll) return true;
-    if (clockInId && sessionSite.has(clockInId)) return canAccessSite(caller.access as AdminAccess, sessionSite.get(clockInId));
+    if (clockInId && sessionSite.has(clockInId)) return siteOk(sessionSite.get(clockInId));
     if (clockInId) return false;
-    return canAccessSite(caller.access as AdminAccess, fallbackSiteId ?? null);
+    return siteOk(fallbackSiteId ?? null);
   };
 
   const out: Record<string, unknown> = {};
@@ -274,7 +290,12 @@ export const getShiftData = onCall(async (request) => {
 //  - weekWorkedMinutesThrough: net worked minutes from weekFromMs through
 //    this shift (all sites) - the Overtime warning's weekly hours, same
 //    window and Automatic Break as Approve Hours.
+//  - workedMinutes (Task 8 H1, closed shifts only): this shift's net worked
+//    minutes from the same all-sites run (Overtime ON: the day's Automatic
+//    Break lands once per day, on the full day), so a site-narrowed Reports
+//    view shows the same worked hours as the full view.
 export type ServerShiftNumbers = {
+  workedMinutes?: number;
   overtimeMinutes?: number;
   dayKey?: string;
   dayWorkedMinutes?: number;
@@ -397,6 +418,8 @@ export async function overtimeForShifts(
       let weekMs = 0;
       for (const s of shifts) if (s.startMs >= from && s.startMs <= v.ms) weekMs += workedMsById.get(s.id) ?? 0;
       numbers.weekWorkedMinutesThrough = Math.round(weekMs / MINUTE_MS);
+      const ownWorkedMs = workedMsById.get(v.id);
+      if (ownWorkedMs !== undefined) numbers.workedMinutes = Math.round(ownWorkedMs / MINUTE_MS);
       if (otRun) {
         const s = otRun.shifts.find((x) => x.id === v.id);
         if (s) {

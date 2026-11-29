@@ -236,6 +236,7 @@ test("getShiftData shifts: a restricted admin gets only their sites' shifts + FU
   assert.deepEqual(r.overtime.sA, {
     overtimeChanged: null,
     weekWorkedMinutesThrough: 5 * 60,
+    workedMinutes: 5 * 60,
     overtimeMinutes: 0,
     dayKey: "2026-11-16",
     dayWorkedMinutes: 14 * 60,
@@ -273,19 +274,64 @@ test("getShiftData shifts: offline-synced punches (supervisor PIN, Employee App,
   await Promise.all(OFF.map((id) => company().collection("clockEvents").doc(id).delete()));
 });
 
-test("getShiftData export / analytics need their permission and return every site (rules 3 + 5)", async () => {
+test("getShiftData export / analytics need their permission; export = their sites only since Task 8, analytics every site (rule 5)", async () => {
   const u = await seed();
   await assert.rejects(read({ purpose: "export", ...RANGE, want: { clockEvents: true } }, u.restricted), denied);
   await assert.rejects(read({ purpose: "analytics", ...RANGE, want: { clockEvents: true } }, u.restricted), denied);
   await run("setAdminAccess", accessBody("restricted", { permissions: { ...NONE, exportPayroll: true, analytics: true } }), u.owner);
+  // Task 8 (replaces rule 3 / D4): Export payroll no longer opens every site.
   const e = await read({ purpose: "export", ...RANGE, want: { clockEvents: true, approvals: true } }, u.restricted);
-  assert.equal(e.clockEvents.length, 4);
-  assert.equal(e.approvals.length, 2);
+  assert.deepEqual(e.clockEvents.map((x) => x.id).sort(), ["sA", "sA-out"]);
+  assert.deepEqual(e.approvals.map((x) => x.id), ["sA"]);
+  // ...not even by asking for site C by name.
+  const asked = await read({ purpose: "export", ...RANGE, siteIds: ["siteC"], want: { clockEvents: true, approvals: true } }, u.restricted);
+  assert.deepEqual([asked.clockEvents.length, asked.approvals.length], [0, 0]);
+  // The owner's (every site) export is still every site.
+  const allE = await read({ purpose: "export", ...RANGE, want: { clockEvents: true } }, u.owner);
+  assert.equal(allE.clockEvents.length, 4);
   const a = await read({ purpose: "analytics", ...RANGE, want: { clockEvents: true } }, u.restricted);
   assert.equal(a.clockEvents.length, 4);
   // By-shift lookups stay site-filtered.
   const byShift = await read({ purpose: "shifts", clockInEventIds: ["sA", "sC"], want: { approvals: true, tipEdits: false } }, u.restricted);
   assert.deepEqual(byShift.approvals.map((x) => x.id), ["sA"]);
+});
+
+test("getShiftData siteIds (Task 8 picker): only narrows, never past the caller's access; Unassigned needs access", async () => {
+  const u = await seed();
+  await company().update({ overtimeEnabled: true, dailyOvertimeThreshold: 8, weeklyOvertimeThreshold: 40, overtimeMultiplier: 1.5 });
+  // A shift with no job site (Unassigned) for Juan early on Nov 16 (before sA).
+  const base = { employeeId: "juan", employeeName: "Juan", siteId: null, siteName: "", createdByUid: "seed" };
+  await company().collection("clockEvents").doc("sN").set({ ...base, type: "in", timestamp: ct(16, "06:00") });
+  await company().collection("clockEvents").doc("sN-out").set({ ...base, type: "out", timestamp: ct(16, "07:00") });
+  const ids = (r) => r.clockEvents.map((e) => e.id).sort();
+  const want = { clockEvents: true, approvals: true, overtime: true };
+  try {
+    // Owner / all-sites admin: siteIds narrows them too (server path).
+    assert.deepEqual(ids(await read({ purpose: "shifts", ...RANGE, siteIds: ["siteC"], want }, u.owner)), ["sC", "sC-out"]);
+    assert.deepEqual(ids(await read({ purpose: "shifts", ...RANGE, siteIds: ["unassigned"], want }, u.plain)), ["sN", "sN-out"]);
+    // Restricted (Site A only): asking for C or Unassigned gets nothing; A + C = A.
+    assert.deepEqual(ids(await read({ purpose: "shifts", ...RANGE, siteIds: ["siteC"], want }, u.restricted)), []);
+    assert.deepEqual(ids(await read({ purpose: "shifts", ...RANGE, siteIds: ["unassigned"], want }, u.restricted)), []);
+    const ac = await read({ purpose: "shifts", ...RANGE, siteIds: ["siteA", "siteC", "unassigned"], want }, u.restricted);
+    assert.deepEqual(ids(ac), ["sA", "sA-out"]);
+    // Rule 7: the visible A shift's numbers still come from the full day (1h Unassigned + A 5h + C 9h).
+    assert.equal(ac.overtime.sA.overtimeMinutes, 0);
+    assert.equal(ac.overtime.sA.workedMinutes, 5 * 60);
+    assert.equal(ac.overtime.sA.dayWorkedMinutes, 15 * 60);
+    assert.equal(ac.overtime.sA.dayOvertimeMinutes, 7 * 60);
+    // With Unassigned in their access, it comes back.
+    await run("setAdminAccess", accessBody("restricted", { sites: ["siteA", "unassigned"] }), u.owner);
+    assert.deepEqual(ids(await read({ purpose: "shifts", ...RANGE, siteIds: ["unassigned"], want }, u.restricted)), ["sN", "sN-out"]);
+    assert.deepEqual(ids(await read({ purpose: "shifts", ...RANGE, want }, u.restricted)), ["sA", "sA-out", "sN", "sN-out"]);
+    // analytics ignores siteIds (rule 5, unchanged).
+    await run("setAdminAccess", accessBody("restricted", { permissions: { ...NONE, analytics: true } }), u.owner);
+    const an = ids(await read({ purpose: "analytics", ...RANGE, siteIds: ["siteA"], want: { clockEvents: true } }, u.restricted));
+    assert.ok(["sA", "sC", "sN"].every((id) => an.includes(id)));
+    // Bad input is refused.
+    await assert.rejects(read({ purpose: "shifts", ...RANGE, siteIds: [""], want }, u.owner), /Invalid request/);
+  } finally {
+    await Promise.all(["sN", "sN-out"].map((id) => company().collection("clockEvents").doc(id).delete()));
+  }
 });
 
 test("getShiftData overview: every site, but only the recent window (D13)", async () => {
