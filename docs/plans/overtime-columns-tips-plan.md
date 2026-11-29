@@ -607,3 +607,22 @@ Emilio, Nov 28, 2026 (after step 0): A1, B1, C1, D1, E1, F1, G1 (as TASK 9), H1,
 - getShiftData purpose "analytics" (lib/hooks/useSiteCosts.ts): every site's clock events + approvals for the range (up to 400 days), needs the Analytics permission; feeds the site cost / hours charts (rule 5).
 - Alert action buttons are already server-checked by site (adminClockAction, D18), so the gap is reads only.
 
+
+---
+
+## TASK 10 - Excel Est. Pay = the screen, to the cent (follow-up found in Task 8 dev testing, Nov 28) - fix BEFORE Emilio's final review, separate from Tasks 8/9
+- Found: Crescent Krewe on dev, Nov 23-28 - every employee's Total Worked / OT / Tips in the Payroll Hours sheet matched the Reports screen, but Est. Pay was off by a few cents (e.g. Miguel Santos $459.57 screen vs $459.51 Excel; Darnell Pierre $243.67 vs $243.78).
+- Cause: the Excel daily rows store hours ROUNDED to 2 decimals (7.05), and the pay formulas (lib/payrollExcelSheets.ts, e.g. `D*G + OT_RATE*H + TIPS`, plus the summary SUMIFS) recompute pay from those rounded hours; the screen / CSV price the exact minutes.
+- Goal: the Excel pay matches the screen exactly, and still recalculates when a Job is picked in the Excel dropdown.
+- Options (Claude's pick starred, Emilio decides):
+  - A. Store the exact hours in the hour cells (2-decimal number format, so they LOOK the same). Pay matches; but a column of shown 2-decimal values may not add up to the shown total by 0.01 (breaks decision 32 "Shift - Break = Total Worked on every row").
+  - B.* Keep the shown hour cells as they are; add hidden exact-minutes columns (worked minutes, OT minutes) per daily row and price from them: `rate*(workedMin-otMin)/60 + otRate*otMin/60 + tips`. Shown hours unchanged, pay exact, Job dropdown still recalculates. Same change in every sheet that prices hours (Payroll Hours, Full Report, Time History Excel, Overtime ON and OFF layouts).
+  - C. Write pay as a fixed value (no formula). Exact, but picking a Job in Excel no longer recalculates pay (breaks the Excel Job dropdown, decision 6).
+  - D. Make the screen / CSV price the rounded hours instead. Everything agrees, but pay is no longer from the real minutes (cents off from the true wage).
+- Test: unit test on a day like 7h 3m at $17 (screen = Excel to the cent), OT ON + OFF, tips; re-check Crescent Krewe on dev.
+
+## TASK 11 - Analytics totals only (Task 9 decision B2, follow-up)
+- getShiftData purpose "analytics" still sends every site's clock events + approvals to an admin with the Analytics permission (rule 5, kept for now = B1). Follow-up: the server computes the Analytics numbers and sends totals only (no other-site records). Step 0 first.
+
+## Release gate (Emilio, Nov 28)
+- Tasks 8 + 9 are tested on dev only. NO prod deploy until Emilio's final review and testing.
