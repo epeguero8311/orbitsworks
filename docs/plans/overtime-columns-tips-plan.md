@@ -639,3 +639,4 @@ Emilio, Nov 28, 2026 (after step 0): A1, B1, C1, D1, E1, F1, G1 (as TASK 9), H1,
   - A.* Detail gets a row for each open shift: Clock In set, Clock Out blank, Hours 0, a "Missing clock-out" flag in the row (same rule as the screen's "Missing clock-out" column). Summary / Payroll unchanged.
   - B. Keep Detail closed-only; add a short "Open shifts" sheet (employee, site, clock-in, how long open).
   - C. Leave the files as they are; only add a note under Summary ("n open shifts not in Detail").
+- DECIDED (Emilio, Nov 28): A - Detail row per open shift (Clock Out blank, 0h, flagged "Missing clock-out"). Build after the E1 change, same branch.
