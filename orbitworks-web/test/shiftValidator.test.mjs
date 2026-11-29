@@ -3,7 +3,7 @@
 import "./helpers/aliasHooks.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { shiftInputSchema, endMinutesFromClock, SHIFT_ERRORS } from "../lib/validators/shift.ts";
+const { shiftInputSchema, endMinutesFromClock, SHIFT_ERRORS } = await import("../lib/validators/shift.ts");
 import { resolveAdminAccess, hasPermission, accessClaimsFor, PERMISSION_LABELS } from "../lib/adminAccess.ts";
 
 const base = { employeeId: "e1", siteId: "s1", jobId: "cook", day: "2026-11-30", start: 540, end: 1020, breakMin: 30 };

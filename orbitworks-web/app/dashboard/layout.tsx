@@ -11,6 +11,7 @@ import {
   Building2,
   Clock,
   ClipboardCheck,
+  CalendarDays,
   FileText,
   BarChart3,
   CreditCard,
@@ -38,6 +39,9 @@ const NAV_ITEMS = [
   { href: "/dashboard/sites", label: "Jobs", icon: Building2 },
   { href: "/dashboard/time", label: "Time Tracking", icon: Clock },
   { href: "/dashboard/timesheet-approvals", label: "Approvals", icon: ClipboardCheck },
+  // Scheduling V1: every admin/owner (read-only without Scheduling, decision
+  // 2); hidden with the rest for "no access yet" admins.
+  { href: "/dashboard/schedule", label: "Schedule", icon: CalendarDays },
   { href: "/dashboard/reports", label: "Reports", icon: FileText },
   { href: "/dashboard/analytics", label: "Analytics", icon: BarChart3, pro: true, perm: "analytics" as const },
   { href: "/dashboard/crew-access", label: "Crew Access", icon: KeyRound, pro: true },
