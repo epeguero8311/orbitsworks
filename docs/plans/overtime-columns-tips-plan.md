@@ -644,3 +644,5 @@ Emilio, Nov 28, 2026 (after step 0): A1, B1, C1, D1, E1, F1, G1 (as TASK 9), H1,
   - A.* Leave employees with no shift in the range out of Summary / Payroll everywhere (the shift belongs to the day it started) - the empty row goes away in every view.
   - B. Keep the empty row, and make the owner's narrowed view keep it too, so every view matches.
   - C. Leave as is (cosmetic only).
+- DECIDED (Emilio, Nov 29): A - employees with no shift STARTING in the range are left out of Summary / Payroll everywhere. The open-shift Detail row work (decision A above) is CANCELLED.
+- Build order (Emilio, Nov 29), same branch, full suites + dev data check after each: Task 9 (A1 + text-only other-site alerts) -> E1 change -> Ethan fix A -> Task 10 (B). Ask Emilio before deciding anything new.
