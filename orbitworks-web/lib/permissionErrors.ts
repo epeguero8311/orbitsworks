@@ -33,6 +33,7 @@ export const PERMISSION_ACTIONS: Record<PermissionKey, string> = {
   billing: "manage billing",
   settings: "change settings",
   invites: "invite admins or supervisors",
+  scheduling: "add or edit shifts",
 };
 
 export type PermissionContext = {

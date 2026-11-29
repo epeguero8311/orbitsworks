@@ -12,7 +12,8 @@
 //  - full:  "Full access" admin - acts like the owner (incl. billing).
 //  - admin: only the sites + permissions given to them.
 // Missing adminAccess on an admin = a legacy admin from before Task 4:
-// All sites + every permission EXCEPT Billing (D6/D8) - nothing changes at ship.
+// All sites + every permission EXCEPT Billing (D6/D8) and Scheduling
+// (Scheduling V1 decision 5) - nothing changes at ship; the owner turns them on.
 
 export const PERMISSION_KEYS = [
   "approveHours",
@@ -23,6 +24,7 @@ export const PERMISSION_KEYS = [
   "billing",
   "settings",
   "invites",
+  "scheduling",
 ] as const;
 export type PermissionKey = (typeof PERMISSION_KEYS)[number];
 export type Permissions = Record<PermissionKey, boolean>;
@@ -36,6 +38,7 @@ export const PERMISSION_LABELS: Record<PermissionKey, string> = {
   billing: "Billing",
   settings: "Settings",
   invites: "Invite admins / supervisors",
+  scheduling: "Scheduling (add / edit shifts)",
 };
 
 // "Unassigned" in an admin's site list = shifts with no job site.
@@ -64,7 +67,9 @@ function allPermissions(value: boolean): Permissions {
 export const NO_PERMISSIONS: Permissions = allPermissions(false);
 export const EVERY_PERMISSION: Permissions = allPermissions(true);
 // D8: a legacy admin keeps everything they have today - Billing was owner-only.
-export const LEGACY_ADMIN_PERMISSIONS: Permissions = { ...EVERY_PERMISSION, billing: false };
+// Scheduling V1 (decision 5): Scheduling is new, so a legacy admin doesn't get
+// it either - the owner turns it on (firestore.rules hasPerm mirrors this).
+export const LEGACY_ADMIN_PERMISSIONS: Permissions = { ...EVERY_PERMISSION, billing: false, scheduling: false };
 
 // D9: what a NEW admin (invite / Make admin) starts with.
 export const NEW_ADMIN_ACCESS: StoredAdminAccess = { level: "admin", sites: [], permissions: NO_PERMISSIONS };
@@ -131,6 +136,7 @@ export const PERMISSION_CODES: Record<PermissionKey, string> = {
   billing: "bil",
   settings: "set",
   invites: "inv",
+  scheduling: "sch",
 };
 
 export type AccessClaims = {

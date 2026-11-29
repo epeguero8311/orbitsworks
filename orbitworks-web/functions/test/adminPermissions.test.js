@@ -25,7 +25,7 @@ const funcs = require("../lib/index.js");
 
 const C = "co1";
 const P = process.env.GCLOUD_PROJECT;
-const ALL = { approveHours: true, employees: true, editPay: true, exportPayroll: true, analytics: true, billing: true, settings: true, invites: true };
+const ALL = { approveHours: true, employees: true, editPay: true, exportPayroll: true, analytics: true, billing: true, settings: true, invites: true, scheduling: true };
 const NONE = Object.fromEntries(Object.keys(ALL).map((k) => [k, false]));
 
 async function clearAll() {
@@ -101,6 +101,19 @@ test("setAdminAccess: owner > Full access > Admin; nobody edits the owner or the
   // Nobody edits themselves; nobody edits the owner.
   await assert.rejects(run("setAdminAccess", accessBody("full"), u.full), denied);
   await assert.rejects(run("setAdminAccess", accessBody("owner"), u.full), denied);
+  // Scheduling V1: an older website build sends no `scheduling` key - the
+  // save still goes through and Scheduling reads as off.
+  const { scheduling: _omit, ...oldClientPerms } = { ...NONE, approveHours: true };
+  await run("setAdminAccess", accessBody("plain", { permissions: oldClientPerms }), u.owner);
+  assert.equal((await user("plain")).adminAccess.permissions.scheduling, false);
+  assert.deepEqual((await claims("plain")).perms, ["ah"]);
+  // ...and a new build that turns it on gets "sch" in the claims.
+  await run("setAdminAccess", accessBody("plain", { permissions: { ...NONE, scheduling: true } }), u.owner);
+  assert.equal((await user("plain")).adminAccess.permissions.scheduling, true);
+  assert.deepEqual((await claims("plain")).perms, ["sch"]);
+  // A missing OLD key is still refused.
+  const { approveHours: _gone, ...missingOld } = { ...NONE };
+  await assert.rejects(run("setAdminAccess", accessBody("plain", { permissions: missingOld }), u.owner), (e) => e.code === "invalid-argument");
   // Unknown sites refused.
   await assert.rejects(run("setAdminAccess", accessBody("plain", { sites: ["nope"] }), u.owner), (e) => e.code === "invalid-argument");
 });

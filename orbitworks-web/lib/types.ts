@@ -60,6 +60,38 @@ export interface Job {
   overtimeRateHistory?: OvertimeRateHistoryEntry[];
 }
 
+// ---- Scheduling V1 (docs/scheduling-v1-plan.md) ----
+// companies/{companyId}/shifts/{shiftId} - one planned shift. Written by the
+// website only, by admins with the Scheduling permission (firestore.rules
+// validShift); every admin/owner of the company can read them (decision 2:
+// read-only view without the permission). Days and minutes are in the
+// company time zone (decision 8). Overnight: end > 1440 and the shift
+// belongs to `day`, the day it starts.
+// Planned break choices: none / 15m / 30m / 45m / 1h / 1.5h / 2h
+// (SHIFT_BREAK_MINUTES in lib/validators/shift.ts lists them).
+export type ShiftBreakMinutes = 0 | 15 | 30 | 45 | 60 | 90 | 120;
+
+export interface Shift {
+  id: string;
+  companyId: string;
+  employeeId: string;
+  siteId: string;
+  // The job (Titles & Pay) this shift is paid as. Defaults to the employee's
+  // main job; null = no title (employee on a custom rate).
+  jobId: string | null;
+  day: string; // YYYY-MM-DD, the day the shift starts
+  start: number; // minutes from midnight, 0..1439
+  end: number; // minutes from midnight of `day`, start+1 .. start+1440
+  breakMin: ShiftBreakMinutes; // planned break - expected only, never enforced
+  // Shared by every shift made by one "Repeat" add, so edit/delete can offer
+  // "This and following". null/absent = a one-off shift.
+  repeatGroupId?: string | null;
+  createdBy: string; // uid
+  updatedBy: string; // uid
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
 // One entry per Overtime rate change on a title. overtimeRate null = the
 // title had no fixed OT rate from that date (multiplier applied).
 export interface OvertimeRateHistoryEntry {
