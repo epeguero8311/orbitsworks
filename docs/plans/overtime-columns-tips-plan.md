@@ -550,6 +550,8 @@ Things that could not be tested on dev for Task 2, and what each needs:
 
 ## TASK 8 - Reports job site picker (planned Nov 28, 2026 - decisions made, building on feature/reports-site-picker)
 
+STATUS (Nov 28): BUILT on feature/reports-site-picker (off main 5110310): c6b29a2 docs, 367c36a code. Local checks: functions 833/833 + liveClientsCompat 14/14 (emulators), web unit 265/265 incl. test/reportSiteFilter.test.mjs (Juan + Automatic Break), web tsc + build OK, changed files lint-clean. NOT YET: dev deploy (getShiftData + dev site), browser checks on dev (Security Test Co), TASK 9. No prod.
+
 Goal: the Reports page gets a job site picker. It decides what the admin SEES on Reports, and every Reports download is exactly that view (same date range + same selected sites). REPLACES Task 4 rule 3 / D4 (Reports part) / D12.
 
 ### Requirements (Emilio, Nov 28)
