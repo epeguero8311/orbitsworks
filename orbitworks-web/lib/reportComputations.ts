@@ -144,11 +144,15 @@ export function buildEmployeeExportRecords(
   employeeDocs: QueryDocumentSnapshot<DocumentData>[],
   jobsMap: Map<string, Job>,
   siteNameById: Map<string, string>,
-  defaultRateByEmployeeId: Map<string, number | null>
+  defaultRateByEmployeeId: Map<string, number | null>,
+  // E1 change (Task 8): a narrowed view lists only the shown sites in the
+  // Job Sites column. Omitted = every assigned site.
+  siteShown: (siteId: string) => boolean = () => true
 ): EmployeeExportRecord[] {
   return employeeDocs.map((d) => {
     const data = d.data() as EmployeeDocData;
     const siteNames = (data.assignedSiteIds ?? [])
+      .filter(siteShown)
       .map((id) => siteNameById.get(id) ?? "Unknown site")
       .join("; ");
     // Job name, else the typed title, else Customized / Not specified

@@ -50,6 +50,7 @@ import {
 import { toastIfPermissionDenied } from "@/lib/permissionErrors";
 import { reportComputedWith, reportSettingsKey, type ReportComputedWith } from "@/lib/reportRunSettings";
 import {
+  employeeInSites,
   filterEventsBySite,
   linkedRecordAllowed,
   siteAllowed,
@@ -94,7 +95,7 @@ export function useReports() {
   // (Overtime OFF, Tips OFF) - runReport waits for the company doc.
   const { settings, loading: settingsLoading } = useCompanySettings();
   const companyId = userData?.companyId;
-  const { serverReads } = useAdminAccess();
+  const { serverReads, access } = useAdminAccess();
 
   // Task 4: the server data for a restricted admin's report - the widest
   // window any part of the report reads (the OT week before startDate).
@@ -326,12 +327,21 @@ export function useReports() {
         });
         out.activeJobSiteCount = (activeSites);
 
+        // E1 change (Task 8): a narrowed view (picked sites, or an Admin
+        // limited to some sites) lists only employees with a shown shift or
+        // assigned to a shown site, and only the shown sites in their row.
+        const shownSites: ReadonlySet<string> | null =
+          siteFilter ?? (source === "server" && access.sites !== "all" ? new Set(access.sites) : null);
+        const employeeIdsWithShift = new Set(gatedEvents.map((e) => e.employeeId));
         out.employeeRecords = (
           buildEmployeeExportRecords(
-            employeeDocs,
+            employeeDocs.filter((d) =>
+              employeeInSites(d.id, d.data().assignedSiteIds as string[] | undefined, shownSites, employeeIdsWithShift)
+            ),
             jobsMap,
             siteNameByIdAll,
-            defaultRateByEmployeeId
+            defaultRateByEmployeeId,
+            (id) => !shownSites || shownSites.has(id)
           )
         );
 
@@ -551,7 +561,7 @@ export function useReports() {
     },
     // settings as a whole: the Overtime branch reads several of its fields
     // (toggle, thresholds, multiplier, rounding, time zone).
-    [companyId, settings, loadServerReportData]
+    [companyId, settings, loadServerReportData, access]
   );
 
   // The latest run asked for (kept even while it waits for the settings or

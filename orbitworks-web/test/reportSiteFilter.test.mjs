@@ -175,3 +175,16 @@ test("narrowed day with no picked shift = no row; unfiltered rows unchanged", ()
   assert.deepEqual(rows(shifts, { visibleClockInIds: new Set() }), []);
   assert.deepEqual(rows(shifts, { visibleClockInIds: new Set(["sC"]) }), rows(shifts));
 });
+
+test("E1 change: Employees sheet = shown shift OR assigned to a shown site (no sites = Unassigned)", async () => {
+  const { employeeInSites } = await import("../lib/reportSiteFilter.ts");
+  const shift = new Set(["worked-c"]);
+  const picked = new Set(["A", "B"]);
+  assert.equal(employeeInSites("x", ["A"], picked, shift), true, "assigned to A");
+  assert.equal(employeeInSites("x", ["C", "B"], picked, shift), true, "assigned to B (and C)");
+  assert.equal(employeeInSites("x", ["C"], picked, shift), false, "C only");
+  assert.equal(employeeInSites("worked-c", ["C"], picked, shift), true, "has a shown shift");
+  assert.equal(employeeInSites("x", [], picked, shift), false, "no sites, Unassigned not shown");
+  assert.equal(employeeInSites("x", undefined, new Set(["unassigned"]), shift), true, "no sites = Unassigned");
+  assert.equal(employeeInSites("x", ["C"], null, shift), true, "not narrowed = everyone");
+});

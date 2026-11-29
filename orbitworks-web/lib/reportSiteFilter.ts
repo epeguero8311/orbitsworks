@@ -110,6 +110,22 @@ export function filterEventsBySite<T extends { id: string; employeeId?: string |
   });
 }
 
+// E1 change (Emilio, Nov 28): with the view narrowed to some sites, the
+// Employees sheet keeps only employees with a shown shift OR assigned to a
+// shown site (no assigned site = Unassigned). allowed null = no narrowing.
+export function employeeInSites(
+  employeeId: string,
+  assignedSiteIds: ReadonlyArray<string> | undefined,
+  allowed: ReadonlySet<string> | null,
+  employeeIdsWithShift: ReadonlySet<string>
+): boolean {
+  if (!allowed) return true;
+  if (employeeIdsWithShift.has(employeeId)) return true;
+  const assigned = assignedSiteIds ?? [];
+  if (assigned.length === 0) return allowed.has(UNASSIGNED_SITE);
+  return assigned.some((id) => allowed.has(id));
+}
+
 // A note / site exit tied to a shift goes by that shift's clock-in site
 // (when the clock-in is known), else by its own siteId.
 export function linkedRecordAllowed(
