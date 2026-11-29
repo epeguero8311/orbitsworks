@@ -148,5 +148,17 @@ const thA16 = inOn(th, 16, "site-a");
 const thO = thA16 && th.overtime?.[thA16.id];
 rec("j", "A-only admin Time History: Site A only, OT/worked from the full week", eq(thSites, ["site-a"]) && !!thO && thO.overtimeMinutes === 0 && thO.workedMinutes === 300 && thO.dayWorkedMinutes === 840, `${thSites.join(",")} ${JSON.stringify(thO)}`);
 
+// ---- Task 9 (A1): Overview never sends a restricted admin another site's records ----
+const nowMs = Date.now();
+const OV = { startMs: nowMs - 8 * 86400000, endMs: nowMs + 60000, want: { clockEvents: true, siteExits: true } };
+const adaOv = await ada({ purpose: "overview", ...OV });
+const foreign = adaOv.clockEvents.filter((e) => e.siteId !== "site-a").length + adaOv.siteExits.filter((e) => e.siteId !== "site-a").length;
+rec("T9", "A-only admin overview: zero other-site clock events / site exits", foreign === 0, `${adaOv.clockEvents.length} events, ${adaOv.siteExits.length} exits, foreign=${foreign}`);
+rec("T9", "A-only admin overview: plain Overview values present (active / attendance / exits)", !!adaOv.overview && Array.isArray(adaOv.overview.active) && Array.isArray(adaOv.overview.attendance) && Array.isArray(adaOv.overview.exits));
+const badKeys = (adaOv.overview?.active ?? []).filter((a) => Object.keys(a).sort().join() !== "employeeId,employeeName,sinceMs,siteId,siteName,status,workedMinutes");
+rec("T9", "clocked-in entries carry only name / site / status / since / worked minutes", badKeys.length === 0);
+const ownerOv = await owner({ purpose: "overview", ...OV });
+rec("T9", "owner overview unchanged (full records, no summary)", ownerOv.overview === undefined || ownerOv.overview === null);
+
 console.log(failed ? `\n${failed} FAILED` : "\nALL PASSED");
 process.exit(failed ? 1 : 0);
