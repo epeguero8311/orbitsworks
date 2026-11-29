@@ -6,6 +6,9 @@
 //   cd functions && npm run build
 //   node scripts/devSeedSitePicker.js --project orbitworks-dev-ew             (dry run)
 //   node scripts/devSeedSitePicker.js --project orbitworks-dev-ew --apply     (writes)
+//   node scripts/devSeedSitePicker.js --project orbitworks-dev-ew --apply --crescent
+//       (only adds 4 admin logins to the Crescent Krewe demo company on dev -
+//        no shifts, sites or settings change there; see CRESCENT below)
 //   node scripts/devSeedSitePicker.js --project orbitworks-dev-ew --apply --restore
 //       (puts the company's Overtime / Automatic Break settings back to what
 //        they were before --apply; the added sites, logins and shifts stay)
@@ -36,7 +39,7 @@ const crypto = require("node:crypto");
 const guard = require("./lib/projectGuard");
 
 const DEV = "orbitworks-dev-ew";
-const args = guard.parseArgs(process.argv.slice(2), "devSeedSitePicker.js", ["--restore"]);
+const args = guard.parseArgs(process.argv.slice(2), "devSeedSitePicker.js", ["--restore", "--crescent"]);
 if (args.project !== DEV) guard.fail(`This script only runs with --project ${DEV}.`);
 guard.lockProject(args.project);
 
@@ -64,6 +67,18 @@ const ADMINS = {
   abu: { email: "sec-admin-abu@dev.orbitsworks.test", name: "Una ABU", sites: ["site-a", "site-b", "unassigned"], permissions: ALL_BUT_BILLING },
   noexport: { email: "sec-admin-noexport@dev.orbitsworks.test", name: "Nora NoExport", sites: ["site-a", "site-b"], permissions: { ...ALL_BUT_BILLING, exportPayroll: false } },
 };
+// --crescent: Crescent Krewe Hospitality Group on dev (more employees).
+const CRESCENT = {
+  companyName: "Crescent Krewe Hospitality Group",
+  fritzels: "NLA2EmDYD5vEFjJTVulI", // Fritzel's European Jazz Pub
+  krazy: "GeiGENgGETwjsIIJAtOv", // Krazy Korner
+};
+const CRESCENT_ADMINS = {
+  ckfk: { email: "ck-admin-fk@dev.orbitsworks.test", name: "CK Fritzels+Krazy", sites: [CRESCENT.fritzels, CRESCENT.krazy], permissions: ALL_BUT_BILLING },
+  ckfku: { email: "ck-admin-fku@dev.orbitsworks.test", name: "CK Fritzels+Krazy+Unassigned", sites: [CRESCENT.fritzels, CRESCENT.krazy, "unassigned"], permissions: ALL_BUT_BILLING },
+  ckf: { email: "ck-admin-f@dev.orbitsworks.test", name: "CK Fritzels only", sites: [CRESCENT.fritzels], permissions: ALL_BUT_BILLING },
+  cknoexport: { email: "ck-admin-noexport@dev.orbitsworks.test", name: "CK NoExport", sites: [CRESCENT.fritzels, CRESCENT.krazy], permissions: { ...ALL_BUT_BILLING, exportPayroll: false } },
+};
 // Chicago, Nov 2026 is CST (UTC-6).
 const ct = (day, h) => Date.UTC(2026, 10, day, h + 6, 0);
 const dateKey = (day) => `2026-11-${String(day).padStart(2, "0")}`;
@@ -77,8 +92,38 @@ async function main() {
   const { writeRoleClaims } = require(path.join(libDir, "adminAccess.js"));
   guard.assertResolvedProject(admin, args.project);
   const { FieldValue, Timestamp } = admin.firestore;
-  const mode = args.restore ? "RESTORE" : "SEED";
+  const mode = args.restore ? "RESTORE" : args.crescent ? "CRESCENT LOGINS" : "SEED";
   console.log(`[devSeedSitePicker] project=${args.project} ${mode} ${args.apply ? "APPLY" : "DRY RUN (no writes)"}`);
+
+  if (args.crescent) {
+    const cs = await db.collection("companies").where("name", "==", CRESCENT.companyName).get();
+    if (cs.size !== 1) guard.fail(`expected exactly one "${CRESCENT.companyName}" on dev, found ${cs.size}.`);
+    const ck = cs.docs[0];
+    for (const id of [CRESCENT.fritzels, CRESCENT.krazy]) {
+      if (!(await ck.ref.collection("jobSites").doc(id).get()).exists) guard.fail(`job site ${id} not found in ${ck.id}.`);
+    }
+    for (const a of Object.values(CRESCENT_ADMINS)) {
+      if (await admin.auth().getUserByEmail(a.email).catch(() => null)) guard.fail(`${a.email} already exists - nothing written.`);
+    }
+    console.log(`  ${CRESCENT.companyName} (${ck.id}): ${Object.values(CRESCENT_ADMINS).map((a) => `${a.name} ${a.email}`).join("; ")}`);
+    if (!args.apply) return console.log("Dry run - nothing written.");
+    const pws = {};
+    for (const [k, a] of Object.entries(CRESCENT_ADMINS)) {
+      pws[k] = crypto.randomBytes(12).toString("base64url");
+      const u = await admin.auth().createUser({ email: a.email, password: pws[k], emailVerified: true, displayName: a.name });
+      await db.collection("users").doc(u.uid).set({
+        role: "admin", companyId: ck.id, name: a.name, email: a.email, assignedSiteIds: a.sites.filter((x) => x !== "unassigned"),
+        adminAccess: { level: "admin", sites: a.sites, permissions: a.permissions }, createdAt: FieldValue.serverTimestamp(), devSeed: "site-picker",
+      });
+      await writeRoleClaims(u.uid, { role: "admin", companyId: ck.id });
+    }
+    fs.appendFileSync(LOGINS_FILE, [
+      "",
+      `# DEV ONLY - Task 8 site picker logins in ${CRESCENT.companyName} (${ck.id}), scripts/devSeedSitePicker.js --crescent, ${new Date().toISOString().slice(0, 10)}.`,
+      ...Object.entries(CRESCENT_ADMINS).map(([k, a]) => `${k} (${a.name}): email=${a.email} password=${pws[k]}`),
+    ].join("\n") + "\n");
+    return console.log(`Done. Logins written to ${path.basename(LOGINS_FILE)} (gitignored).`);
+  }
 
   const companyRef = db.collection("companies").doc(COMPANY_ID);
   const company = await companyRef.get();
