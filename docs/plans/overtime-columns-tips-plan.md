@@ -640,3 +640,7 @@ Emilio, Nov 28, 2026 (after step 0): A1, B1, C1, D1, E1, F1, G1 (as TASK 9), H1,
   - B. Keep Detail closed-only; add a short "Open shifts" sheet (employee, site, clock-in, how long open).
   - C. Leave the files as they are; only add a note under Summary ("n open shifts not in Detail").
 - DECIDED (Emilio, Nov 28): A - Detail row per open shift (Clock Out blank, 0h, flagged "Missing clock-out"). Build after the E1 change, same branch.
+- CORRECTION (Nov 29, Claude): the diagnosis above was WRONG. Ethan Landry has no open shift. His shift ran Sun Nov 22 6:52 PM -> Mon Nov 23 1:59 AM (Fritzel's, approved); with the range starting Nov 23 only its clock-out is in range, the shift belongs to Nov 22, and Summary / Payroll show an EMPTY row (0 sessions, 0 open sessions, 0 hours). The owner's narrowed view drops that lone clock-out (no clock-in in range -> no known site), a restricted admin's view keeps it (the server pairs with a 2-day look-back), so the empty row shows in some views and not others. No hours or pay are affected. Decision A is ON HOLD until Emilio re-decides on the real issue:
+  - A.* Leave employees with no shift in the range out of Summary / Payroll everywhere (the shift belongs to the day it started) - the empty row goes away in every view.
+  - B. Keep the empty row, and make the owner's narrowed view keep it too, so every view matches.
+  - C. Leave as is (cosmetic only).
