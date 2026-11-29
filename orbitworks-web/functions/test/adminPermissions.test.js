@@ -327,6 +327,10 @@ test("getShiftData siteIds (Task 8 picker): only narrows, never past the caller'
     await run("setAdminAccess", accessBody("restricted", { permissions: { ...NONE, analytics: true } }), u.owner);
     const an = ids(await read({ purpose: "analytics", ...RANGE, siteIds: ["siteA"], want: { clockEvents: true } }, u.restricted));
     assert.ok(["sA", "sC", "sN"].every((id) => an.includes(id)));
+    // null siteIds (what the callable SDK sends for an undefined field) =
+    // no narrowing, not an error (bug found in dev testing Nov 28).
+    // (Access is Site A only again here - the analytics step reset it.)
+    assert.deepEqual(ids(await read({ purpose: "shifts", ...RANGE, siteIds: null, want }, u.restricted)), ["sA", "sA-out"]);
     // Bad input is refused.
     await assert.rejects(read({ purpose: "shifts", ...RANGE, siteIds: [""], want }, u.owner), /Invalid request/);
   } finally {

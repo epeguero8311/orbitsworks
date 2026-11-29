@@ -90,7 +90,10 @@ export function toDocs(raw: unknown): DocLike[] {
 
 export async function fetchShiftData(req: ShiftDataRequest): Promise<ShiftDataResult> {
   const fn = httpsCallable(functions, "getShiftData");
-  const res = (await fn(req)).data as Record<string, unknown>;
+  // The callable SDK turns an undefined field into null - leave unset
+  // optional fields out entirely (Task 8: siteIds undefined = no narrowing).
+  const body = Object.fromEntries(Object.entries(req).filter(([, v]) => v !== undefined));
+  const res = (await fn(body)).data as Record<string, unknown>;
   return {
     clockEvents: toDocs(res.clockEvents),
     approvals: toDocs(res.approvals),

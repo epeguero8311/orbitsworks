@@ -54,7 +54,8 @@ const schema = z.object({
   // fetch start).
   weekFromMs: z.number().int().optional(),
   // Task 8: the Reports site picker's selection (site ids + "unassigned").
-  siteIds: z.array(z.string().trim().min(1).max(200)).max(1000).optional(),
+  // null = omitted (the callable SDK sends an undefined field as null).
+  siteIds: z.array(z.string().trim().min(1).max(200)).max(1000).nullish(),
   want: z
     .object({
       clockEvents: z.boolean().optional(),
