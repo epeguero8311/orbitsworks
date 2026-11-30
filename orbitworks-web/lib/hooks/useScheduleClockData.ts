@@ -13,8 +13,10 @@ import type { ScheduleApproval, ScheduleClockEvent } from "@/lib/scheduleStatus"
 // - Full admins: one live listener per collection (clockEvents by raw
 //   `timestamp`, timesheetApprovals by `date`) - same queries as
 //   useTimesheetApprovals.
-// - Site-limited admins (serverReads): the existing getShiftData server
-//   path (their sites' sessions only), refreshed every 30 s.
+// - Site-limited admins (serverReads): the getShiftData server path, purpose
+//   "schedule" (Step 6): their sites' sessions + the other-site sessions
+//   whose clock-in matched a shift at their sites (minimal fields: employee,
+//   type, time, site - enough for the status colors), refreshed every 30 s.
 export type ScheduleClockRange = {
   startMs: number;
   endMs: number;
@@ -41,10 +43,19 @@ export function useScheduleClockData(range: ScheduleClockRange) {
       const load = () => {
         const seq = ++requestSeq.current;
         const isLatest = () => !cancelled && seq === requestSeq.current;
-        fetchShiftData({ purpose: "shifts", startMs, endMs, startDate, endDate, want: { clockEvents: true, approvals: true } })
+        fetchShiftData({ purpose: "schedule", startMs, endMs, startDate, endDate, want: { clockEvents: true, approvals: true } })
           .then((res) => {
             if (!isLatest()) return;
-            setEvents(res.clockEvents.map((d) => ({ id: d.id, ...(d.data() as Omit<ScheduleClockEvent, "id">) })));
+            const own = res.clockEvents.map((d) => ({ id: d.id, ...(d.data() as Omit<ScheduleClockEvent, "id">) }));
+            const otherSite: ScheduleClockEvent[] = res.scheduleSessions.map((e) => ({
+              id: e.id,
+              employeeId: e.employeeId,
+              type: e.type as ScheduleClockEvent["type"],
+              siteId: e.siteId,
+              siteName: "",
+              timestamp: Timestamp.fromMillis(e.ms),
+            }));
+            setEvents([...own, ...otherSite]);
             setApprovals(new Map(res.approvals.map((d) => [d.id, d.data() as ScheduleApproval])));
             setError("");
             setLoadedKey(key);

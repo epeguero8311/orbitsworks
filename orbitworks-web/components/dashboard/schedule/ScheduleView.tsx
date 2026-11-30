@@ -200,8 +200,8 @@ export function ScheduleView({
   );
   const spans = useMemo(() => shiftSpans(api.shifts, settings.timeZone), [api.shifts, settings.timeZone]);
   const status = useMemo(
-    () => scheduleStatuses({ spans, sessions, nowMs, graceMin: settings.graceMin, siteVisible, limited: clock.limited }),
-    [spans, sessions, nowMs, settings.graceMin, siteVisible, clock.limited],
+    () => scheduleStatuses({ spans, sessions, nowMs, graceMin: settings.graceMin, siteVisible }),
+    [spans, sessions, nowMs, settings.graceMin, siteVisible],
   );
   const statusOf: StatusOf = useCallback(
     (s: Shift) => (clockReady ? status.byShift.get(s.id) : undefined),
@@ -371,7 +371,7 @@ export function ScheduleView({
       const tail = s.outMs === null ? " · working now" : ` · clocked out ${fmt(s.outMs)}`;
       return `Clocked in ${fmt(s.inMs)}${site ? ` at ${site}` : ""}${late}${tail}`;
     }
-    if (st.kind === "noClockIn") return st.hint ?? "No clock-in";
+    if (st.kind === "noClockIn") return "No clock-in";
     const span = spans.find((x) => x.id === shift.id);
     return span && nowMs < span.startMs ? "Not started yet" : "No clock-in yet";
   }

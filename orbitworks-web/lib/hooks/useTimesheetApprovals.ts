@@ -26,6 +26,7 @@ import { clockInIds } from "@/lib/shiftComments";
 import { useAdminAccess } from "@/lib/hooks/useAdminAccess";
 import { fetchShiftData, SERVER_REFRESH_MS, type ServerShiftOvertime } from "@/lib/shiftData";
 import { sessionComments, type EventComment } from "@/lib/clockEventComments";
+import { pickedSessionJobId } from "@/lib/sessionJob";
 import type { ClockEvent, Flag, ShiftNote, SiteExit, TimesheetApproval } from "@/lib/types";
 
 export type ApprovalRow = {
@@ -467,7 +468,9 @@ export function useTimesheetApprovals(startDate: string, endDate: string = start
               comments: commentsByClockIn.get(pendingIn.id) ?? [],
               siteExits: exitsByClockIn.get(pendingIn.id) ?? [],
               punchComments: sessionComments(clockInEvent, clockOutEvent),
-              jobId: approval?.jobId ?? null,
+              // Step 6: approved / kept job -> the matched shift's job; null
+              // = the blank (main job) option. Approving sends it as picked.
+              jobId: pickedSessionJobId(approval, pendingIn.scheduledJobId),
               defaultJobId: employee.jobId ?? null,
               defaultCustomRate: employee.jobId ? null : employee.hourlyRate ?? null,
               tipCents: typeof approval?.tipCents === "number" ? approval.tipCents : 0,

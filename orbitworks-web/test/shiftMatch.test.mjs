@@ -3,11 +3,10 @@
 // answers. Plain Node. Run via: node --test test/shiftMatch.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 
 const web = await import("../lib/shiftMatch.ts");
 const FN_URL = new URL("../functions/src/shiftMatchModel.ts", import.meta.url);
-const hasCopy = existsSync(FN_URL);
 
 const H = 3_600_000;
 const M = 60_000;
@@ -59,13 +58,59 @@ for (const [name, run, expected] of CASES) {
   test(`match: ${name}`, () => assert.deepEqual(run(web), expected));
 }
 
-test("parity: functions/src/shiftMatchModel.ts is an exact copy (after its 3-line header)", { skip: hasCopy ? false : "functions copy is added in Step 6" }, () => {
+test("parity: functions/src/shiftMatchModel.ts is an exact copy (after its 3-line header)", () => {
   const a = readFileSync(new URL("../lib/shiftMatch.ts", import.meta.url), "utf8").replace(/\r\n/g, "\n");
   const b = readFileSync(FN_URL, "utf8").replace(/\r\n/g, "\n");
   assert.equal(b.split("\n").slice(3).join("\n"), a);
 });
 
-test("parity: the functions copy gives the same answers on every case", { skip: hasCopy ? false : "functions copy is added in Step 6" }, async () => {
+test("parity: the functions copy gives the same answers on every case", async () => {
   const fn = await import(FN_URL.href);
   for (const [name, run] of CASES) assert.deepEqual(run(fn), run(web), name);
+});
+
+// ---- Step 6: lib/shiftTime.ts (zonedMs) + its functions copy ----
+const TIME_URL = new URL("../functions/src/shiftTimeModel.ts", import.meta.url);
+const webTime = await import("../lib/shiftTime.ts");
+const { companyLocalToIso } = await import("../lib/joinCodes/time.ts");
+
+// The old web zonedMs (Step 5), kept here to prove the move changed nothing.
+function oldZonedMs(day, minutes, tz) {
+  const d = webTime.shiftAddDays(day, Math.floor(minutes / 1440));
+  const m = ((minutes % 1440) + 1440) % 1440;
+  const iso = companyLocalToIso(`${d}T${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`, tz);
+  return iso ? Date.parse(iso) : NaN;
+}
+const TIME_CASES = [];
+for (const tz of ["America/Chicago", "America/New_York", "America/Los_Angeles", "UTC"]) {
+  for (const day of ["2026-03-07", "2026-03-08", "2026-03-09", "2026-07-01", "2026-10-31", "2026-11-01", "2026-11-02", "2026-12-31"]) {
+    for (const min of [0, 59, 60, 119, 120, 150, 179, 180, 540, 1020, 1439, 1440, 1500, 1620, 2879]) TIME_CASES.push([day, min, tz]);
+  }
+}
+
+test("shiftTime: zonedMs gives exactly what the Step 5 web zonedMs gave (DST days, overnight)", () => {
+  for (const [day, min, tz] of TIME_CASES) assert.equal(webTime.zonedMs(day, min, tz), oldZonedMs(day, min, tz), `${day} ${min} ${tz}`);
+});
+
+test("shiftTime: CST/CDT spot checks + zonedDayKey", () => {
+  assert.equal(webTime.zonedMs("2026-12-01", 540, "America/Chicago"), Date.parse("2026-12-01T15:00:00Z"));
+  assert.equal(webTime.zonedMs("2026-07-01", 1500, "America/Chicago"), Date.parse("2026-07-02T06:00:00Z"));
+  assert.ok(Number.isNaN(webTime.zonedMs("bad", 0, "America/Chicago")));
+  assert.equal(webTime.zonedDayKey(Date.parse("2026-12-02T05:30:00Z"), "America/Chicago"), "2026-12-01");
+  assert.equal(webTime.zonedDayKey(Date.parse("2026-12-02T06:30:00Z"), "America/Chicago"), "2026-12-02");
+});
+
+test("parity: functions/src/shiftTimeModel.ts is an exact copy (after its 3-line header)", () => {
+  const a = readFileSync(new URL("../lib/shiftTime.ts", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  const b = readFileSync(TIME_URL, "utf8").replace(/\r\n/g, "\n");
+  assert.equal(b.split("\n").slice(3).join("\n"), a);
+});
+
+test("parity: the functions time copy gives the same ms and day keys", async () => {
+  const fn = await import(TIME_URL.href);
+  for (const [day, min, tz] of TIME_CASES) {
+    const ms = webTime.zonedMs(day, min, tz);
+    assert.equal(fn.zonedMs(day, min, tz), ms);
+    assert.equal(fn.zonedDayKey(ms, tz), webTime.zonedDayKey(ms, tz));
+  }
 });

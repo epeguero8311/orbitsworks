@@ -1,6 +1,14 @@
 {
   "indexes": [
     {
+      "collectionGroup": "shifts",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "employeeId", "order": "ASCENDING" },
+        { "fieldPath": "day", "order": "ASCENDING" }
+      ]
+    },
+    {
       "collectionGroup": "clockEvents",
       "queryScope": "COLLECTION",
       "fields": [

@@ -31,6 +31,13 @@ import { applyAutoBreak } from "./autoBreak";
 //                 site as plain values (clocked-in list, attendance counts,
 //                 site exits reduced to name / site / time) - never another
 //                 site's raw clock events or site exits.
+//  - "schedule":  Scheduling V1 Step 6 - the Schedule page (useScheduleClockData
+//                 only). Same as "shifts", plus `scheduleSessions`: the
+//                 events of other-site sessions whose clock-in matched a
+//                 shift AT the caller's sites (clock-in shiftId), reduced to
+//                 employeeId / type / effective time / siteId / shiftId - no
+//                 photos, location, comments or notes. So a shift at their
+//                 site worked from another site isn't shown as "No clock-in".
 // siteIds (Task 8, "shifts" / "export" only): the Reports site picker's
 // selection (job site ids + "unassigned"). It can only NARROW what the
 // caller may see - a site outside their access never comes back, whatever
@@ -44,7 +51,7 @@ const PAIRING_BUFFER_MS = 2 * DAY_MS;
 const DATE_KEY = /^\d{4}-\d{2}-\d{2}$/;
 
 const schema = z.object({
-  purpose: z.enum(["shifts", "export", "analytics", "overview"]),
+  purpose: z.enum(["shifts", "export", "analytics", "overview", "schedule"]),
   startMs: z.number().int().optional(),
   endMs: z.number().int().optional(),
   startDate: z.string().regex(DATE_KEY).optional(),
@@ -96,6 +103,54 @@ function effectiveMs(data: FirebaseFirestore.DocumentData): number {
   return ts ? ts.toMillis() : 0;
 }
 
+// "schedule" purpose: the hidden (other-site) sessions whose clock-in's
+// shiftId is a shift at one of the caller's sites -> minimal event rows.
+type ScheduleSessionEvent = { id: string; employeeId: string; type: string; ms: number; siteId: string | null; shiftId: string | null };
+async function scheduleSessionsOf(
+  companyId: string,
+  docs: FirebaseFirestore.QueryDocumentSnapshot[],
+  sessionOf: Map<string, string | null>,
+  visible: FirebaseFirestore.QueryDocumentSnapshot[],
+  startMs: number,
+  endMs: number,
+  siteOk: (siteId: string | null | undefined) => boolean
+): Promise<ScheduleSessionEvent[]> {
+  const visibleIds = new Set(visible.map((d) => d.id));
+  const shiftOfClockIn = new Map<string, string>();
+  for (const d of docs) {
+    const data = d.data();
+    if (data.type !== "in" || visibleIds.has(d.id)) continue;
+    if (typeof data.shiftId === "string" && data.shiftId) shiftOfClockIn.set(d.id, data.shiftId);
+  }
+  if (shiftOfClockIn.size === 0) return [];
+  const shiftsCol = db.collection("companies").doc(companyId).collection("shifts");
+  const shiftIds = [...new Set(shiftOfClockIn.values())];
+  const shiftSnaps = await getAllDocs(shiftIds.map((id) => shiftsCol.doc(id)));
+  const okShifts = new Set(
+    shiftSnaps.filter((snap) => snap.exists && siteOk((snap.data()?.siteId as string | null | undefined) ?? null)).map((snap) => snap.id)
+  );
+  const sessions = new Set([...shiftOfClockIn].filter(([, shiftId]) => okShifts.has(shiftId)).map(([inId]) => inId));
+  if (sessions.size === 0) return [];
+  return docs
+    .filter((d) => {
+      const clockInId = sessionOf.get(d.id) ?? null;
+      if (!clockInId || !sessions.has(clockInId) || visibleIds.has(d.id)) return false;
+      const ms = (d.data().timestamp as admin.firestore.Timestamp).toMillis();
+      return ms >= startMs && ms <= endMs;
+    })
+    .map((d) => {
+      const data = d.data();
+      return {
+        id: d.id,
+        employeeId: String(data.employeeId ?? ""),
+        type: String(data.type ?? ""),
+        ms: effectiveMs(data),
+        siteId: typeof data.siteId === "string" && data.siteId ? data.siteId : null,
+        shiftId: data.type === "in" && typeof data.shiftId === "string" ? data.shiftId : null,
+      };
+    });
+}
+
 async function getAllDocs(refs: FirebaseFirestore.DocumentReference[]): Promise<FirebaseFirestore.DocumentSnapshot[]> {
   const out: FirebaseFirestore.DocumentSnapshot[] = [];
   for (let i = 0; i < refs.length; i += 100) {
@@ -116,7 +171,8 @@ export const getShiftData = onCall(async (request) => {
   // Task 8: "shifts" and "export" are limited to the caller's sites (and
   // narrowed by siteIds); "analytics" / "overview" stay every site (rule 5,
   // D13 - TASK 9 reworks "overview").
-  const siteLimited = input.purpose === "shifts" || input.purpose === "export" || input.purpose === "overview";
+  const siteLimited =
+    input.purpose === "shifts" || input.purpose === "export" || input.purpose === "overview" || input.purpose === "schedule";
   const picked = siteLimited && input.purpose !== "overview" && input.siteIds ? new Set(input.siteIds) : null;
   // Task 9: Overview numbers for every site, as plain values.
   const overviewSummary = input.purpose === "overview" && !hasAllSites(caller.access);
@@ -206,6 +262,9 @@ export const getShiftData = onCall(async (request) => {
       return seesAll || (!!clockInId && canSee(clockInId));
     });
     out.clockEvents = visible.map(docOut);
+    if (input.purpose === "schedule") {
+      out.scheduleSessions = seesAll ? [] : await scheduleSessionsOf(caller.companyId, snap.docs, sessionOf, visible, startMs, endMs, siteOk);
+    }
     if (overviewSummary) Object.assign(overview, await overviewFromEvents(caller.companyId, inRange, sessionOf));
     visibleClockIns = [...new Set(visible.map((d) => sessionOf.get(d.id)).filter((v): v is string => !!v))];
   }

@@ -135,12 +135,24 @@ async function resolveAutoBreakFields(
 // null or "" means "(Default)" was picked (clear it); a real id resolves
 // the job's current name so the stored pair stays accurate even if the Job
 // gets renamed later.
+//
+// Scheduling V1 Step 6 (decision 4): no job sent and none kept on the doc
+// -> the clock-in's scheduledJobId is frozen here, so an approved session's
+// job never follows a later shift edit. An explicit null stays the main job.
 async function resolveJobFields(
   companyId: string,
   status: "pending" | "approved",
-  jobId: string | null | undefined
+  jobId: string | null | undefined,
+  freeze?: { eventId: string; approvalData: Record<string, unknown> | undefined }
 ): Promise<Record<string, unknown>> {
-  if (status !== "approved" || jobId === undefined) return {};
+  if (status !== "approved") return {};
+  if (jobId === undefined) {
+    if (!freeze || freeze.approvalData?.jobId !== undefined) return {};
+    const inSnap = await db.collection("companies").doc(companyId).collection("clockEvents").doc(freeze.eventId).get();
+    const scheduled = inSnap.data()?.scheduledJobId;
+    if (typeof scheduled !== "string" || !scheduled) return {};
+    jobId = scheduled;
+  }
   if (!jobId) {
     return { jobId: null, jobName: admin.firestore.FieldValue.delete() };
   }
@@ -202,7 +214,7 @@ export const setApprovalStatus = onCall(async (request) => {
   const approvedByName = status === "approved" ? await resolveApprovedByName(request.auth.uid) : "";
   const editorName = approvedByName || (await resolveApprovedByName(request.auth.uid));
   const previousStatus = String(approvalSnap.exists ? approvalSnap.data()?.status ?? "pending" : "pending");
-  const jobFields = await resolveJobFields(callerCompanyId, status, jobId);
+  const jobFields = await resolveJobFields(callerCompanyId, status, jobId, { eventId, approvalData: approvalSnap.data() });
   const autoBreakFields = await resolveAutoBreakFields(callerCompanyId, status);
   // Overtime (Task 1) rule 11: freeze this shift's OT (Overtime ON only).
   const overtimeFields = (
@@ -301,13 +313,16 @@ export const setApprovalStatusBulk = onCall(async (request) => {
   // per event rather than once for the whole batch.
   const jobFieldsByEventId = new Map<string, Record<string, unknown>>();
   await Promise.all(
-    eventIds.map(async (eventId) => {
+    eventIds.map(async (eventId, i) => {
       const jobId = eventId in jobIdByEventIdRaw
         ? jobIdByEventIdRaw[eventId] == null
           ? null
           : String(jobIdByEventIdRaw[eventId])
         : undefined;
-      jobFieldsByEventId.set(eventId, await resolveJobFields(callerCompanyId, status, jobId));
+      jobFieldsByEventId.set(
+        eventId,
+        await resolveJobFields(callerCompanyId, status, jobId, { eventId, approvalData: approvalSnaps[i].data() })
+      );
     })
   );
 

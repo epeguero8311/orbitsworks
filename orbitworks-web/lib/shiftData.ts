@@ -8,7 +8,7 @@ import { functions } from "@/lib/firebase";
 // back the SAME shape a query gives them ({ id, data() } docs with real
 // Timestamps), so each page keeps one hook and one set of components.
 
-export type ShiftDataPurpose = "shifts" | "export" | "analytics" | "overview";
+export type ShiftDataPurpose = "shifts" | "export" | "analytics" | "overview" | "schedule";
 
 export type ShiftDataRequest = {
   purpose: ShiftDataPurpose;
@@ -86,6 +86,19 @@ export type ShiftDataResult = {
   overtime: Record<string, ServerShiftOvertime>;
   // Task 9: only on purpose "overview" for an Admin limited to some sites.
   overview: OverviewSummary | null;
+  // Scheduling V1 Step 6: only on purpose "schedule" for an Admin limited to
+  // some sites - other-site sessions whose clock-in matched a shift at their
+  // sites, minimal fields (functions/src/shiftReads.ts).
+  scheduleSessions: ScheduleSessionEvent[];
+};
+
+export type ScheduleSessionEvent = {
+  id: string;
+  employeeId: string;
+  type: string;
+  ms: number; // effective time
+  siteId: string | null;
+  shiftId: string | null;
 };
 
 // { __ts: millis } (server) -> Timestamp, recursively.
@@ -126,6 +139,7 @@ export async function fetchShiftData(req: ShiftDataRequest): Promise<ShiftDataRe
     statusEdits: toDocs(res.statusEdits),
     overtime: (res.overtime as Record<string, ServerShiftOvertime> | undefined) ?? {},
     overview: (res.overview as OverviewSummary | undefined) ?? null,
+    scheduleSessions: (res.scheduleSessions as ScheduleSessionEvent[] | undefined) ?? [],
   };
 }
 

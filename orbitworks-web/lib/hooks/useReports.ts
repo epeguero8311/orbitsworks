@@ -49,6 +49,7 @@ import {
 } from "@/lib/reportComputations";
 import { toastIfPermissionDenied } from "@/lib/permissionErrors";
 import { reportComputedWith, reportSettingsKey, type ReportComputedWith } from "@/lib/reportRunSettings";
+import { fillSessionJobIds, pickedSessionJobId } from "@/lib/sessionJob";
 import {
   employeeInSites,
   filterEventsBySite,
@@ -244,7 +245,12 @@ export function useReports() {
         // than one approval doc; if they picked different jobs, that's
         // ambiguous at the day level so it falls back to the employee's
         // assigned job rather than guessing which session's pick wins.
+        // Step 6: a pending session with no job kept on its doc votes its
+        // shift's job (scheduledJobId) - lib/sessionJob.ts.
         const approvedJobIdVotesByDay = new Map<string, Set<string>>();
+        const scheduledJobIdByClockInId = new Map(
+          events.filter((e) => e.type === "in").map((e) => [e.id, e.scheduledJobId ?? null] as const)
+        );
         // Tips (Task 3): only read while the Tips toggle is ON - OFF leaves
         // every export exactly as before (saved tips are kept, D7).
         const tipCentsByClockInId = new Map<string, number>();
@@ -273,10 +279,11 @@ export function useReports() {
           // Task 8: a narrowed view's day job comes from its own sites' shifts
           // (the server path only returns those approvals anyway).
           const voteCounts = !!serverData || siteAllowed(siteFilter, data.siteId);
-          if (voteCounts && data.jobId && data.employeeId && data.date) {
+          const voteJobId = pickedSessionJobId(data, scheduledJobIdByClockInId.get(d.id));
+          if (voteCounts && voteJobId && data.employeeId && data.date) {
             const key = `${data.employeeId}__${data.date}`;
             const votes = approvedJobIdVotesByDay.get(key) ?? new Set<string>();
-            votes.add(data.jobId);
+            votes.add(voteJobId);
             approvedJobIdVotesByDay.set(key, votes);
           }
         });
@@ -453,6 +460,7 @@ export function useReports() {
           const wideStatus = new Map<string, "pending" | "approved">();
           const wideAutoBreak = new Map<string, { minutes: number; minShiftHours: number }>();
           const jobIdByClockInId = new Map<string, string | null>();
+          const approvalJobById = new Map<string, { status?: string; jobId?: string | null }>();
           const frozenOvertimeMinutesByClockInId = new Map<string, number>();
           const frozenRatesByClockInId = new Map<string, { rate: number; overtimeRate: number | null }>();
           wideApprovals.docs.forEach((d) => {
@@ -484,7 +492,11 @@ export function useReports() {
               });
             }
             if (data.jobId) jobIdByClockInId.set(d.id, data.jobId);
+            approvalJobById.set(d.id, { status: data.status, jobId: data.jobId });
           });
+          // Step 6: each clock-in's job = approved / kept job -> its shift's
+          // job -> main (resolveJob below); explicit null = main job.
+          fillSessionJobIds(jobIdByClockInId, wideEvents, approvalJobById);
           // Task 4 rule 2: a restricted admin only has their sites' shifts, so
           // each shift's OT comes from the server (computed from every site).
           // Task 8 (H1): and each shift's worked minutes from that same run.

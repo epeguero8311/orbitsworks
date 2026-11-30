@@ -498,14 +498,19 @@ test("issues: per type, site filter, one per kind/person/day, warning tag kinds 
   assert.equal(St.hasWarningTag(all, "d"), true); // inactive + over day max
 });
 
-test("badge counts actionable only; site-limited no clock-in gets the other-site hint", () => {
+test("badge counts actionable only; site-limited: an other-site session matched to their shift (Step 6) is not No clock-in", () => {
   const I = (kind) => ({ kind, employeeId: "e", day: null, siteId: null, text: "" });
   assert.equal(St.actionableCount([I("late"), I("workedNoShift"), I("otherSite"), I("overtime")]), 2);
   const d = "2026-12-01";
   const spans = St.shiftSpans([{ id: "s1", employeeId: "e1", siteId: "A", jobId: null, day: d, start: 540, end: 1020, breakMin: 0 }], TZ);
   const args = { spans, sessions: [], nowMs: at(d, 600), graceMin: 5, siteVisible: () => true };
   assert.equal(St.statusLabel(St.scheduleStatuses(args).byShift.get("s1")), "No clock-in");
-  const limited = St.scheduleStatuses({ ...args, limited: true }).byShift.get("s1");
-  assert.equal(limited.kind, "noClockIn");
-  assert.equal(St.statusLabel(limited), St.LIMITED_NO_CLOCK_IN);
+  // Site-limited (only site A visible): plain "No clock-in" with no punch...
+  const onlyA = (siteId) => siteId === "A";
+  assert.equal(St.statusLabel(St.scheduleStatuses({ ...args, siteVisible: onlyA }).byShift.get("s1")), "No clock-in");
+  // ...and the site B session the server sends for their site A shift (getShiftData "schedule") counts.
+  const fromB = St.buildWorkSessions([CE("i1", "e1", "in", at(d, 545), { siteId: "B" })], new Map(), { minutes: 0, minShiftHours: 0 }, TZ, at(d, 600));
+  const r = St.scheduleStatuses({ ...args, sessions: fromB, siteVisible: onlyA });
+  assert.equal(r.byShift.get("s1").kind, "working");
+  assert.deepEqual(r.unmatched, []);
 });

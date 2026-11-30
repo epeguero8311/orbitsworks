@@ -75,12 +75,20 @@ export function useShifts(range: { from: string; to: string } | null) {
   }, [currentUser]);
 
   // One-off read of one employee's shifts in a day range (warnings look
-  // past the shown week). Equality on employeeId only, day filtered here -
-  // no composite index needed.
+  // past the shown week). Step 6: indexed range query (shifts employeeId +
+  // day) - the same shape the server's punch -> shift match uses
+  // (functions/src/shiftJobMatch.ts employeeShiftsQuery).
   const loadEmployeeShifts = useCallback(
     async (employeeId: string, fromDay: string, toDay: string): Promise<Shift[]> => {
-      const snap = await getDocs(query(col().withConverter(shiftConverter), where("employeeId", "==", employeeId)));
-      return snap.docs.map((d) => d.data()).filter((s) => s.day >= fromDay && s.day <= toDay);
+      const snap = await getDocs(
+        query(
+          col().withConverter(shiftConverter),
+          where("employeeId", "==", employeeId),
+          where("day", ">=", fromDay),
+          where("day", "<=", toDay)
+        )
+      );
+      return snap.docs.map((d) => d.data());
     },
     [col]
   );

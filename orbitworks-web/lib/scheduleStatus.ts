@@ -7,7 +7,7 @@
 // like Approve Hours), an open session counts live up to now via
 // accumulateWorkedMs (like the Overview timer).
 import type { ClockEvent } from "@/lib/types";
-import { companyLocalToIso } from "@/lib/joinCodes/time";
+import { zonedMs } from "@/lib/shiftTime";
 import { addDays, nowInZone, shiftWarnings, type ShiftLike } from "@/lib/scheduling";
 import { pairReportShifts } from "@/lib/reportOvertime";
 import { applyAutoBreak } from "@/lib/autoBreak";
@@ -15,7 +15,6 @@ import { accumulateWorkedMs } from "@/lib/clockStatus";
 import { overtimeDayKey } from "@/lib/overtime";
 import { matchShifts, type MatchShift, type ShiftMatch } from "@/lib/shiftMatch";
 
-const DAY_MIN = 1440;
 const MIN_MS = 60_000;
 
 // "No clock-in" = none by this many minutes after the start (the "No
@@ -25,15 +24,10 @@ export const NO_CLOCK_IN_AFTER_MIN = 15;
 // ---- times ----
 
 // A wall-clock time in the company time zone -> epoch ms. `minutes` may be
-// >= 1440 (an overnight end = the next day). DST-safe (companyLocalToIso).
-export function zonedMs(day: string, minutes: number, timeZone: string): number {
-  const d = addDays(day, Math.floor(minutes / DAY_MIN));
-  const m = ((minutes % DAY_MIN) + DAY_MIN) % DAY_MIN;
-  const hh = String(Math.floor(m / 60)).padStart(2, "0");
-  const mm = String(m % 60).padStart(2, "0");
-  const iso = companyLocalToIso(`${d}T${hh}:${mm}`, timeZone);
-  return iso ? Date.parse(iso) : NaN;
-}
+// >= 1440 (an overnight end = the next day). DST-safe. Step 6: lives in
+// lib/shiftTime.ts so the server's punch -> shift match uses the same math
+// (functions/src/shiftTimeModel.ts is its copy).
+export { zonedMs };
 
 export type ShiftSpan = MatchShift;
 
@@ -133,7 +127,6 @@ export type ShiftStatus = {
   lateMin: number | null; // late only
   working: boolean; // its session is clocked in now
   session: WorkSession | null;
-  hint?: string; // replaces the default label (site-limited "No clock-in")
 };
 
 // One shift at `nowMs`. Late = its own clock-in more than `graceMin` after
@@ -161,13 +154,7 @@ export function shiftStatus(
 
 export const HIDDEN_STATUS: ShiftStatus = { kind: "hidden", lateMin: null, working: false, session: null };
 
-// Site-limited admins only get their sites' punches, so a red shift may
-// have a clock-in at another site. (After Step 6, shiftReads can also send
-// punches whose shiftId points to a shift at their sites - that fixes it.)
-export const LIMITED_NO_CLOCK_IN = "No clock-in at your sites (they may have clocked in at another site)";
-
 export function statusLabel(s: ShiftStatus): string {
-  if (s.hint) return s.hint;
   switch (s.kind) {
     case "scheduled":
       return "Scheduled";
@@ -186,7 +173,9 @@ export function statusLabel(s: ShiftStatus): string {
 
 // Every loaded shift's status + the sessions that matched no shift.
 // Site-limited admins (siteVisible): shifts at other sites get "hidden";
-// their sessions only come back for their own sites anyway (shiftReads).
+// their sessions only come back for their own sites (shiftReads), plus
+// (Step 6, getShiftData "schedule") other-site sessions whose clock-in
+// matched a shift at their sites - so that shift isn't "No clock-in".
 // Matching still runs against every shift, so a visible session that
 // worked an other-site shift is not "worked, no shift".
 export function scheduleStatuses(args: {
@@ -195,7 +184,6 @@ export function scheduleStatuses(args: {
   nowMs: number;
   graceMin: number;
   siteVisible: (siteId: string | null) => boolean;
-  limited?: boolean; // site-limited admin (server reads)
 }): { byShift: Map<string, ShiftStatus>; unmatched: WorkSession[] } {
   const { byShift: matches, unmatchedSessionIds } = matchShifts(args.sessions, args.spans);
   const sessionById = new Map(args.sessions.map((s) => [s.id, s]));
@@ -208,7 +196,7 @@ export function scheduleStatuses(args: {
     const m = matches.get(span.id);
     const session = m ? sessionById.get(m.sessionId) : undefined;
     const st = shiftStatus(span, m && session ? { session, via: m.via } : null, args.nowMs, args.graceMin);
-    byShift.set(span.id, args.limited && st.kind === "noClockIn" ? { ...st, hint: LIMITED_NO_CLOCK_IN } : st);
+    byShift.set(span.id, st);
   }
   const unmatched = unmatchedSessionIds
     .map((id) => sessionById.get(id)!)

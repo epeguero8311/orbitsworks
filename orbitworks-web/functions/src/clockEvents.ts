@@ -19,6 +19,7 @@ import { checkFaceMatch, REKOGNITION_ACCESS_KEY_ID, REKOGNITION_SECRET_ACCESS_KE
 import { correctClockEventSchema, CORRECTION_FUTURE_SLACK_MS, findCorrectionConflict, correctionConflictMessage } from "./clockCorrectionValidators";
 import { reassignClockSessionSchema, collectSessionEvents, findOverlap, overlapMessage, type SessionEvent } from "./sessionReassignValidators";
 import { loadAdminCaller, requirePermission, requireEventShiftSite, requireShiftSite, requireSite } from "./adminAccess";
+import { rematchClockInSafe } from "./shiftJobMatch";
 
 // Duplicated from lib/stripe/tiers.ts's isProPlan - see geocoding.ts for
 // why this can't just be imported.
@@ -600,6 +601,13 @@ export const onClockEventCreated = onDocumentCreated(
         .catch((err) => {
           console.error("Failed to create timesheetApproval for", event.params.eventId, err);
         });
+
+      // Scheduling V1 Step 6: match this clock-in to the employee's shift
+      // (by its own punch time - a late-synced offline punch is matched by
+      // when it happened, not when it arrived) and save shiftId +
+      // scheduledJobId. Uses the site this trigger just settled on. Never
+      // throws; skipped if the session is somehow already approved.
+      await rematchClockInSafe(companyId, event.params.eventId, { siteId: finalSiteId ?? null });
     }
 
     // Employee App Phase 4: a punch queued on the phone (queued - synced
@@ -1050,6 +1058,10 @@ export const correctClockEvent = onCall(async (request) => {
     adjustmentHistory: admin.firestore.FieldValue.arrayUnion(adjustment),
   });
 
+  // Scheduling V1 Step 6 (decision 11): a moved clock-in may now match
+  // another shift (pending only - the approved check above already ran).
+  if (event.type === "in") await rematchClockInSafe(callerCompanyId, eventId);
+
   return { success: true };
 });
 
@@ -1170,6 +1182,9 @@ export const reassignClockEvent = onCall({ secrets: [REKOGNITION_ACCESS_KEY_ID, 
   } catch (err) {
     console.warn("Face check failed after reassign", { eventId, companyId: callerCompanyId, error: String(err) });
   }
+
+  // Scheduling V1 Step 6: a clock-in on another employee = their shifts.
+  if (event.type === "in") await rematchClockInSafe(callerCompanyId, eventId);
 
   return { success: true };
 });
@@ -1358,6 +1373,9 @@ export const reassignClockSession = onCall({ secrets: [REKOGNITION_ACCESS_KEY_ID
     )
   );
 
+  // Scheduling V1 Step 6: the session now matches the new employee's shifts.
+  await rematchClockInSafe(callerCompanyId, clockInEventId);
+
   return { success: true, movedEventIds: movedIds };
 });
 
@@ -1460,6 +1478,8 @@ export const assignSessionSite = onCall(async (request) => {
   batch.update(approvalRef, { siteId, siteName });
 
   await batch.commit();
+  // Scheduling V1 Step 6: the site picks between overlapping shifts.
+  await rematchClockInSafe(callerCompanyId, approvalId);
   return { success: true };
 });
 

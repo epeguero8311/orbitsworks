@@ -815,10 +815,13 @@ service cloud.firestore {
           // (functions/src/biometricRetention.ts, Admin SDK).
           // geofenceRadiusM (Employee App Phase 8) - the radius locked at
           // clock-in for leave tracking, written only by employeeClockPunch.
+          // shiftId / scheduledJobId (Scheduling V1 Step 6) - the matched
+          // shift and its job (= pay rate), set only by the server
+          // (functions/src/shiftJobMatch.ts).
           !request.resource.data.keys().hasAny([
             'geofenceStatus', 'distanceFromSiteM', 'locationAddress',
             'siteCorrected', 'siteMismatch', 'siteAutoDetected', 'faceCheck',
-            'photoRemovedAt', 'geofenceRadiusM'
+            'photoRemovedAt', 'geofenceRadiusM', 'shiftId', 'scheduledJobId'
           ]);
         allow update: if request.auth != null &&
           request.auth.token.companyId == companyId &&
@@ -860,6 +863,12 @@ service cloud.firestore {
               'photoRemovedAt',
               // Phase 8 leave tracking radius - server-written only.
               'geofenceRadiusM',
+              // Scheduling V1 Step 6: matched shift + its job (pay rate) -
+              // server-written only (functions/src/shiftJobMatch.ts).
+              // affectedKeys() = keys whose value is added, changed or
+              // removed, so a client write that leaves them as they are
+              // (a merge without them, a same-value replay) still passes.
+              'shiftId', 'scheduledJobId',
               // The employee's own words on this punch - set once at
               // creation, never added, changed or removed afterwards by
               // anyone (admins included). A same-payload replay leaves it

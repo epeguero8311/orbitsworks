@@ -17,7 +17,7 @@ export type DailyBreakdownRow = {
   employeeName: string;
   date: string;
   overrideJobId: string;
-  jobLabel: string; // override job, else the assigned job, else Customized / Not specified
+  jobLabel: string; // override job, else the day's job, else the assigned job, else Customized / Not specified
   rate: number | null;
   clockedMinutes: number; // "Hours" - gross clocked time, never rounded
   breakMinutes: number; // "Break" - never rounded
@@ -38,7 +38,11 @@ export function buildDailyBreakdownRows(
   jobs: Job[],
   overrides: Record<string, string>,
   roundDailyMinutes: RoundingIncrement,
-  tipsByEmployeeDay: Map<string, number> = new Map()
+  tipsByEmployeeDay: Map<string, number> = new Map(),
+  // Step 6 (W9): the day's job from its sessions (useReports
+  // approvedJobIdByEmployeeDay: approved / kept job -> shift's job, one job
+  // that day, else none) - the same day job as the Overtime OFF Excel.
+  dayJobIdByEmployeeDay: Map<string, string | null> = new Map()
 ): DailyBreakdownRow[] {
   const summaryById = new Map(summaries.map((s) => [s.employeeId, s]));
 
@@ -63,7 +67,10 @@ export function buildDailyBreakdownRows(
 
     const overrideJobId = overrides[key] ?? "";
     const overrideJob = overrideJobId ? jobs.find((j) => j.id === overrideJobId) : null;
-    const rate = overrideJob ? overrideJob.hourlyRate : summary.hourlyRate;
+    const dayJobId = dayJobIdByEmployeeDay.get(key) ?? null;
+    const dayJob = dayJobId ? jobs.find((j) => j.id === dayJobId) ?? null : null;
+    // The on-screen pick -> the day's job -> the employee's own rate.
+    const rate = overrideJob ? overrideJob.hourlyRate : dayJob ? dayJob.hourlyRate : summary.hourlyRate;
     const tips = tipsByEmployeeDay.get(key) ?? 0;
     const pay = rate != null ? (workedMinutes / 60) * rate + tips : null;
 
@@ -75,7 +82,9 @@ export function buildDailyBreakdownRows(
       overrideJobId,
       jobLabel: overrideJob
         ? overrideJob.name
-        : jobOrNoJobLabel(summary.jobId ? jobs.find((j) => j.id === summary.jobId)?.name : null, summary.hourlyRate),
+        : dayJob
+          ? dayJob.name
+          : jobOrNoJobLabel(summary.jobId ? jobs.find((j) => j.id === summary.jobId)?.name : null, summary.hourlyRate),
       rate,
       clockedMinutes,
       breakMinutes,

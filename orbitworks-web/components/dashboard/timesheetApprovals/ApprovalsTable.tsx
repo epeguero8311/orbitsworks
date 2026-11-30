@@ -297,7 +297,6 @@ export function ApprovalsTable({
   // actions live inside the Status cell, not a column of their own, so
   // there is no separate actions column here.
   const columnCount = approvalsColumnCount(mode, columns);
-  const activeJobs = jobs.filter((j) => j.active);
   const columnWidths = buildColumnWidths(mode, columns);
   const columnDefs = columns
     .map((key) => APPROVALS_COLUMNS.find((c) => c.key === key))
@@ -387,11 +386,14 @@ export function ApprovalsTable({
               className="w-full max-w-[160px] rounded-md border border-gray-200 px-2 py-1.5 text-xs text-gray-950 outline-none focus:border-accent focus:ring-1 focus:ring-accent disabled:cursor-not-allowed disabled:bg-gray-50 disabled:text-gray-500"
             >
               <option value="">{defaultJobLabel(row)}</option>
-              {activeJobs.map((j) => (
-                <option key={j.id} value={j.id}>
-                  {j.name}
-                </option>
-              ))}
+              {/* Step 6: the row's job (e.g. the shift's) even if it was deactivated since. */}
+              {jobs
+                .filter((j) => j.active || j.id === effectiveJobId(row))
+                .map((j) => (
+                  <option key={j.id} value={j.id}>
+                    {j.name}
+                  </option>
+                ))}
             </select>
           </td>
         );

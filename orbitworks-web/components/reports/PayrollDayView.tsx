@@ -20,6 +20,7 @@ export default function PayrollDayView({
   roundDailyMinutes,
   overrides,
   onOverrideChange,
+  dayJobIdByEmployeeDay,
   overtimeRows = null,
   tipsByEmployeeDay,
   tipsEnabled = false,
@@ -34,6 +35,8 @@ export default function PayrollDayView({
   roundDailyMinutes: RoundingIncrement;
   overrides: Record<string, string>;
   onOverrideChange: (employeeId: string, date: string, jobId: string) => void;
+  // Step 6 (W9): the day's job (approved / kept / shift's job) - rate + label.
+  dayJobIdByEmployeeDay?: Map<string, string | null>;
   // Overtime (Task 1): only passed with the Overtime toggle ON (overrides
   // already applied). Adds the Overtime column; a day with 2+ jobs splits
   // into locked job rows + a day total. null = today's table, unchanged.
@@ -73,7 +76,8 @@ export default function PayrollDayView({
     jobs,
     overrides,
     roundDailyMinutes,
-    tipsByEmployeeDay
+    tipsByEmployeeDay,
+    dayJobIdByEmployeeDay
   );
   const rows = allRows.filter((r) => r.date === currentDate);
   const otRows = overtimeRows ? overtimeRows.filter((r) => r.date === currentDate) : null;

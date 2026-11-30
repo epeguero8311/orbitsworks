@@ -478,6 +478,12 @@ export interface ClockEvent {
   timestamp?: Timestamp;
   adjustedTimestamp?: Timestamp;
   adjustmentHistory?: ClockEventAdjustment[];
+  // Scheduling V1 Step 6 (clock-ins only, server-written - firestore.rules
+  // rejects any client change): the shift this clock-in matched and that
+  // shift's job (null = the shift has no job = main job). Unset = no shift.
+  // Readers resolve the session's job with lib/sessionJob.ts.
+  shiftId?: string | null;
+  scheduledJobId?: string | null;
   subcontractorId?: string | null;
   subcontractorName?: string | null;
   reason?: string;
