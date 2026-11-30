@@ -176,3 +176,47 @@ What Step 7 includes:
 NOT in Step 7: PDFs (8), any change to matching, pay or approved hours, any employee app change, the Approve Hours / Reports meaning of the grace period or OT threshold.
 
 First, before writing code: reply with (1) the layout as a short ASCII sketch (gear modal + Settings tab), (2) the data shape, defaults, ranges and the zod + rules checks, (3) every place each constant / value is read today (file:line, web + functions) and what it will read, (4) the who-can-edit table and proposal, with the exact rules change, (5) how the gear and the Settings page avoid overwriting each other, (6) the files you'll add/change, the test list and the dev deploy plan (exact commands, orbitworks-dev-ew only), (7) any questions - at least: who can edit, the ranges, Late after's default (0 in code, 5 in the spec), what happens if Late after is longer than No clock-in after, and whether changing Late after / Overtime after from the gear needs a note that it also affects Reports, alerts and overtime. Wait for my OK. After building: say what changed, unit + emulator + tsc + lint results, the exact dev deploy output, localhost test steps on Crescent Krewe dev (owner, Scheduling + Settings, Scheduling only, Settings only, read-only, site-limited), then update the Progress section of the plan doc and wait for OK before committing.
+
+## Step 8 prompt
+
+Start every reply with one short line: "What we're doing here: ...".
+
+We're on branch `scheduling-v1` in C:\Users\Epegu\orbitworks (web = orbitworks-web). Read `orbitworks-web/docs/scheduling-v1-plan.md` fully first: spec ("PDF (download only)", "Hours"), Step 0 decisions 2, 6, 7, 8, 10, Step 3 scope decisions (row groups, hours), Split shift decisions, testing rule. Steps 0-7 are done (Step 7 = d45c668). Now do **Step 8 only: PDFs (download only)**.
+
+Rules:
+- Ask before deciding anything not covered by the plan or this prompt. If the plan and the code disagree, stop and ask.
+- Repo conventions: pure logic in `lib/` -> components -> page; page.tsx = composition only; no second Firestore listener (use the shifts, employees, sites, jobs and company settings the Schedule page already has); no admin SDK in client code.
+- OrbitsWorks look: the modal uses the existing modal pattern (same as `ScheduleSettingsModal.tsx`) and existing selects / buttons. No new colors. Don't touch the Colors legend or `shiftColors.ts` (guarded by `test/scheduleColors.test.mjs`).
+- Client-side only: `jspdf` + `jspdf-autotable` (decision 10). No server, no API route, no functions, no rules, no deploy of any kind. Load both with a dynamic `import()` when Download is clicked, so the Schedule page doesn't get heavier. Installing the two packages (package.json + lockfile) is OK; no other new package.
+- NOTHING to prod (orbitworks-7ef59). No dev-site-deploy.ps1, no `next build` / `next start`. Test on localhost (`npm run dev`).
+- orbitworks-web/AGENTS.md: this Next.js version has breaking changes; read the relevant guide in `node_modules/next/dist/docs/` before writing web code.
+- Don't run Prettier on existing files. Don't commit until I say OK. Don't push.
+
+What Step 8 includes:
+1. **Menu + modal:** "Download PDF" in the Schedule "..." menu (`ScheduleMoreMenu.tsx`, disabled "Soon" today) is enabled for everyone who can see the Schedule, **read-only admins too** (decision 2). It opens a small modal:
+   - Pick "Location week schedule" or "One employee's schedule".
+   - Location: defaults to the Job site filter. Employee: defaults to the "show only" person. Nothing to default to = an empty picker and Download disabled.
+   - Uses the **shown week** (Day view: the week that contains the shown day); the modal says which week. Download builds the file and closes the modal; an error shows inline and keeps it open.
+   - Role, search and "Only people with shifts" filters don't change the PDF (only the modal's own choice does).
+2. **Location week schedule (landscape):**
+   - Only people with at least one shift at that location in that week, grouped by main job title like the grid (`groupRows` / `mainTitle`: titles alphabetical, "Other" last, names A-Z). Only that location's shifts are printed.
+   - 7 day columns starting on `overtimeWeekStartsOn` (Mon-Sun is only the default), plus an Hours column (after breaks) and a total row.
+   - Each cell = each shift's times + break, "as {Job}" when it isn't their main job (same rule as the chips), "(next day)" for overnight. Several shifts in one cell (split shift) = one under the other, by start. An overnight shift belongs to its start day.
+   - Header: location name, week range, company name, printed date (company time zone).
+3. **One employee's schedule (portrait):**
+   - Every day of the week in order, "Off" when there is no shift. Columns: day, location, job ("as {Job}" rule), start, end, break, hours; a total row. Two shifts on one day = two rows.
+   - Shifts at every location. The **total** counts overlapping shifts (two locations at once) once, minus breaks: `scheduledMinutes`, the same number as the grid. Rows show each shift's own hours (`shiftMinutes`); when the rows add up to more than the total, print a short note saying overlapping time is counted once.
+   - Header: employee name, main job title, week range, company name, printed date.
+4. **Long lists:** multi-page, the table header repeated on every page, rows not split across pages when they fit on one, a group's title never left alone at the bottom of a page, "Page 1 of 3" in the footer.
+5. **ASCII only** in all PDF text (plain "-" not en/em dashes, no bullets, arrows or curly quotes) so the default jsPDF fonts render it: one `toAscii()` helper, used on every string that goes into the PDF (names, locations, jobs too). Accents become plain letters (Pena for Peña); propose what happens to a name that has no ASCII form.
+6. **File name:** `Gilded-Oyster_week-of_Nov-30.pdf` / `Ana-Reyes_week-of_Nov-30.pdf` (ASCII, spaces -> "-", characters Windows refuses removed, never empty; "Nov-30" = the week's first day).
+7. **Pure builder, thin jsPDF:** `lib/schedulePdf.ts` (no React, no jsPDF, no Firebase) turns shifts + employees + sites + jobs + week into { title lines, columns, rows, totals, orientation, file name }. The jsPDF part (its own small file) only draws that. Reuse `scheduledMinutes`, `shiftMinutes`, `formatShiftTime` / `formatCompactRange`, `BREAK_LABELS`, `groupRows`, `mainTitle`; no new hours math. No pay rates anywhere in a PDF, and no status colors or clock-ins (planned schedule only).
+8. **Tests:**
+   - Plain Node unit tests of the builder: only people at that location; grouping + order; week starting Monday and Sunday; overnight "(next day)" and start-day rule; previous-week and next-week shifts left out; split shift in one cell; "as {Job}" / Custom rate / no title; break labels; hours after breaks, total row; employee PDF "Off" days, two locations at once counted once, the note; inactive employee / site with shifts; unknown site or job; empty week; printed date in the company time zone (near midnight); file names (accents, slashes, very long, all non-ASCII).
+   - ASCII: no character outside 0x20-0x7E in any built string, with accented and non-Latin names in the data.
+   - One thin smoke test that renders with the real jsPDF in Node if it works there: 300 people -> several pages, header on each page, "Page 1 of N". If it doesn't work in Node, say so and check it in the browser instead.
+   - Existing tests still pass (web, `scheduleColors.test.mjs` unchanged), tsc and eslint clean.
+
+NOT in Step 8: printing from the browser, emailing or storing the PDF, the Day view as a PDF, month or multi-week PDFs, pay or labor cost, any change to shifts, settings, rules or functions.
+
+First, before writing code: reply with (1) the modal as a short ASCII sketch, (2) both PDFs as ASCII sketches with realistic data (an overnight, a split shift, an "as {Job}", two locations at once), (3) the builder's types and what it reuses (file:line), (4) jspdf / jspdf-autotable versions and how they get loaded (check they work with this Next.js + React version), (5) the files you'll add / change and the test list, (6) any questions - at least: in the Location PDF, are the Hours only that location's hours (proposal: yes, with two overlapping shifts at that location counted once); does its total row show per-day totals too or only the week's; what the modal does when that location or person has no shifts that week (proposal: the location says "No shifts at {location} this week." and Download is disabled; a person still downloads, all days "Off"); which locations / employees the pickers list (proposal: active ones, plus inactive ones with shifts that week); what to do with non-ASCII names; Letter or A4 (proposal: Letter). Wait for my OK. After building: say what changed, unit + tsc + lint results, localhost test steps on Crescent Krewe dev (owner, read-only admin, site-limited admin, long location list, week starting Sunday), then update the Progress section of the plan doc and wait for OK before committing.
