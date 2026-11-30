@@ -120,5 +120,9 @@ Note: Approve Hours uses browser-local dates while Scheduling uses the company t
 11. Start/end pickers in 15-minute steps.
 12. Warnings read: one-off read of that employee's shifts from 1 day before the first candidate to 1 day after the last, widened to whole weeks (weekly OT), not just the shown week. Unit test covers a repeat crossing into week 2 over OT.
 
+## Step 3 scope decisions (Emilio, 2026-11-29)
+- Copy last week IS part of Step 3: respects the site filter, skips exact duplicates, one batched write, reuses the existing write path.
+- Worked hours move to Step 5 with status colors (same clock-event read, incl. the shiftReads path for site-limited admins). Step 3 row header shows scheduled hours only; worked shows as "-".
+
 ## To do in Step 6
 - Add a composite index on shifts (employeeId + day) for the warnings query (today it reads by employeeId and filters days in the browser) - same query the punch -> shift matching needs.
