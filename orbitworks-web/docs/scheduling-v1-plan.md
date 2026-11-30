@@ -100,6 +100,7 @@ Note: Approve Hours uses browser-local dates while Scheduling uses the company t
 - Step 0: done (1928708).
 - Step 1: done (55aa761) - Shift type, validator, converter, shifts rules, Scheduling permission; setAdminAccess treats a missing `scheduling` key as false. Dev config unblock: bbfc7fd. Rules + functions + website on orbitworks-dev-ew; checked on Crescent Krewe.
 - Step 2: done (ca151a2) - Add/Edit shift modal + temporary /dashboard/schedule list (Step 3 replaces it).
+- Step 3: built, waiting for Emilio's localhost test + OK (not committed) - week view (header, one-row toolbar, Filters, "..." menu, chips, search, hide employee column, scheduled hours, OT/Inactive tags), Copy last week (`lib/scheduleWeek.ts` plan + `useShifts.addShiftInputs`, batches of 500), EmployeeAvatar moved to its own file, `businessHoursSet` on company settings. Temporary list removed.
 
 ## Testing rule (from 2026-11-29, after Step 2)
 - Test on localhost (`npm run dev` in orbitworks-web, uses .env.development.local + .env.local = orbitworks-dev-ew). Never `next build`/`next start` for testing: .env.production.local points at prod.
@@ -129,6 +130,15 @@ Note: Approve Hours uses browser-local dates while Scheduling uses the company t
 - If N = 0, skip the confirm and just show "Nothing new to copy from last week."
 - Row groups: job titles alphabetical, "Other" last.
 - With a Job site filter on, clicking an empty cell prefills that site in the Add shift modal.
+- Toolbar is ONE row on normal widths (prev/Today/next, range, Week|Day, Job site, Search, Filters, ...); wraps only on narrow screens.
+- The "Colors" info icon (legend) is deferred to Step 5, when status colors exist.
+- Copy last week: batches of 500, one after another; if one fails, say how many were copied before it.
+- Copy last week also skips inactive employees, inactive sites and days already in the past. Confirm: "Copy N shifts from last week? M skipped (X already there, Y inactive, Z in the past)."
+- No jobId but a typed jobTitle -> grouped under the typed title (same as the Employees table).
+- Row hours + OT tag count ALL the person's shifts; the day header count only counts shifts at the filtered site.
+- Empty-cell prefill: most common start/end from the loaded 2 weeks (previous + shown); fallback = company business hours if set, else 9:00-17:00.
+- EmployeeAvatar moved to its own file (Employees + Schedule).
+- Job site dropdown: all sites, "All job sites" default, also for site-limited admins.
 
 ## To do in Step 6
 - Add a composite index on shifts (employeeId + day) for the warnings query (today it reads by employeeId and filters days in the browser) - same query the punch -> shift matching needs.

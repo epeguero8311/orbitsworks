@@ -1,0 +1,356 @@
+"use client";
+
+import { useCallback, useMemo, useRef, useState } from "react";
+import { useShifts, ShiftBatchError } from "@/lib/hooks/useShifts";
+import { useFitBelow } from "@/lib/hooks/useFitBelow";
+import { addDays, nowInZone, scheduledMinutes, weekDays, weekStartOf } from "@/lib/scheduling";
+import {
+  EMPTY_ROW_FILTERS,
+  NOTHING_TO_COPY,
+  compareGroups,
+  copyConfirmText,
+  copyResultText,
+  dayShiftCounts,
+  groupOf,
+  groupRows,
+  mainTitle,
+  mostCommonTimes,
+  planCopyLastWeek,
+  shortName,
+  visibleEmployees,
+  type CopyPlan,
+  type RowFilters,
+} from "@/lib/scheduleWeek";
+import { noJobLabel } from "@/lib/jobLabels";
+import type { Employee, Job, JobSite, Shift } from "@/lib/types";
+import type { ShiftInput } from "@/lib/validators/shift";
+import { ConfirmDialog } from "@/components/dashboard/sites/ConfirmDialog";
+import { ShiftModal, type ShiftModalSettings } from "./ShiftModal";
+import { ScheduleHeader } from "./ScheduleHeader";
+import { ScheduleToolbar } from "./ScheduleToolbar";
+import { ScheduleFiltersPanel } from "./ScheduleFiltersPanel";
+import { ScheduleFilterChips, type FilterChip } from "./ScheduleFilterChips";
+import { ScheduleNotice } from "./ScheduleNotice";
+import { IssuesPanel } from "./IssuesPanel";
+import { WeekGrid, type ChipInfo, type WeekGroup } from "./WeekGrid";
+
+export type ScheduleViewSettings = ShiftModalSettings & {
+  fallbackTimes: { start: number; end: number }; // empty-cell prefill when no history
+};
+
+type ModalState = {
+  shift: Shift | null;
+  prefill?: {
+    employeeId?: string;
+    siteId?: string;
+    day?: string;
+    start?: number;
+    end?: number;
+  };
+};
+
+function weekRangeLabel(from: string, to: string): string {
+  const fmt = (d: string, opts: Intl.DateTimeFormatOptions) =>
+    new Date(`${d}T00:00:00Z`).toLocaleDateString("en-US", {
+      ...opts,
+      timeZone: "UTC",
+    });
+  return `${fmt(from, { month: "short", day: "numeric" })} - ${fmt(to, { month: "short", day: "numeric", year: "numeric" })}`;
+}
+
+// Scheduling V1 Step 3: the week view. Every admin/owner can view;
+// `canEdit` (Scheduling permission) adds Add shift, editing and Copy last
+// week (firestore.rules enforce it too).
+export function ScheduleView({
+  employees,
+  sites,
+  jobs,
+  settings,
+  canEdit,
+}: {
+  employees: Employee[];
+  sites: JobSite[];
+  jobs: Job[];
+  settings: ScheduleViewSettings;
+  canEdit: boolean;
+}) {
+  const [today] = useState(() => nowInZone(Date.now(), settings.timeZone).day);
+  const [weekStart, setWeekStart] = useState(() => weekStartOf(today, settings.weekStartsOn));
+  const days = useMemo(() => weekDays(weekStart), [weekStart]);
+  const weekEnd = days[6];
+  // One listener: previous week + shown week (Copy last week counts and
+  // most common times come from it, no extra read).
+  const api = useShifts({ from: addDays(weekStart, -7), to: weekEnd });
+
+  const [filters, setFilters] = useState<RowFilters>(EMPTY_ROW_FILTERS);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [hideNames, setHideNames] = useState(false);
+  const [issuesOpen, setIssuesOpen] = useState(false);
+  const [modal, setModal] = useState<ModalState | null>(null);
+  const [copyPlan, setCopyPlan] = useState<CopyPlan | null>(null);
+  const aboveRef = useRef<HTMLDivElement>(null);
+  const gridMaxHeight = useFitBelow(aboveRef, 16); // 16 = space-y-4
+  const [notice, setNotice] = useState<{
+    text: string;
+    tone: "info" | "error";
+  } | null>(null);
+
+  const jobById = useMemo(() => new Map(jobs.map((j) => [j.id, j])), [jobs]);
+  const siteById = useMemo(() => new Map(sites.map((s) => [s.id, s])), [sites]);
+  const empById = useMemo(() => new Map(employees.map((e) => [e.id, e])), [employees]);
+  const jobName = useCallback((id: string) => jobById.get(id)?.name, [jobById]);
+  const titleOf = useCallback((e: Employee) => mainTitle(e, jobName), [jobName]);
+
+  const weekShifts = useMemo(
+    () => api.shifts.filter((s) => s.day >= weekStart && s.day <= weekEnd),
+    [api.shifts, weekStart, weekEnd],
+  );
+
+  const rows = useMemo(
+    () => visibleEmployees(employees, weekShifts, filters, titleOf),
+    [employees, weekShifts, filters, titleOf],
+  );
+  const rowIds = useMemo(() => new Set(rows.map((e) => e.id)), [rows]);
+  const dayCounts = useMemo(
+    () => dayShiftCounts(days, weekShifts, rowIds, filters.siteId),
+    [days, weekShifts, rowIds, filters.siteId],
+  );
+
+  // Role filter options: groups of everyone who could get a row this week.
+  const groupOptions = useMemo(() => {
+    const base = visibleEmployees(employees, weekShifts, { ...EMPTY_ROW_FILTERS, siteId: filters.siteId }, titleOf);
+    return [...new Set(base.map((e) => groupOf(titleOf(e))))].sort(compareGroups);
+  }, [employees, weekShifts, filters.siteId, titleOf]);
+
+  const groups: WeekGroup[] = useMemo(() => {
+    const byEmp = new Map<string, Shift[]>();
+    for (const s of weekShifts) {
+      if (!byEmp.has(s.employeeId)) byEmp.set(s.employeeId, []);
+      byEmp.get(s.employeeId)!.push(s);
+    }
+    return groupRows(rows, titleOf).map((g) => ({
+      name: g.name,
+      rows: g.employees.map((e) => {
+        const mine = byEmp.get(e.id) ?? [];
+        const cells: Record<string, Shift[]> = {};
+        for (const s of [...mine].sort((a, b) => a.start - b.start)) (cells[s.day] ??= []).push(s);
+        // Answer 4: hours + OT count ALL their shifts, whatever the site filter.
+        const minutes = scheduledMinutes(mine);
+        return {
+          employee: e,
+          role: titleOf(e) ?? noJobLabel(e.hourlyRate),
+          scheduledHours: minutes / 60,
+          overtime: minutes > settings.weeklyOvertimeHours * 60,
+          cells,
+        };
+      }),
+    }));
+  }, [rows, weekShifts, titleOf, settings.weeklyOvertimeHours]);
+
+  const chipInfo = useCallback(
+    (s: Shift, e: Employee): ChipInfo => {
+      const faded = !!filters.siteId && s.siteId !== filters.siteId;
+      const differentJob = (s.jobId ?? null) !== (e.jobId ?? null);
+      return {
+        nameLabel: hideNames ? shortName(e.name) : null,
+        siteLabel: !filters.siteId || faded ? (siteById.get(s.siteId)?.name ?? "Unknown site") : null,
+        jobLabel: differentJob ? (s.jobId ? (jobById.get(s.jobId)?.name ?? "Unknown job") : "Custom rate") : null,
+        faded,
+      };
+    },
+    [filters.siteId, hideNames, siteById, jobById],
+  );
+
+  const openAdd = useCallback(
+    (employee: Employee | null, day?: string) => {
+      const prefill: NonNullable<ModalState["prefill"]> = {};
+      if (filters.siteId) prefill.siteId = filters.siteId;
+      if (day) prefill.day = day;
+      if (employee) {
+        prefill.employeeId = employee.id;
+        const t = mostCommonTimes(
+          api.shifts.filter((s) => s.employeeId === employee.id),
+          settings.fallbackTimes,
+        );
+        prefill.start = t.start;
+        prefill.end = t.end;
+      } else {
+        prefill.start = settings.fallbackTimes.start;
+        prefill.end = settings.fallbackTimes.end;
+      }
+      setModal({ shift: null, prefill });
+    },
+    [filters.siteId, api.shifts, settings.fallbackTimes],
+  );
+
+  function startCopy() {
+    const plan = planCopyLastWeek({
+      weekStart,
+      shifts: api.shifts,
+      siteId: filters.siteId,
+      today,
+      isActiveEmployee: (id) => !!empById.get(id)?.active,
+      isActiveSite: (id) => !!siteById.get(id)?.active,
+    });
+    if (plan.toCopy.length === 0) {
+      setNotice({ text: NOTHING_TO_COPY, tone: "info" });
+      return;
+    }
+    setNotice(null);
+    setCopyPlan(plan);
+  }
+
+  async function runCopy(plan: CopyPlan) {
+    try {
+      // Copies get no repeatGroupId; shiftInputSchema re-checks every field.
+      await api.addShiftInputs(
+        plan.toCopy.map((c) => ({
+          ...c,
+          breakMin: c.breakMin as ShiftInput["breakMin"],
+          repeatGroupId: null,
+        })),
+      );
+      setNotice({
+        text: copyResultText(plan.toCopy.length, plan.skipped),
+        tone: "info",
+      });
+    } catch (err) {
+      // Answer 1: say how many made it before the failing batch. The
+      // dialog closes; running Copy again skips what's already there.
+      const written = err instanceof ShiftBatchError ? err.written : 0;
+      console.error("Copy last week failed:", err);
+      setNotice({
+        text: `Copied ${written} of ${plan.toCopy.length} shifts, then the copy failed. Run Copy last week again to copy the rest.`,
+        tone: "error",
+      });
+    }
+  }
+
+  const selectedName = filters.onlyEmployeeId ? (empById.get(filters.onlyEmployeeId)?.name ?? "this person") : null;
+  const chips: FilterChip[] = [
+    ...(filters.group
+      ? [
+          {
+            key: "group",
+            label: `Role: ${filters.group}`,
+            onRemove: () => setFilters((f) => ({ ...f, group: null })),
+          },
+        ]
+      : []),
+    ...(filters.onlyWithShifts
+      ? [
+          {
+            key: "only",
+            label: "Only people with shifts",
+            onRemove: () => setFilters((f) => ({ ...f, onlyWithShifts: false })),
+          },
+        ]
+      : []),
+    ...(selectedName
+      ? [
+          {
+            key: "emp",
+            label: `Show only ${selectedName}`,
+            onRemove: () => setFilters((f) => ({ ...f, onlyEmployeeId: null })),
+          },
+        ]
+      : []),
+  ];
+  const filterCount = (filters.group ? 1 : 0) + (filters.onlyWithShifts ? 1 : 0);
+
+  return (
+    <div className="space-y-4">
+      {/* Everything above the grid; the grid gets the rest of the window. */}
+      <div ref={aboveRef} className="space-y-4">
+        <ScheduleHeader
+          issueCount={0}
+          canEdit={canEdit}
+          onIssues={() => setIssuesOpen(true)}
+          onAdd={() => openAdd(null)}
+        />
+
+        <ScheduleToolbar
+          weekLabel={weekRangeLabel(weekStart, weekEnd)}
+          onPrev={() => setWeekStart(addDays(weekStart, -7))}
+          onToday={() => setWeekStart(weekStartOf(today, settings.weekStartsOn))}
+          onNext={() => setWeekStart(addDays(weekStart, 7))}
+          sites={sites}
+          siteId={filters.siteId}
+          onSiteChange={(siteId) => setFilters((f) => ({ ...f, siteId }))}
+          search={filters.search}
+          onSearchChange={(search) => setFilters((f) => ({ ...f, search }))}
+          filterCount={filterCount}
+          filtersOpen={filtersOpen}
+          onToggleFilters={() => setFiltersOpen((o) => !o)}
+          canEdit={canEdit}
+          onCopyLastWeek={startCopy}
+        />
+
+        {filtersOpen && (
+          <ScheduleFiltersPanel
+            groups={groupOptions}
+            group={filters.group}
+            onGroupChange={(group) => setFilters((f) => ({ ...f, group }))}
+            onlyWithShifts={filters.onlyWithShifts}
+            onOnlyWithShiftsChange={(onlyWithShifts) => setFilters((f) => ({ ...f, onlyWithShifts }))}
+            onClear={() => setFilters((f) => ({ ...f, group: null, onlyWithShifts: false }))}
+          />
+        )}
+
+        <ScheduleFilterChips chips={chips} />
+
+        {notice && <ScheduleNotice text={notice.text} tone={notice.tone} onClose={() => setNotice(null)} />}
+      </div>
+
+      {api.loading ? (
+        <p className="text-sm text-gray-600">Loading...</p>
+      ) : (
+        <WeekGrid
+          maxHeight={gridMaxHeight}
+          days={days}
+          today={today}
+          dayCounts={dayCounts}
+          groups={groups}
+          rowCount={rows.length}
+          hideNames={hideNames}
+          onToggleNames={() => setHideNames((h) => !h)}
+          selectedEmployeeId={filters.onlyEmployeeId}
+          onRowClick={(id) =>
+            setFilters((f) => ({
+              ...f,
+              onlyEmployeeId: f.onlyEmployeeId === id ? null : id,
+            }))
+          }
+          chipInfo={chipInfo}
+          onChipClick={canEdit ? (shift) => setModal({ shift }) : null}
+          onCellClick={canEdit ? (employee, day) => openAdd(employee, day) : null}
+        />
+      )}
+
+      {modal && (
+        <ShiftModal
+          shift={modal.shift}
+          prefill={modal.prefill}
+          employees={employees}
+          sites={sites}
+          jobs={jobs}
+          settings={settings}
+          api={api}
+          onClose={() => setModal(null)}
+        />
+      )}
+
+      {copyPlan && (
+        <ConfirmDialog
+          title="Copy last week"
+          message={copyConfirmText(copyPlan)}
+          confirmLabel="Copy shifts"
+          onConfirm={() => runCopy(copyPlan)}
+          onClose={() => setCopyPlan(null)}
+        />
+      )}
+
+      {issuesOpen && <IssuesPanel onClose={() => setIssuesOpen(false)} />}
+    </div>
+  );
+}

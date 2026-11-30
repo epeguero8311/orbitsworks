@@ -42,7 +42,7 @@ export function ShiftModal({
   onClose,
 }: {
   shift: Shift | null; // null = add
-  prefill?: { employeeId?: string; day?: string; start?: number; end?: number };
+  prefill?: { employeeId?: string; siteId?: string; day?: string; start?: number; end?: number };
   employees: Employee[];
   sites: JobSite[];
   jobs: Job[];
@@ -66,7 +66,7 @@ export function ShiftModal({
   const defaultJobFor = (empId: string) => empById.get(empId)?.jobId || CUSTOM;
 
   const [employeeId, setEmployeeId] = useState(initialEmployee);
-  const [siteId, setSiteId] = useState(shift?.siteId ?? defaultSiteFor(initialEmployee));
+  const [siteId, setSiteId] = useState(shift?.siteId ?? prefill?.siteId ?? defaultSiteFor(initialEmployee));
   const [jobChoice, setJobChoice] = useState(shift ? shift.jobId ?? CUSTOM : defaultJobFor(initialEmployee));
   const [day, setDay] = useState(shift?.day ?? prefill?.day ?? today);
   const [start, setStart] = useState(shift?.start ?? prefill?.start ?? 540);

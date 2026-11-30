@@ -125,3 +125,161 @@ test("weekly OT warns even when the week is exactly at the threshold? no - only 
   const days = repeatDays("2026-11-30", [1, 2, 3, 4, 5], 1, MON);
   assert.deepEqual(kinds(shiftWarnings(baseCtx(days.map((d) => S(d, 540, 1020))))), []);
 });
+
+// ---- Step 3: week view (lib/scheduleWeek.ts) ----
+const W = await import("../lib/scheduleWeek.ts");
+const { weekDays } = await import("../lib/scheduling.ts");
+
+test("week days follow overtimeWeekStartsOn (Mon, Sun, Sat)", () => {
+  // Wed Dec 2 2026
+  assert.deepEqual(weekDays(weekStartOf("2026-12-02", 1)), [
+    "2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-05", "2026-12-06",
+  ]);
+  assert.equal(weekStartOf("2026-12-02", 0), "2026-11-29");
+  assert.equal(weekStartOf("2026-12-02", 6), "2026-11-28");
+  assert.equal(weekStartOf("2026-11-29", 1), "2026-11-23"); // Sunday belongs to the Mon week before
+});
+
+const jobNames = { j1: "Server", j2: "Cook" };
+const jobName = (id) => jobNames[id];
+const E = (id, over = {}) => ({ id, name: `Emp ${id}`, active: true, assignedSiteIds: ["A"], jobId: null, ...over });
+const titleOf = (e) => W.mainTitle(e, jobName);
+const WS = (employeeId, day, over = {}) => ({ employeeId, siteId: "A", jobId: null, day, start: 540, end: 1020, breakMin: 0, ...over });
+
+test("main title: job name, else typed jobTitle, else null (Other)", () => {
+  assert.equal(titleOf(E("a", { jobId: "j1" })), "Server");
+  assert.equal(titleOf(E("a", { jobId: "gone", jobTitle: "Old" })), "Old");
+  assert.equal(titleOf(E("a", { jobTitle: "  Valet " })), "Valet");
+  assert.equal(titleOf(E("a")), null);
+  assert.equal(W.groupOf(null), "Other");
+});
+
+test("group order: alphabetical (case-insensitive), Other last; names sorted inside", () => {
+  const rows = [
+    E("1", { name: "Zed", jobTitle: "valet" }),
+    E("2", { name: "Amy" }),
+    E("3", { name: "Bo", jobId: "j2" }),
+    E("4", { name: "Al", jobId: "j1" }),
+    E("5", { name: "Cy", jobId: "j2" }),
+    E("6", { name: "Ann", jobTitle: "Bartender" }),
+  ];
+  const groups = W.groupRows(rows, titleOf);
+  assert.deepEqual(groups.map((g) => g.name), ["Bartender", "Cook", "Server", "valet", "Other"]);
+  assert.deepEqual(groups[1].employees.map((e) => e.name), ["Bo", "Cy"]);
+  assert.equal(W.compareGroups("Other", "Zzz"), 1);
+});
+
+test("rows: active + anyone with a shift; site filter = assigned there or shift there", () => {
+  const emps = [
+    E("act"), // active, site A
+    E("off", { active: false }), // inactive, no shift -> hidden
+    E("offShift", { active: false, assignedSiteIds: [] }), // inactive with a shift -> shown
+    E("b", { assignedSiteIds: ["B"] }), // site B only
+    E("bShiftA", { assignedSiteIds: ["B"] }), // site B, shift at A
+  ];
+  const shifts = [WS("offShift", "2026-12-01", { siteId: "B" }), WS("bShiftA", "2026-12-02")];
+  const ids = (f) => W.visibleEmployees(emps, shifts, { ...W.EMPTY_ROW_FILTERS, ...f }, titleOf).map((e) => e.id);
+  assert.deepEqual(ids({}), ["act", "offShift", "b", "bShiftA"]);
+  assert.deepEqual(ids({ siteId: "A" }), ["act", "bShiftA"]);
+  assert.deepEqual(ids({ siteId: "B" }), ["offShift", "b", "bShiftA"]);
+  // Only people with shifts: at the filtered site when one is on.
+  assert.deepEqual(ids({ onlyWithShifts: true }), ["offShift", "bShiftA"]);
+  assert.deepEqual(ids({ siteId: "B", onlyWithShifts: true }), ["offShift"]);
+  // Show only one person overrides everything.
+  assert.deepEqual(ids({ siteId: "B", onlyEmployeeId: "act" }), ["act"]);
+});
+
+test("rows: role group + search on name or title", () => {
+  const emps = [E("1", { name: "Ana Reyes", jobId: "j1" }), E("2", { name: "Luis Cook", jobId: "j2" }), E("3", { name: "Bo" })];
+  const ids = (f) => W.visibleEmployees(emps, [], { ...W.EMPTY_ROW_FILTERS, ...f }, titleOf).map((e) => e.id);
+  assert.deepEqual(ids({ group: "Server" }), ["1"]);
+  assert.deepEqual(ids({ group: "Other" }), ["3"]);
+  assert.deepEqual(ids({ search: "cook" }), ["2"]);
+  assert.deepEqual(ids({ search: "  SERV " }), ["1"]);
+});
+
+test("day header count: shown rows only, only the filtered site", () => {
+  const days = ["2026-12-01", "2026-12-02"];
+  const shifts = [WS("a", "2026-12-01"), WS("a", "2026-12-01", { siteId: "B" }), WS("hidden", "2026-12-01"), WS("a", "2026-12-09")];
+  assert.deepEqual(W.dayShiftCounts(days, shifts, new Set(["a"]), null), { "2026-12-01": 2, "2026-12-02": 0 });
+  assert.deepEqual(W.dayShiftCounts(days, shifts, new Set(["a"]), "B"), { "2026-12-01": 1, "2026-12-02": 0 });
+});
+
+test("most common times: highest count, tie -> earlier start; none -> fallback", () => {
+  const fb = { start: 480, end: 1020 };
+  assert.deepEqual(W.mostCommonTimes([], fb), fb);
+  assert.deepEqual(
+    W.mostCommonTimes([{ start: 600, end: 960 }, { start: 540, end: 1020 }, { start: 600, end: 960 }], fb),
+    { start: 600, end: 960 }
+  );
+  assert.deepEqual(W.mostCommonTimes([{ start: 600, end: 960 }, { start: 540, end: 1020 }], fb), { start: 540, end: 1020 });
+});
+
+test("business hours fallback, short name, compact time", () => {
+  assert.deepEqual(W.businessHoursMinutes({ open: "08:00", close: "17:30" }), { start: 480, end: 1050 });
+  assert.deepEqual(W.businessHoursMinutes({ open: "18:00", close: "02:00" }), { start: 1080, end: 1560 });
+  assert.equal(W.businessHoursMinutes({ open: "nope", close: "17:00" }), null);
+  assert.equal(W.businessHoursMinutes(null), null);
+  assert.equal(W.shortName("Ana Maria Reyes"), "Ana R.");
+  assert.equal(W.shortName("Cher"), "Cher");
+  assert.equal(W.formatCompactRange({ start: 540, end: 1050 }), "9a-5:30p");
+  assert.equal(W.formatCompactRange({ start: 1320, end: 1500 }), "10p-1a");
+  assert.equal(W.formatCompactMinutes(0), "12a");
+});
+
+// Shown week Mon Nov 30 - Sun Dec 6; previous week Nov 23-29. Today = Wed Dec 2.
+const copyArgs = (shifts, over = {}) => ({
+  weekStart: "2026-11-30",
+  shifts,
+  siteId: null,
+  today: "2026-12-02",
+  isActiveEmployee: (id) => id !== "gone",
+  isActiveSite: (id) => id !== "closed",
+  ...over,
+});
+
+test("copy last week: +7 days, keeps job/break, skips already there / inactive / past", () => {
+  const shifts = [
+    WS("a", "2026-11-25", { jobId: "j2", breakMin: 30 }), // Wed -> Wed Dec 2 (today, not past): copy
+    WS("a", "2026-11-26"), // Thu -> Dec 3, already there (break + job differ, still a dup)
+    WS("a", "2026-12-03", { breakMin: 60, jobId: "j1" }),
+    WS("gone", "2026-11-27"), // inactive employee
+    WS("a", "2026-11-28", { siteId: "closed" }), // inactive site
+    WS("a", "2026-11-23"), // Mon -> Nov 30, in the past
+    WS("a", "2026-11-29", { start: 1320, end: 1800 }), // Sun overnight -> Dec 6: copy
+    WS("a", "2026-11-22"), // two weeks back: ignored
+    WS("a", "2026-11-30", { start: 600 }), // shown week itself: not a source
+  ];
+  const plan = W.planCopyLastWeek(copyArgs(shifts));
+  assert.deepEqual(plan.toCopy, [
+    { employeeId: "a", siteId: "A", jobId: "j2", day: "2026-12-02", start: 540, end: 1020, breakMin: 30 },
+    { employeeId: "a", siteId: "A", jobId: null, day: "2026-12-06", start: 1320, end: 1800, breakMin: 0 },
+  ]);
+  assert.deepEqual([plan.already, plan.inactive, plan.past, plan.skipped], [1, 2, 1, 4]);
+  assert.equal(W.copyConfirmText(plan), "Copy 2 shifts from last week? 4 skipped (1 already there, 2 inactive, 1 in the past).");
+  assert.equal(W.copyResultText(2, 4), "Copied 2 shifts from last week, 4 skipped.");
+});
+
+test("copy last week: respects the site filter; same time at another site is not a duplicate", () => {
+  const shifts = [WS("a", "2026-11-26"), WS("a", "2026-11-26", { siteId: "B" }), WS("a", "2026-12-03", { siteId: "B" })];
+  const all = W.planCopyLastWeek(copyArgs(shifts));
+  assert.deepEqual(all.toCopy.map((s) => s.siteId), ["A"]);
+  assert.equal(all.already, 1);
+  const onlyA = W.planCopyLastWeek(copyArgs(shifts, { siteId: "A" }));
+  assert.deepEqual([onlyA.toCopy.length, onlyA.skipped], [1, 0]);
+  assert.equal(W.copyConfirmText(onlyA), "Copy 1 shift from last week?");
+});
+
+test("copy last week: identical shifts last week copy once; N = 0 -> nothing to copy", () => {
+  const twin = W.planCopyLastWeek(copyArgs([WS("a", "2026-11-26"), WS("a", "2026-11-26")]));
+  assert.deepEqual([twin.toCopy.length, twin.already], [1, 1]);
+  const none = W.planCopyLastWeek(copyArgs([WS("a", "2026-11-23")]));
+  assert.equal(none.toCopy.length, 0);
+  assert.equal(W.NOTHING_TO_COPY, "Nothing new to copy from last week.");
+});
+
+test("batches of 500", () => {
+  const parts = W.chunk(Array.from({ length: 1201 }, (_, i) => i), W.BATCH_LIMIT);
+  assert.deepEqual(parts.map((p) => p.length), [500, 500, 201]);
+  assert.deepEqual(W.chunk([], 500), []);
+});

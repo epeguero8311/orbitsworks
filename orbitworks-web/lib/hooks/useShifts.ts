@@ -16,12 +16,21 @@ import { useAuth } from "@/lib/AuthContext";
 import { shiftConverter } from "@/lib/firebase/converters";
 import { shiftInputSchema, type ShiftInput } from "@/lib/validators/shift";
 import type { Shift } from "@/lib/types";
+import { BATCH_LIMIT, chunk } from "@/lib/scheduleWeek";
 
 // Scheduling V1: the ONE listener on companies/{c}/shifts for a day range
 // (inclusive YYYY-MM-DD, company time zone), plus the writes. Writes go
 // straight to Firestore; firestore.rules (validShift + hasPerm('sch')) is
 // what really enforces who may write and the shape.
 export type ShiftPatch = Pick<ShiftInput, "employeeId" | "siteId" | "jobId" | "start" | "end" | "breakMin">;
+
+// A batched add that failed part-way: `written` shifts were saved before it.
+export class ShiftBatchError extends Error {
+  constructor(public written: number, original: unknown) {
+    super(original instanceof Error ? original.message : "Write failed.");
+    this.name = "ShiftBatchError";
+  }
+}
 
 function newGroupId(): string {
   return doc(collection(db, "_")).id;
@@ -84,29 +93,48 @@ export function useShifts(range: { from: string; to: string } | null) {
     [col]
   );
 
-  // Add one shift per day (a repeat = several days, one batch, one shared
+  // The one add path: every input parsed by shiftInputSchema, same doc
+  // shape. Written in batches of 500 (Firestore's limit), one after another;
+  // if one fails, the error says how many were already written.
+  const addShiftInputs = useCallback(
+    async (inputs: ShiftInput[]) => {
+      if (inputs.length === 0) return;
+      const me = uid();
+      let written = 0;
+      for (const part of chunk(inputs, BATCH_LIMIT)) {
+        const batch = writeBatch(db);
+        for (const raw of part) {
+          const input = shiftInputSchema.parse(raw);
+          batch.set(doc(col()), {
+            ...input,
+            repeatGroupId: input.repeatGroupId ?? null,
+            companyId: companyId!,
+            createdBy: me,
+            updatedBy: me,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        try {
+          await batch.commit();
+        } catch (err) {
+          throw new ShiftBatchError(written, err);
+        }
+        written += part.length;
+      }
+    },
+    [col, companyId, uid]
+  );
+
+  // Add one shift per day (a repeat = several days, one shared
   // repeatGroupId).
   const addShifts = useCallback(
     async (base: Omit<ShiftInput, "day" | "repeatGroupId">, days: string[]) => {
       if (days.length === 0) return;
-      const me = uid();
       const repeatGroupId = days.length > 1 ? newGroupId() : null;
-      const batch = writeBatch(db);
-      for (const day of days) {
-        const input = shiftInputSchema.parse({ ...base, day, repeatGroupId });
-        batch.set(doc(col()), {
-          ...input,
-          repeatGroupId,
-          companyId: companyId!,
-          createdBy: me,
-          updatedBy: me,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-      await batch.commit();
+      await addShiftInputs(days.map((day) => ({ ...base, day, repeatGroupId })));
     },
-    [col, companyId, uid]
+    [addShiftInputs]
   );
 
   // Just this shift (date may change).
@@ -143,7 +171,7 @@ export function useShifts(range: { from: string; to: string } | null) {
     [col]
   );
 
-  return { shifts, loading, addShifts, updateShift, updateShifts, deleteShifts, loadEmployeeShifts, loadRepeatGroup };
+  return { shifts, loading, addShifts, addShiftInputs, updateShift, updateShifts, deleteShifts, loadEmployeeShifts, loadRepeatGroup };
 }
 
 export type ShiftsApi = ReturnType<typeof useShifts>;

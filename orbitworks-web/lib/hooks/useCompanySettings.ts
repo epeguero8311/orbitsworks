@@ -73,6 +73,10 @@ export type CompanySettings = {
   name: string | null;
   logoUrl: string | null;
   businessHours: { open: string; close: string };
+  // True when the company saved business hours (businessHours above falls
+  // back to 08:00-17:00 otherwise). Schedule uses it for the empty-cell
+  // fallback times (Step 3 answer 5).
+  businessHoursSet: boolean;
   weeklyOvertimeThreshold: number;
   overtimeMultiplier: number;
   // Overtime (Task 1) - top-level, next to the two fields above (no
@@ -240,6 +244,7 @@ const DEFAULT_SETTINGS: CompanySettings = {
   name: null,
   logoUrl: null,
   businessHours: { open: "08:00", close: "17:00" },
+  businessHoursSet: false,
   weeklyOvertimeThreshold: 40,
   overtimeMultiplier: 1.5,
   ...DEFAULT_OVERTIME_FIELDS,
@@ -286,6 +291,7 @@ export function useCompanySettings() {
           open: data.businessHours?.open ?? "08:00",
           close: data.businessHours?.close ?? "17:00",
         },
+        businessHoursSet: !!(data.businessHours?.open && data.businessHours?.close),
         weeklyOvertimeThreshold: data.weeklyOvertimeThreshold ?? 40,
         overtimeMultiplier: data.overtimeMultiplier ?? 1.5,
         ...resolveOvertimeFields(data),

@@ -14,33 +14,9 @@ import { EMPLOYEES_PAGE_SIZE, employeeMatchesSearch, splitByActive } from "@/lib
 import { toastIfPermissionDenied } from "@/lib/permissionErrors";
 import { SlidersHorizontal } from "lucide-react";
 import { noJobLabel } from "@/lib/jobLabels";
+import { EmployeeAvatar } from "@/components/dashboard/employees/EmployeeAvatar";
 import { EmployeesFilterPanel } from "@/components/dashboard/employees/EmployeesFilterPanel";
 import { EMPTY_EMPLOYEE_FILTERS, activeEmployeeFilterCount, filterEmployees } from "@/lib/employeeFilters";
-
-// Falls back to an initial instead of the browser's broken-image icon
-// when photoUrl points at a Storage object that is missing, empty, or
-// otherwise fails to load (e.g. a corrupt upload from a buggy mobile
-// client - see lib/employeeQueueSync.js in orbitworks-app).
-function EmployeeAvatar({ photoUrl, name }: { photoUrl?: string; name: string }) {
-  const [failed, setFailed] = useState(false);
-
-  if (!photoUrl || failed) {
-    return (
-      <span className="flex h-7 w-7 items-center justify-center rounded-full bg-gray-100 text-xs font-medium text-gray-600">
-        {name.charAt(0).toUpperCase()}
-      </span>
-    );
-  }
-
-  return (
-    <img
-      src={photoUrl}
-      alt={name}
-      className="h-7 w-7 rounded-full object-cover"
-      onError={() => setFailed(true)}
-    />
-  );
-}
 
 export function EmployeesTable({
   employees,

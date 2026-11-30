@@ -5,7 +5,8 @@ import { useSites } from "@/lib/hooks/useSites";
 import { useJobs } from "@/lib/hooks/useJobs";
 import { useCompanySettings } from "@/lib/hooks/useCompanySettings";
 import { useAdminAccess } from "@/lib/hooks/useAdminAccess";
-import { ScheduleTempView } from "@/components/dashboard/schedule/ScheduleTempView";
+import { businessHoursMinutes, FALLBACK_TIMES } from "@/lib/scheduleWeek";
+import { ScheduleView } from "@/components/dashboard/schedule/ScheduleView";
 
 // Scheduling V1: every admin/owner can view (decision 2); only Scheduling
 // can add/edit (the rules enforce it too).
@@ -18,7 +19,7 @@ export default function SchedulePage() {
 
   if (loading) return <p className="text-sm text-gray-600">Loading...</p>;
   return (
-    <ScheduleTempView
+    <ScheduleView
       employees={employees}
       sites={sites}
       jobs={jobs}
@@ -26,6 +27,8 @@ export default function SchedulePage() {
         timeZone: settings.timeZone,
         weekStartsOn: settings.overtimeWeekStartsOn,
         weeklyOvertimeHours: settings.weeklyOvertimeThreshold,
+        // Step 3 answer 5: business hours if the company set them, else 9-5.
+        fallbackTimes: (settings.businessHoursSet && businessHoursMinutes(settings.businessHours)) || FALLBACK_TIMES,
       }}
       canEdit={access.can("scheduling")}
     />
