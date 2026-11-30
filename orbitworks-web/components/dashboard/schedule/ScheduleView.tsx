@@ -592,6 +592,7 @@ export function ScheduleView({
           settings={settings}
           api={api}
           clockInText={modal.shift ? clockInText(modal.shift) : null}
+          clockInStatus={modal.shift ? (statusOf(modal.shift)?.kind ?? null) : null}
           onClose={() => setModal(null)}
         />
       )}

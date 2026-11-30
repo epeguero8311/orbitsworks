@@ -21,7 +21,9 @@ import {
   type ShiftLike,
 } from "@/lib/scheduling";
 import type { ShiftsApi } from "@/lib/hooks/useShifts";
+import type { ShiftStatusKind } from "@/lib/scheduleStatus";
 import type { Employee, Job, JobSite, Shift, ShiftBreakMinutes } from "@/lib/types";
+import { statusChip } from "./shiftColors";
 import { ShiftWarningsList } from "./ShiftWarningsList";
 import { RepeatScopeChoice } from "./RepeatScopeChoice";
 
@@ -40,6 +42,7 @@ export function ShiftModal({
   settings,
   api,
   clockInText = null,
+  clockInStatus = null,
   onClose,
 }: {
   shift: Shift | null; // null = add
@@ -52,6 +55,7 @@ export function ShiftModal({
   // Edit only (Step 5): the matched punch, e.g. "Clocked in 9:05 AM at Site
   // · working now" / "No clock-in" / "Not started yet".
   clockInText?: string | null;
+  clockInStatus?: ShiftStatusKind | null; // the pill's color; null = not loaded
   onClose: () => void;
 }) {
   const isEdit = !!shift;
@@ -395,7 +399,9 @@ export function ShiftModal({
             </p>
           )}
 
-          {isEdit && clockInText && <p className="text-xs text-gray-600">{clockInText}</p>}
+          {isEdit && clockInText && (
+            <p className={`w-fit rounded-md border px-2 py-1 text-xs text-gray-950 ${statusChip(clockInStatus)}`}>{clockInText}</p>
+          )}
 
           <ShiftWarningsList warnings={warnings} checking={checking} />
 

@@ -2,37 +2,16 @@
 
 import { BREAK_LABELS } from "@/lib/scheduling";
 import { formatCompactRange } from "@/lib/scheduleWeek";
-import { statusLabel, type ShiftStatus, type ShiftStatusKind } from "@/lib/scheduleStatus";
+import { statusLabel, type ShiftStatus } from "@/lib/scheduleStatus";
 import type { Shift } from "@/lib/types";
-
-// Status colors (the only new colors of Scheduling V1). Also used by the
-// "Colors" legend. Before the clock data has loaded a chip has no status
-// and keeps the plain white look.
-export const STATUS_CHIP: Record<ShiftStatusKind, string> = {
-  scheduled: "border-green-200 bg-green-50",
-  working: "border-blue-200 bg-blue-50",
-  late: "border-orange-200 bg-orange-50",
-  noClockIn: "border-red-200 bg-red-50",
-  done: "border-gray-200 bg-gray-50",
-  hidden: "border-gray-200 bg-gray-100",
-};
-export const WORKED_CHIP = "border-dashed border-gray-300 bg-white";
-
-const STATUS_HOVER: Record<ShiftStatusKind, string> = {
-  scheduled: "hover:border-green-300",
-  working: "hover:border-blue-300",
-  late: "hover:border-orange-300",
-  noClockIn: "hover:border-red-300",
-  done: "hover:border-gray-300",
-  hidden: "hover:border-gray-300",
-};
+import { FADED_CHIP, LATE_DOT, WORKED_CHIP, statusChip } from "./shiftColors";
 
 // The small pulsing dot of a late shift that is still being worked.
 function PulseDot() {
   return (
     <span className="relative ml-1 inline-flex h-1.5 w-1.5 align-middle">
-      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-orange-400 opacity-75" />
-      <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-orange-500" />
+      <span className={`absolute inline-flex h-full w-full animate-ping rounded-full ${LATE_DOT.ping} opacity-75`} />
+      <span className={`relative inline-flex h-1.5 w-1.5 rounded-full ${LATE_DOT.dot}`} />
     </span>
   );
 }
@@ -85,9 +64,9 @@ export function ShiftChip({
       ))}
     </>
   );
-  const color = status ? STATUS_CHIP[status.kind] : "border-gray-200 bg-white";
+  const color = statusChip(status?.kind);
   const cls = `${fill ? "flex h-full flex-col justify-start overflow-hidden" : "block"} w-full rounded-md border ${color} px-2 py-1 text-left text-xs leading-snug ${
-    faded ? "opacity-50" : ""
+    faded ? FADED_CHIP : ""
   }`;
   if (!onClick) {
     return (
@@ -104,7 +83,7 @@ export function ShiftChip({
         e.stopPropagation();
         onClick();
       }}
-      className={`${cls} ${status ? STATUS_HOVER[status.kind] : "hover:border-gray-300"} hover:shadow-sm`}
+      className={`${cls} hover:shadow-sm`}
     >
       {body}
     </button>
@@ -137,7 +116,7 @@ export function WorkedChip({
       onClick={(e) => e.stopPropagation()}
       title={[head, ...sub].join(" · ")}
       className={`${fill ? "flex h-full flex-col justify-start overflow-hidden" : "block"} w-full cursor-default rounded-md border ${WORKED_CHIP} px-2 py-1 text-left text-xs leading-snug ${
-        faded ? "opacity-50" : ""
+        faded ? FADED_CHIP : ""
       }`}
     >
       <span className="block truncate font-medium text-gray-600">{head}</span>

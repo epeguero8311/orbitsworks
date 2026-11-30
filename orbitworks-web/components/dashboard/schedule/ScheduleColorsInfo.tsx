@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Info } from "lucide-react";
 import { NO_CLOCK_IN_AFTER_MIN } from "@/lib/scheduleStatus";
-import { STATUS_CHIP, WORKED_CHIP } from "./ShiftChip";
+import { STATUS_CHIP, WORKED_CHIP } from "./shiftColors";
 
 // Toolbar "Colors" info icon: a small popover with the status legend (no
 // legend row - plan). Same open/close behavior as the "..." menu.
