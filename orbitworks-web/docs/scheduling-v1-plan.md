@@ -125,6 +125,8 @@ Note: Approve Hours uses browser-local dates while Scheduling uses the company t
 - Worked hours move to Step 5 with status colors (same clock-event read, incl. the shiftReads path for site-limited admins). Step 3 row header shows scheduled hours only; worked shows as "-".
 - Copy last week duplicate = same employee, site, day, start and end (break and job ignored); skipped.
 - Copy last week asks first: "Copy N shifts from last week? M already exist and will be skipped." Writes only after confirm.
+- The Copy last week confirm is an OrbitWorks-style modal (same pattern as the other modals), never window.confirm.
+- If N = 0, skip the confirm and just show "Nothing new to copy from last week."
 - Row groups: job titles alphabetical, "Other" last.
 - With a Job site filter on, clicking an empty cell prefills that site in the Add shift modal.
 
