@@ -91,7 +91,8 @@ export function ShiftChip({
 }
 
 // A session that matched no shift: dashed gray, clock-in -> out (or now).
-// Not editable here (Approve Hours owns punches); clicking it does nothing.
+// Not editable here (Approve Hours owns punches): a click goes through to
+// the cell / column behind it, which adds a shift.
 export function WorkedChip({
   range,
   siteLabel,
@@ -113,9 +114,8 @@ export function WorkedChip({
   const sub = [open ? "Working now, no shift" : "Worked, no shift", siteLabel ?? ""].filter(Boolean);
   return (
     <div
-      onClick={(e) => e.stopPropagation()}
       title={[head, ...sub].join(" · ")}
-      className={`${fill ? "flex h-full flex-col justify-start overflow-hidden" : "block"} w-full cursor-default rounded-md border ${WORKED_CHIP} px-2 py-1 text-left text-xs leading-snug ${
+      className={`${fill ? "flex h-full flex-col justify-start overflow-hidden" : "block"} w-full rounded-md border ${WORKED_CHIP} px-2 py-1 text-left text-xs leading-snug ${
         faded ? FADED_CHIP : ""
       }`}
     >

@@ -19,6 +19,12 @@ export function dayForWeek(weekStart: string, today: string): string {
   return today >= weekStart && today <= addDays(weekStart, 6) ? today : weekStart;
 }
 
+// The header "Add shift" date: the shown day (Day view), else the same day
+// Week -> Day opens on, so a new shift always lands in the shown week.
+export function headerAddDay(view: "week" | "day", day: string, weekStart: string, today: string): string {
+  return view === "day" ? day : dayForWeek(weekStart, today);
+}
+
 const WEEKDAY = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTH = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -103,13 +109,16 @@ export type DayColumn<E, S> = {
 // at that site. Then role + search (name or title), same as week view;
 // "Show only {person}" overrides them. "Only people with shifts" has no
 // effect here. Order: first start, then name; last-night-only people go
-// last, by name.
+// last, by name. `keepIds`: people who keep their column even with nothing
+// left that day (their last shift was just deleted, so it can be added
+// again right away); empty columns go after the ones with a start.
 export function dayColumns<E extends WeekEmployee, S extends WeekShift>(
   employees: E[],
   shifts: S[],
   day: string,
   filters: RowFilters,
-  titleOf: (e: E) => string | null
+  titleOf: (e: E) => string | null,
+  keepIds?: ReadonlySet<string>
 ): DayColumn<E, S>[] {
   const byEmp = new Map<string, S[]>();
   for (const s of shifts) {
@@ -120,11 +129,12 @@ export function dayColumns<E extends WeekEmployee, S extends WeekShift>(
   const cols: DayColumn<E, S>[] = [];
   for (const e of employees) {
     const segments = daySegments(byEmp.get(e.id) ?? [], day);
-    if (segments.length === 0) continue;
+    const kept = !!keepIds?.has(e.id);
+    if (segments.length === 0 && !kept) continue;
     if (filters.onlyEmployeeId) {
       if (e.id !== filters.onlyEmployeeId) continue;
     } else {
-      if (filters.siteId && !segments.some((g) => g.shift.siteId === filters.siteId)) continue;
+      if (filters.siteId && !kept && !segments.some((g) => g.shift.siteId === filters.siteId)) continue;
       const title = titleOf(e);
       if (filters.group && groupOf(title) !== filters.group) continue;
       if (q && !`${e.name} ${title ?? ""}`.toLowerCase().includes(q)) continue;
@@ -133,7 +143,7 @@ export function dayColumns<E extends WeekEmployee, S extends WeekShift>(
     cols.push({
       employee: e,
       segments,
-      fromLastNight: starting.length === 0,
+      fromLastNight: segments.length > 0 && starting.length === 0,
       firstStart: starting.length ? Math.min(...starting.map((g) => g.top)) : null,
       // Worked-with-no-shift items (Step 5) place like shifts but add no
       // scheduled hours.
@@ -142,7 +152,7 @@ export function dayColumns<E extends WeekEmployee, S extends WeekShift>(
   }
   return cols.sort((a, b) => {
     if (a.fromLastNight !== b.fromLastNight) return a.fromLastNight ? 1 : -1;
-    if (a.firstStart !== b.firstStart) return (a.firstStart ?? 0) - (b.firstStart ?? 0);
+    if (a.firstStart !== b.firstStart) return (a.firstStart ?? DAY_MIN) - (b.firstStart ?? DAY_MIN);
     return a.employee.name.localeCompare(b.employee.name);
   });
 }

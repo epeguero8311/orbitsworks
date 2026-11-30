@@ -1,7 +1,7 @@
 "use client";
 
 import { PanelLeftClose, PanelLeftOpen, Plus } from "lucide-react";
-import { WEEKDAY_SHORT, weekdayOf } from "@/lib/scheduling";
+import { WEEKDAY_SHORT, formatDay, weekdayOf } from "@/lib/scheduling";
 import type { Employee, Shift } from "@/lib/types";
 import type { ShiftStatus, WorkedItem } from "@/lib/scheduleStatus";
 import { formatCompactRange } from "@/lib/scheduleWeek";
@@ -241,6 +241,20 @@ function GroupRows({
                     />
                   );
                 })}
+                {clickable && (list.length > 0 || worked.length > 0) && (
+                  <button
+                    type="button"
+                    title="Add shift"
+                    aria-label={`Add shift for ${row.employee.name}, ${formatDay(d)}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onCellClick!(row.employee, d);
+                    }}
+                    className="flex h-4 w-full shrink-0 items-center justify-center rounded-md border border-dashed border-gray-300 text-gray-400 opacity-0 hover:text-gray-600 focus-visible:opacity-100 group-hover:opacity-100"
+                  >
+                    <Plus className="h-3 w-3" />
+                  </button>
+                )}
                 {clickable && list.length === 0 && worked.length === 0 && (
                   <span className="pointer-events-none absolute inset-1 hidden items-center justify-center rounded-md border border-dashed border-gray-300 text-gray-400 group-hover:flex">
                     <Plus className="h-4 w-4" />

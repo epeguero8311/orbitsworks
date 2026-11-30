@@ -246,7 +246,8 @@ export function shiftWarnings(ctx: WarningContext): ShiftWarning[] {
     }
 
     // Against every other shift of this employee (saved ones and the other
-    // candidates of the same repeat).
+    // candidates of the same repeat). Rest is only checked between shifts on
+    // different days: two shifts that start on the same day = a split shift.
     let restGap: number | null = null;
     for (const o of all) {
       if (o === c) continue;
@@ -254,7 +255,7 @@ export function shiftWarnings(ctx: WarningContext): ShiftWarning[] {
       if (overlaps(ci, oi)) {
         if (o.siteId === c.siteId) push("doubleBooked", c.day, `Double-booked at ${ctx.siteName(c.siteId)}${on(c.day)}.`);
         else push("otherSite", c.day, `Also at ${ctx.siteName(o.siteId)} at the same time${on(c.day)} - allowed, hours counted once.`);
-      } else {
+      } else if (o.day !== c.day) {
         const gap = oi[0] >= ci[1] ? oi[0] - ci[1] : ci[0] - oi[1];
         if (restGap === null || gap < restGap) restGap = gap;
       }

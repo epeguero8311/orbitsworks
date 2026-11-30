@@ -110,3 +110,12 @@ test("delete: Scheduling only", async () => {
   await assertFails(deleteDoc(ref(employee(), "s1")));
   await assertSucceeds(deleteDoc(ref(scheduler(), "s1")));
 });
+
+test("split shift: a second shift for the same person + day is allowed, also after deleting one", async () => {
+  const db = scheduler();
+  const at = (start, end) => newShift("uidSch", { day: "2026-12-01", start, end });
+  await assertSucceeds(setDoc(ref(db, "lunch"), at(660, 780)));
+  await assertSucceeds(setDoc(ref(db, "dinner"), at(960, 1260)));
+  await assertSucceeds(deleteDoc(ref(db, "lunch")));
+  await assertSucceeds(setDoc(ref(db, "lunch2"), at(660, 780)));
+});

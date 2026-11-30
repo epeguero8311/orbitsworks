@@ -109,6 +109,49 @@ test("warnings: inactive, not assigned, next day, very long (>16h), past, rest, 
   assert.deepEqual(kinds(shiftWarnings(baseCtx([S("2026-10-30", 540, 1020)], [], { checkPast: false }))), []);
 });
 
+test("split shift: two same-day shifts save, no short-rest warning / Issue / tag; rest still flagged across days, day max still counts the total", async () => {
+  const { shiftInputSchema } = await import("../lib/validators/shift.ts");
+  const St = await import("../lib/scheduleStatus.ts");
+  const lunch = S("2026-12-01", 660, 780, { id: "l" }); // 11-1
+  const dinner = S("2026-12-01", 960, 1260, { id: "d" }); // 4-9
+  for (const s of [lunch, dinner]) {
+    assert.equal(shiftInputSchema.safeParse({ employeeId: "e1", siteId: "A", jobId: null, day: s.day, start: s.start, end: s.end, breakMin: 0 }).success, true);
+  }
+  assert.deepEqual(shiftWarnings(baseCtx([dinner], [lunch])), []);
+  assert.deepEqual(shiftWarnings(baseCtx([lunch], [dinner])), []);
+  // Next morning 4 AM: 7 h after the dinner shift, and the other way round.
+  const early = S("2026-12-02", 240, 600, { id: "n" });
+  assert.deepEqual(kinds(shiftWarnings(baseCtx([early], [lunch, dinner]))), ["shortRest"]);
+  assert.deepEqual(kinds(shiftWarnings(baseCtx([dinner], [lunch, early]))), ["shortRest"]);
+  // An overnight shift and the next day's shift are different days.
+  const night = S("2026-12-01", 1320, 1800, { id: "o" }); // 10 PM - 6 AM
+  assert.deepEqual(kinds(shiftWarnings(baseCtx([S("2026-12-02", 600, 900)], [night]))), ["shortRest"]);
+  // Split day over 12 h in total: the day max still applies, no short rest.
+  assert.deepEqual(kinds(shiftWarnings(baseCtx([S("2026-12-01", 840, 1290)], [S("2026-12-01", 480, 780)]))), ["overDayMax"]);
+  // Issues panel + warning tag.
+  const issues = (shifts) =>
+    St.weekIssues({
+      weekStart: "2026-11-30", employeeIds: ["e1"], employee: () => ({ active: true, assignedSiteIds: [] }), shifts,
+      statuses: new Map(), unmatched: [], siteName: (id) => id, weeklyOvertimeHours: 40, weekStartsOn: MON, minRestHours: 8, maxDayHours: 12,
+      timeLabel: () => "", rangeLabel: () => "",
+    });
+  assert.deepEqual(issues([lunch, dinner]), []);
+  assert.equal(St.hasWarningTag(issues([lunch, dinner]), "e1"), false);
+  assert.ok(issues([dinner, early]).some((i) => i.kind === "shortRest"));
+  assert.equal(St.hasWarningTag(issues([dinner, early]), "e1"), true);
+});
+
+test("Day view: someone whose last shift was just deleted keeps an (empty, last) column", async () => {
+  const D = await import("../lib/scheduleDay.ts");
+  const W = await import("../lib/scheduleWeek.ts");
+  const emps = [{ id: "a", name: "Ann", active: true }, { id: "b", name: "Bob", active: true }];
+  const shifts = [{ ...S("2026-12-01", 540, 600), id: "x", employeeId: "b", jobId: null }];
+  const cols = (keep, f = {}) => D.dayColumns(emps, shifts, "2026-12-01", { ...W.EMPTY_ROW_FILTERS, ...f }, () => null, keep);
+  assert.deepEqual(cols().map((c) => c.employee.id), ["b"]);
+  const kept = cols(new Set(["a"]), { siteId: "A" });
+  assert.deepEqual(kept.map((c) => [c.employee.id, c.segments.length, c.fromLastNight]), [["b", 1, false], ["a", 0, false]]);
+});
+
 test("warnings: double-booked same site vs also at another site (allowed, counted once)", () => {
   const same = shiftWarnings(baseCtx([S("2026-12-01", 540, 1020)], [S("2026-12-01", 600, 900, { id: "o" })]));
   assert.deepEqual(kinds(same), ["doubleBooked"]);
@@ -376,6 +419,15 @@ test("week -> day: today if in the shown week, else the week's first day; day la
   assert.equal(D.dayForWeek("2026-12-07", "2026-12-02"), "2026-12-07");
   assert.equal(D.dayForWeek("2026-11-30", "2026-12-06"), "2026-12-06");
   assert.equal(D.dayLabel("2026-12-01"), "Tue, Dec 1, 2026");
+});
+
+test("header Add shift date: today in the shown week, else the week's first day; Day view = the shown day", () => {
+  assert.equal(D.headerAddDay("week", "2026-12-02", "2026-11-30", "2026-12-02"), "2026-12-02");
+  assert.equal(D.headerAddDay("week", "2026-12-02", "2026-12-07", "2026-12-02"), "2026-12-07"); // a later week
+  assert.equal(D.headerAddDay("week", "2026-12-02", "2026-11-23", "2026-12-02"), "2026-11-23"); // an earlier week
+  // The remembered Day view day doesn't matter in Week view.
+  assert.equal(D.headerAddDay("week", "2026-12-04", "2026-11-30", "2026-12-06"), "2026-12-06");
+  assert.equal(D.headerAddDay("day", "2026-12-10", "2026-12-07", "2026-12-02"), "2026-12-10");
 });
 
 // ---- Step 5: status colors, worked hours, issues (lib/scheduleStatus.ts) ----

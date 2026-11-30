@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useShifts, ShiftBatchError } from "@/lib/hooks/useShifts";
+import { useShifts, ShiftBatchError, type ShiftsApi } from "@/lib/hooks/useShifts";
 import { useFitBelow } from "@/lib/hooks/useFitBelow";
 import { useScheduleClockData } from "@/lib/hooks/useScheduleClockData";
 import {
@@ -47,7 +47,7 @@ import {
   type CopyPlan,
   type RowFilters,
 } from "@/lib/scheduleWeek";
-import { dayColumns, dayForWeek, dayLabel, mostCommonLength } from "@/lib/scheduleDay";
+import { dayColumns, dayForWeek, dayLabel, headerAddDay, mostCommonLength } from "@/lib/scheduleDay";
 import { noJobLabel } from "@/lib/jobLabels";
 import type { Employee, Job, JobSite, Shift } from "@/lib/types";
 import type { ShiftInput } from "@/lib/validators/shift";
@@ -171,6 +171,7 @@ export function ScheduleView({
   const [hideNames, setHideNames] = useState(false);
   const [issuesOpen, setIssuesOpen] = useState(false);
   const [modal, setModal] = useState<ModalState | null>(null);
+  const [kept, setKept] = useState<{ day: string; ids: ReadonlySet<string> }>({ day: "", ids: new Set() });
   const [copyPlan, setCopyPlan] = useState<CopyPlan | null>(null);
   const aboveRef = useRef<HTMLDivElement>(null);
   const gridMaxHeight = useFitBelow(aboveRef, 16); // 16 = space-y-4
@@ -225,17 +226,21 @@ export function ScheduleView({
     [days, weekShifts, rowIds, filters.siteId],
   );
 
+  // Day view: whoever just lost a shift on this day keeps their column, so a
+  // new one can be added right away.
+  const keepIds = useMemo(() => (kept.day === day ? kept.ids : undefined), [kept, day]);
+
   // Day view columns (from the same loaded shifts).
   const dayCols: DayCol[] = useMemo(
     () =>
       view !== "day"
         ? []
-        : dayColumns<Employee, Shift | WorkedItem>(employees, [...api.shifts, ...worked], day, filters, titleOf).map((c) => ({
+        : dayColumns<Employee, Shift | WorkedItem>(employees, [...api.shifts, ...worked], day, filters, titleOf, keepIds).map((c) => ({
             ...c,
             role: titleOf(c.employee) ?? noJobLabel(c.employee.hourlyRate),
             workedMinutes: showWorked ? workedMinutesIn(workedDay, c.employee.id, [day]) : null,
           })),
-    [view, employees, api.shifts, worked, day, filters, titleOf, showWorked, workedDay],
+    [view, employees, api.shifts, worked, day, filters, titleOf, keepIds, showWorked, workedDay],
   );
   // Everyone scheduled that day at the filtered site, before role/search -
   // tells "no one scheduled" apart from "no one matches these filters".
@@ -404,6 +409,16 @@ export function ScheduleView({
     [filters.siteId, api.shifts, settings.fallbackTimes],
   );
 
+  // The modal's writes; a delete in the Day view keeps that person's column.
+  const modalApi: ShiftsApi = {
+    ...api,
+    deleteShifts: async (ids) => {
+      const gone = api.shifts.filter((s) => ids.includes(s.id)).map((s) => s.employeeId);
+      if (view === "day") setKept((k) => ({ day, ids: new Set([...(k.day === day ? k.ids : []), ...gone]) }));
+      await api.deleteShifts(ids);
+    },
+  };
+
   function startCopy() {
     const plan = planCopyLastWeek({
       weekStart,
@@ -490,7 +505,7 @@ export function ScheduleView({
           issueCount={actionableCount(issues)}
           canEdit={canEdit}
           onIssues={() => setIssuesOpen(true)}
-          onAdd={() => (view === "day" ? openAdd(null, day) : openAdd(null))}
+          onAdd={() => openAdd(null, headerAddDay(view, day, weekStart, today))}
         />
 
         <ScheduleToolbar
@@ -590,7 +605,7 @@ export function ScheduleView({
           sites={sites}
           jobs={jobs}
           settings={settings}
-          api={api}
+          api={modalApi}
           clockInText={modal.shift ? clockInText(modal.shift) : null}
           clockInStatus={modal.shift ? (statusOf(modal.shift)?.kind ?? null) : null}
           onClose={() => setModal(null)}
