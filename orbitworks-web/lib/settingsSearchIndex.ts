@@ -107,6 +107,46 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     helperText: "Overtime pay = job rate x multiplier, unless the job has its own Overtime rate.",
   },
 
+  // Scheduling
+  {
+    id: "scheduling-late-after",
+    label: "Late after",
+    tab: "scheduling",
+    keywords: ["late", "grace", "schedule", "shift", "minutes"],
+    helperText: "Same value as Grace period (General).",
+  },
+  {
+    id: "scheduling-no-clock-in-after",
+    label: "No clock-in after",
+    tab: "scheduling",
+    keywords: ["no clock-in", "missed", "no show", "schedule", "shift", "minutes"],
+  },
+  {
+    id: "scheduling-overtime-after",
+    label: "Overtime after",
+    tab: "scheduling",
+    keywords: ["overtime", "ot", "weekly", "schedule", "hours"],
+    helperText: "Same value as Weekly overtime after (Export Settings).",
+  },
+  {
+    id: "scheduling-min-rest",
+    label: "Min rest between shifts",
+    tab: "scheduling",
+    keywords: ["rest", "short rest", "schedule", "shift", "hours"],
+  },
+  {
+    id: "scheduling-max-day",
+    label: "Max hours in a day",
+    tab: "scheduling",
+    keywords: ["max", "day", "schedule", "shift", "hours"],
+  },
+  {
+    id: "scheduling-day-view-opens",
+    label: "Day view opens at",
+    tab: "scheduling",
+    keywords: ["day view", "schedule", "time", "opens"],
+  },
+
   // Automations
   {
     id: "automatic-break-minutes",

@@ -7,6 +7,7 @@ import { useAuth } from "@/lib/AuthContext";
 import { isCoreOrProPlan, isProPlan } from "@/lib/stripe/tiers";
 import type { ExportSettings, RoundingIncrement } from "@/lib/types";
 import { DEFAULT_OVERTIME_TIME_ZONE, type OvertimeSettings } from "@/lib/overtime";
+import { DEFAULT_SCHEDULING_SETTINGS, resolveSchedulingSettings, type SchedulingSettings } from "@/lib/schedulingSettings";
 import { readSavedApprovalsColumns, type OptionalApprovalsColumnKey } from "@/lib/approvalsColumns";
 
 export type AttendanceRules = {
@@ -103,6 +104,9 @@ export type CompanySettings = {
   // OFF. OFF = no Tips field in the shift modal, no Tips column anywhere,
   // tips left out of every export; saved tips are kept (decision D7).
   tipsEnabled: boolean;
+  // Scheduling V1 Step 7: No clock-in after, Day view opens at, Min rest,
+  // Max hours in a day (missing / bad = defaults).
+  schedulingSettings: SchedulingSettings;
 };
 
 // Overtime (Task 1), Settings > Export Settings. Stored top-level on the
@@ -257,6 +261,7 @@ const DEFAULT_SETTINGS: CompanySettings = {
   autoClockOut: DEFAULT_AUTO_CLOCK_OUT,
   approvalsColumns: null,
   tipsEnabled: false,
+  schedulingSettings: DEFAULT_SCHEDULING_SETTINGS,
 };
 
 export function useCompanySettings() {
@@ -323,6 +328,7 @@ export function useCompanySettings() {
         },
         approvalsColumns: readSavedApprovalsColumns(data.approvalsColumns),
         tipsEnabled: data.tipsEnabled === true,
+        schedulingSettings: resolveSchedulingSettings(data.schedulingSettings),
       });
       setLoading(false);
     });

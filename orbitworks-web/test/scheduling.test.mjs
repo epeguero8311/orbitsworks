@@ -473,16 +473,16 @@ test("status: grace edge, 15-min no clock-in edge, covered never late, late stay
   const span = { startMs: at("2026-12-01", 540), endMs: at("2026-12-01", 1020) };
   const sess = (inMin, outMin) => ({ id: "x", employeeId: "e1", siteId: "A", siteName: "", inMs: at("2026-12-01", inMin), outMs: outMin === null ? null : at("2026-12-01", outMin), workedMs: 0, day: "2026-12-01" });
   const now = at("2026-12-01", 600);
-  assert.equal(St.shiftStatus(span, { session: sess(545, null), via: "clockIn" }, now, 5).kind, "working"); // exactly 5 = on time
-  const late = St.shiftStatus(span, { session: sess(546, null), via: "clockIn" }, now, 5);
+  assert.equal(St.shiftStatus(span, { session: sess(545, null), via: "clockIn" }, now, 5, 15).kind, "working"); // exactly 5 = on time
+  const late = St.shiftStatus(span, { session: sess(546, null), via: "clockIn" }, now, 5, 15);
   assert.deepEqual([late.kind, late.lateMin, late.working], ["late", 6, true]);
   assert.equal(St.statusLabel(late), "Late 6 min · working now");
-  const lateDone = St.shiftStatus(span, { session: sess(560, 1020), via: "clockIn" }, at("2026-12-01", 1100), 5);
+  const lateDone = St.shiftStatus(span, { session: sess(560, 1020), via: "clockIn" }, at("2026-12-01", 1100), 5, 15);
   assert.equal(St.statusLabel(lateDone), "Late 20 min · done");
-  assert.equal(St.shiftStatus(span, { session: sess(300, null), via: "covered" }, now, 5).kind, "working");
-  assert.equal(St.shiftStatus(span, { session: sess(530, 1020), via: "clockIn" }, at("2026-12-01", 1100), 5).kind, "done");
-  assert.equal(St.shiftStatus(span, null, at("2026-12-01", 554), 5).kind, "scheduled");
-  assert.equal(St.shiftStatus(span, null, at("2026-12-01", 555), 5).kind, "noClockIn");
+  assert.equal(St.shiftStatus(span, { session: sess(300, null), via: "covered" }, now, 5, 15).kind, "working");
+  assert.equal(St.shiftStatus(span, { session: sess(530, 1020), via: "clockIn" }, at("2026-12-01", 1100), 5, 15).kind, "done");
+  assert.equal(St.shiftStatus(span, null, at("2026-12-01", 554), 5, 15).kind, "scheduled");
+  assert.equal(St.shiftStatus(span, null, at("2026-12-01", 555), 5, 15).kind, "noClockIn");
   assert.equal(St.statusLabel(St.HIDDEN_STATUS), "Status not shown (other site)");
 });
 
@@ -496,7 +496,7 @@ test("statuses: other-site shifts hidden for site-limited; worked with no shift 
     { id: "x", employeeId: "e1", siteId: "A", siteName: "Site A", inMs: at(d, 538), outMs: null, workedMs: 0, day: d },
     { id: "y", employeeId: "e3", siteId: "A", siteName: "Site A", inMs: at(d, 1320), outMs: at(d, 1560), workedMs: 0, day: d },
   ];
-  const r = St.scheduleStatuses({ spans: St.shiftSpans(shifts, TZ), sessions, nowMs: at(d, 600), graceMin: 5, siteVisible: (s) => s === "A" });
+  const r = St.scheduleStatuses({ spans: St.shiftSpans(shifts, TZ), sessions, nowMs: at(d, 600), graceMin: 5, noClockInMin: 15, siteVisible: (s) => s === "A" });
   assert.equal(r.byShift.get("s1").kind, "working");
   assert.equal(r.byShift.get("s2").kind, "hidden");
   assert.deepEqual(r.unmatched.map((s) => s.id), ["y"]);
@@ -555,7 +555,7 @@ test("badge counts actionable only; site-limited: an other-site session matched 
   assert.equal(St.actionableCount([I("late"), I("workedNoShift"), I("otherSite"), I("overtime")]), 2);
   const d = "2026-12-01";
   const spans = St.shiftSpans([{ id: "s1", employeeId: "e1", siteId: "A", jobId: null, day: d, start: 540, end: 1020, breakMin: 0 }], TZ);
-  const args = { spans, sessions: [], nowMs: at(d, 600), graceMin: 5, siteVisible: () => true };
+  const args = { spans, sessions: [], nowMs: at(d, 600), graceMin: 5, noClockInMin: 15, siteVisible: () => true };
   assert.equal(St.statusLabel(St.scheduleStatuses(args).byShift.get("s1")), "No clock-in");
   // Site-limited (only site A visible): plain "No clock-in" with no punch...
   const onlyA = (siteId) => siteId === "A";

@@ -27,7 +27,9 @@ export function ScheduleToolbar({
   onToggleFilters,
   canEdit,
   onCopyLastWeek,
+  onSettings,
   graceMin,
+  noClockInMin,
 }: {
   view: ScheduleViewMode;
   onViewChange: (v: ScheduleViewMode) => void;
@@ -45,7 +47,9 @@ export function ScheduleToolbar({
   onToggleFilters: () => void;
   canEdit: boolean;
   onCopyLastWeek: () => void;
+  onSettings: () => void;
   graceMin: number;
+  noClockInMin: number;
 }) {
   const box = "rounded-md border border-gray-200 text-sm hover:border-gray-300";
   const unit = view === "day" ? "day" : "week";
@@ -105,7 +109,7 @@ export function ScheduleToolbar({
       </label>
 
       <div className="ml-auto flex shrink-0 items-center gap-2">
-        <ScheduleColorsInfo graceMin={graceMin} />
+        <ScheduleColorsInfo graceMin={graceMin} noClockInMin={noClockInMin} />
         <button
           type="button"
           onClick={onToggleFilters}
@@ -117,7 +121,7 @@ export function ScheduleToolbar({
           <SlidersHorizontal className="h-3.5 w-3.5" />
           Filters{filterCount > 0 ? ` (${filterCount})` : ""}
         </button>
-        <ScheduleMoreMenu canEdit={canEdit} onCopyLastWeek={onCopyLastWeek} />
+        <ScheduleMoreMenu canEdit={canEdit} onCopyLastWeek={onCopyLastWeek} onSettings={onSettings} />
       </div>
     </div>
   );

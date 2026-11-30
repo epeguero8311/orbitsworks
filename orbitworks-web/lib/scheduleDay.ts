@@ -7,9 +7,11 @@ import { groupOf, type RowFilters, type WeekEmployee, type WeekShift } from "@/l
 
 const DAY_MIN = 1440;
 
-// The Day view opens scrolled here (the "Day view opens at" setting comes
-// in Step 7).
-export const DAY_VIEW_OPENS_AT_MIN = 8 * 60;
+// The Day view's opening scroll for the "Day view opens at" setting; a little
+// above, so that hour's label stays in view.
+export function openScrollTop(openAtMin: number, hourPx: number): number {
+  return Math.max(0, (openAtMin / 60) * hourPx - 12);
+}
 
 // Fallback length for a clicked-spot add when the person has no shifts.
 export const FALLBACK_SHIFT_LENGTH_MIN = 8 * 60;

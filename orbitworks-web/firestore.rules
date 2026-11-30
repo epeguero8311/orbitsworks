@@ -139,6 +139,31 @@ service cloud.firestore {
       return !changed.hasAny(['tipsEnabled']) || d.tipsEnabled is bool;
     }
 
+    // Scheduling V1 Step 7: the Schedule settings map. Known keys only, whole
+    // numbers in range; a key may be missing (= its default). Only checked
+    // when a write touches the map, which can't be deleted. Mirrors
+    // lib/schedulingSettings.ts SCHEDULING_RANGES.
+    function validCompanySchedulingSettings() {
+      let d = request.resource.data;
+      let changed = d.diff(resource.data).affectedKeys();
+      return !changed.hasAny(['schedulingSettings']) || (
+        'schedulingSettings' in d &&
+        d.schedulingSettings is map &&
+        d.schedulingSettings.keys().hasOnly([
+          'noClockInAfterMin', 'dayViewOpensAtMin', 'minRestHours', 'maxDayHours'
+        ]) &&
+        isIntBetween(d.schedulingSettings.get('noClockInAfterMin', 15), 1, 240) &&
+        isIntBetween(d.schedulingSettings.get('dayViewOpensAtMin', 480), 0, 1410) &&
+        d.schedulingSettings.get('dayViewOpensAtMin', 480) % 30 == 0 &&
+        isIntBetween(d.schedulingSettings.get('minRestHours', 8), 0, 24) &&
+        isIntBetween(d.schedulingSettings.get('maxDayHours', 12), 1, 24)
+      );
+    }
+
+    function isIntBetween(v, lo, hi) {
+      return v is int && v >= lo && v <= hi;
+    }
+
     function underCap(companyId) {
       let c = companyOf(companyId);
       let cap = c.get('employeeCap', null);
@@ -494,9 +519,17 @@ service cloud.firestore {
         validCompanyOvertimeFields() &&
         validCompanyApprovalsColumns() &&
         validCompanyTipsFields() &&
+        validCompanySchedulingSettings() &&
         // Task 4 (D2): company settings (incl. Approve Hours columns) need
-        // the Settings permission.
-        hasPerm('set');
+        // the Settings permission. Scheduling V1 Step 7: Scheduling alone may
+        // change the Schedule settings map and nothing else.
+        (
+          hasPerm('set') ||
+          (
+            hasPerm('sch') &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['schedulingSettings'])
+          )
+        );
       allow delete: if false;
 
       // Employee App: the company settings the app needs, mirrored here

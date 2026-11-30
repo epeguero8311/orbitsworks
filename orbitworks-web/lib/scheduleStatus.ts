@@ -17,10 +17,6 @@ import { matchShifts, type MatchShift, type ShiftMatch } from "@/lib/shiftMatch"
 
 const MIN_MS = 60_000;
 
-// "No clock-in" = none by this many minutes after the start (the "No
-// clock-in after" setting replaces it in Step 7).
-export const NO_CLOCK_IN_AFTER_MIN = 15;
-
 // ---- times ----
 
 // A wall-clock time in the company time zone -> epoch ms. `minutes` may be
@@ -132,13 +128,13 @@ export type ShiftStatus = {
 // One shift at `nowMs`. Late = its own clock-in more than `graceMin` after
 // the start (a session already running at the start is never late); late
 // stays late while working and after. No clock-in = none by
-// NO_CLOCK_IN_AFTER_MIN after the start.
+// `noClockInMin` (the "No clock-in after" setting) after the start.
 export function shiftStatus(
   span: { startMs: number; endMs: number },
   match: { session: WorkSession; via: ShiftMatch["via"] } | null,
   nowMs: number,
   graceMin: number,
-  noClockInMin: number = NO_CLOCK_IN_AFTER_MIN
+  noClockInMin: number
 ): ShiftStatus {
   if (match) {
     const working = match.session.outMs === null;
@@ -183,6 +179,7 @@ export function scheduleStatuses(args: {
   sessions: WorkSession[];
   nowMs: number;
   graceMin: number;
+  noClockInMin: number;
   siteVisible: (siteId: string | null) => boolean;
 }): { byShift: Map<string, ShiftStatus>; unmatched: WorkSession[] } {
   const { byShift: matches, unmatchedSessionIds } = matchShifts(args.sessions, args.spans);
@@ -195,7 +192,7 @@ export function scheduleStatuses(args: {
     }
     const m = matches.get(span.id);
     const session = m ? sessionById.get(m.sessionId) : undefined;
-    const st = shiftStatus(span, m && session ? { session, via: m.via } : null, args.nowMs, args.graceMin);
+    const st = shiftStatus(span, m && session ? { session, via: m.via } : null, args.nowMs, args.graceMin, args.noClockInMin);
     byShift.set(span.id, st);
   }
   const unmatched = unmatchedSessionIds

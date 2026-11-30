@@ -7,6 +7,7 @@ import { useUnsavedChangesWarning } from "@/lib/hooks/useUnsavedChangesWarning";
 import { CompanyProfileCard } from "@/components/dashboard/settings/CompanyProfileCard";
 import { BusinessHoursCard } from "@/components/dashboard/settings/BusinessHoursCard";
 import { ExportSettingsCard } from "@/components/dashboard/settings/ExportSettingsCard";
+import { SchedulingCard } from "@/components/dashboard/settings/SchedulingCard";
 import { AutomationsCard } from "@/components/dashboard/settings/AutomationsCard";
 import { AlertsCard } from "@/components/dashboard/settings/AlertsCard";
 import { AppSettingsCard } from "@/components/dashboard/settings/AppSettingsCard";
@@ -90,6 +91,17 @@ function SettingsPageContent() {
               setOvertime={s.setOvertime}
               tipsEnabled={s.tipsEnabled}
               setTipsEnabled={s.setTipsEnabled}
+            />
+          )}
+
+          {activeTab === "scheduling" && (
+            <SchedulingCard
+              schedulingSettings={s.schedulingSettings}
+              setSchedulingSettings={s.setSchedulingSettings}
+              attendanceRules={s.attendanceRules}
+              setAttendanceRules={s.setAttendanceRules}
+              otThreshold={s.otThreshold}
+              setOtThreshold={s.setOtThreshold}
             />
           )}
 

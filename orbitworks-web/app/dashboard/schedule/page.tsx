@@ -32,12 +32,15 @@ export default function SchedulePage() {
         // Step 5: Late after = the existing grace period; Automatic Break =
         // Export Settings (pending sessions, same as Approve Hours).
         graceMin: settings.attendanceRules.gracePeriodMinutes,
+        // Step 7: No clock-in after, Day view opens at, Min rest, Max day.
+        ...settings.schedulingSettings,
         autoBreak: {
           minutes: settings.exportSettings.automaticBreakMinutes,
           minShiftHours: settings.exportSettings.minimumShiftHours,
         },
       }}
       canEdit={access.can("scheduling")}
+      canEditShared={access.can("settings")}
       siteVisible={access.canSite}
     />
   );

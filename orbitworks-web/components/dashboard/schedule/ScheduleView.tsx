@@ -5,7 +5,6 @@ import { useShifts, ShiftBatchError, type ShiftsApi } from "@/lib/hooks/useShift
 import { useFitBelow } from "@/lib/hooks/useFitBelow";
 import { useScheduleClockData } from "@/lib/hooks/useScheduleClockData";
 import {
-  SCHEDULING_DEFAULTS,
   addDays,
   formatMinutes,
   formatShiftTime,
@@ -58,6 +57,7 @@ import { ScheduleToolbar, type ScheduleViewMode } from "./ScheduleToolbar";
 import { ScheduleFiltersPanel } from "./ScheduleFiltersPanel";
 import { ScheduleFilterChips, type FilterChip } from "./ScheduleFilterChips";
 import { ScheduleNotice } from "./ScheduleNotice";
+import { ScheduleSettingsModal } from "./ScheduleSettingsModal";
 import { IssuesPanel } from "./IssuesPanel";
 import { WeekGrid, type ChipInfo, type StatusOf, type WeekGroup, type WorkedInfo } from "./WeekGrid";
 import { DayTimeline, type DayCol } from "./DayTimeline";
@@ -65,6 +65,8 @@ import { DayTimeline, type DayCol } from "./DayTimeline";
 export type ScheduleViewSettings = ShiftModalSettings & {
   fallbackTimes: { start: number; end: number }; // empty-cell prefill when no history
   graceMin: number; // "Late after" = attendanceRules.gracePeriodMinutes
+  noClockInAfterMin: number;
+  dayViewOpensAtMin: number;
   autoBreak: AutoBreakSettings; // Export Settings (live) for pending sessions
 };
 
@@ -98,6 +100,7 @@ export function ScheduleView({
   jobs,
   settings,
   canEdit,
+  canEditShared,
   siteVisible,
 }: {
   employees: Employee[];
@@ -105,6 +108,8 @@ export function ScheduleView({
   jobs: Job[];
   settings: ScheduleViewSettings;
   canEdit: boolean;
+  // Settings permission: Late after + Overtime after in the gear.
+  canEditShared: boolean;
   // Site-limited admins: status colors only for their sites' shifts.
   siteVisible: (siteId: string | null) => boolean;
 }) {
@@ -170,6 +175,7 @@ export function ScheduleView({
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [hideNames, setHideNames] = useState(false);
   const [issuesOpen, setIssuesOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [modal, setModal] = useState<ModalState | null>(null);
   const [kept, setKept] = useState<{ day: string; ids: ReadonlySet<string> }>({ day: "", ids: new Set() });
   const [copyPlan, setCopyPlan] = useState<CopyPlan | null>(null);
@@ -201,8 +207,16 @@ export function ScheduleView({
   );
   const spans = useMemo(() => shiftSpans(api.shifts, settings.timeZone), [api.shifts, settings.timeZone]);
   const status = useMemo(
-    () => scheduleStatuses({ spans, sessions, nowMs, graceMin: settings.graceMin, siteVisible }),
-    [spans, sessions, nowMs, settings.graceMin, siteVisible],
+    () =>
+      scheduleStatuses({
+        spans,
+        sessions,
+        nowMs,
+        graceMin: settings.graceMin,
+        noClockInMin: settings.noClockInAfterMin,
+        siteVisible,
+      }),
+    [spans, sessions, nowMs, settings.graceMin, settings.noClockInAfterMin, siteVisible],
   );
   const statusOf: StatusOf = useCallback(
     (s: Shift) => (clockReady ? status.byShift.get(s.id) : undefined),
@@ -283,12 +297,25 @@ export function ScheduleView({
         siteName: (id) => siteById.get(id)?.name ?? "Unknown site",
         weeklyOvertimeHours: settings.weeklyOvertimeHours,
         weekStartsOn: settings.weekStartsOn,
-        minRestHours: SCHEDULING_DEFAULTS.minRestHours,
-        maxDayHours: SCHEDULING_DEFAULTS.maxDayHours,
+        minRestHours: settings.minRestHours,
+        maxDayHours: settings.maxDayHours,
         timeLabel: (ms) => formatMinutes(nowInZone(ms, settings.timeZone).minutes),
         rangeLabel: formatShiftTime,
       }),
-    [weekStart, rows, empById, api.shifts, clockReady, status, siteById, settings.weeklyOvertimeHours, settings.weekStartsOn, settings.timeZone],
+    [
+      weekStart,
+      rows,
+      empById,
+      api.shifts,
+      clockReady,
+      status,
+      siteById,
+      settings.weeklyOvertimeHours,
+      settings.weekStartsOn,
+      settings.minRestHours,
+      settings.maxDayHours,
+      settings.timeZone,
+    ],
   );
   const issues = useMemo(() => visibleIssues(allIssues, filters.siteId), [allIssues, filters.siteId]);
 
@@ -525,7 +552,9 @@ export function ScheduleView({
           onToggleFilters={() => setFiltersOpen((o) => !o)}
           canEdit={canEdit}
           onCopyLastWeek={startCopy}
+          onSettings={() => setSettingsOpen(true)}
           graceMin={settings.graceMin}
+          noClockInMin={settings.noClockInAfterMin}
         />
 
         {filtersOpen && (
@@ -556,6 +585,7 @@ export function ScheduleView({
           day={day}
           dayText={shownDay}
           now={now}
+          openAtMin={settings.dayViewOpensAtMin}
           columns={dayCols}
           emptyText={dayBase.length > 0 ? "No one matches these filters." : ""}
           selectedEmployeeId={filters.onlyEmployeeId}
@@ -619,6 +649,21 @@ export function ScheduleView({
           confirmLabel="Copy shifts"
           onConfirm={() => runCopy(copyPlan)}
           onClose={() => setCopyPlan(null)}
+        />
+      )}
+
+      {canEdit && settingsOpen && (
+        <ScheduleSettingsModal
+          values={{
+            lateAfterMin: settings.graceMin,
+            overtimeAfterHours: settings.weeklyOvertimeHours,
+            noClockInAfterMin: settings.noClockInAfterMin,
+            dayViewOpensAtMin: settings.dayViewOpensAtMin,
+            minRestHours: settings.minRestHours,
+            maxDayHours: settings.maxDayHours,
+          }}
+          canEditShared={canEditShared}
+          onClose={() => setSettingsOpen(false)}
         />
       )}
 

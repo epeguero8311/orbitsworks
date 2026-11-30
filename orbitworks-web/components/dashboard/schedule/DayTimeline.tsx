@@ -3,7 +3,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { Plus } from "lucide-react";
 import { formatMinutes } from "@/lib/scheduling";
-import { DAY_VIEW_OPENS_AT_MIN, assignLanes, minutesAtOffset, type DayColumn } from "@/lib/scheduleDay";
+import { assignLanes, minutesAtOffset, openScrollTop, type DayColumn } from "@/lib/scheduleDay";
 import { formatCompactRange } from "@/lib/scheduleWeek";
 import type { WorkedItem } from "@/lib/scheduleStatus";
 import type { Employee, Shift } from "@/lib/types";
@@ -24,12 +24,14 @@ const isWorked = (s: DayItem): s is WorkedItem => "worked" in s;
 
 // Day view: 24h timeline, sticky hour gutter + sticky column headers, one
 // column per person scheduled that day. Only the timeline scrolls (fits the
-// window via useFitBelow). Opens scrolled to 8 AM.
+// window via useFitBelow). Opens scrolled to the "Day view opens
+// at" setting.
 export function DayTimeline({
   maxHeight,
   day,
   dayText,
   now,
+  openAtMin,
   columns,
   emptyText,
   selectedEmployeeId,
@@ -44,6 +46,7 @@ export function DayTimeline({
   day: string;
   dayText: string;
   now: { day: string; minutes: number }; // company time zone, ticks every minute
+  openAtMin: number; // "Day view opens at"
   columns: DayCol[];
   emptyText: string;
   selectedEmployeeId: string | null;
@@ -58,11 +61,12 @@ export function DayTimeline({
   const [hover, setHover] = useState<{ employeeId: string; min: number } | null>(null);
   const nowMin = now.day === day ? now.minutes : null;
 
-  // Open (and every new day, or when the first column appears) at 8 AM.
+  // Open (and every new day, or when the first column appears or the setting
+  // changes) at "Day view opens at".
   const hasColumns = columns.length > 0;
   useLayoutEffect(() => {
-    if (scrollRef.current) scrollRef.current.scrollTop = (DAY_VIEW_OPENS_AT_MIN / 60) * HOUR_PX - 12; // keep the 8 AM label in view
-  }, [day, hasColumns]);
+    if (scrollRef.current) scrollRef.current.scrollTop = openScrollTop(openAtMin, HOUR_PX);
+  }, [day, hasColumns, openAtMin]);
 
   const box = "max-h-[calc(100vh-15rem)] min-h-[16rem] overflow-auto rounded-xl border border-gray-200 bg-white";
 

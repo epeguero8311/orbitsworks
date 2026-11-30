@@ -6,7 +6,6 @@ import { SHIFT_BREAK_MINUTES, endMinutesFromClock, shiftInputSchema } from "@/li
 import {
   BREAK_LABELS,
   QUARTER_HOURS,
-  SCHEDULING_DEFAULTS,
   WEEKDAY_SHORT,
   followingInGroup,
   formatHours,
@@ -31,7 +30,13 @@ import { RepeatScopeChoice } from "./RepeatScopeChoice";
 // is always allowed ("Save anyway"). Markup follows EditJobModal.
 const CUSTOM = "__custom";
 
-export type ShiftModalSettings = { timeZone: string; weekStartsOn: number; weeklyOvertimeHours: number };
+export type ShiftModalSettings = {
+  timeZone: string;
+  weekStartsOn: number;
+  weeklyOvertimeHours: number;
+  minRestHours: number;
+  maxDayHours: number;
+};
 
 export function ShiftModal({
   shift,
@@ -152,8 +157,8 @@ export function ShiftModal({
             siteName: (id) => siteById.get(id)?.name ?? "this job site",
             weeklyOvertimeHours: settings.weeklyOvertimeHours,
             weekStartsOn: settings.weekStartsOn,
-            minRestHours: SCHEDULING_DEFAULTS.minRestHours,
-            maxDayHours: SCHEDULING_DEFAULTS.maxDayHours,
+            minRestHours: settings.minRestHours,
+            maxDayHours: settings.maxDayHours,
             now,
             checkPast: !isEdit || day !== shift?.day || start !== shift?.start,
           })

@@ -8,11 +8,6 @@ import type { ShiftBreakMinutes } from "@/lib/types";
 const DAY_MIN = 1440;
 const DAY_MS = 86_400_000;
 
-// Until Step 7 adds the Scheduling settings (decision: defaults for now).
-export const SCHEDULING_DEFAULTS = {
-  minRestHours: 8,
-  maxDayHours: 12,
-} as const;
 // "Very long shift" = one shift over 16 h (Step 2 answer 7).
 export const VERY_LONG_SHIFT_MINUTES = 16 * 60;
 

@@ -109,6 +109,19 @@ Note: Approve Hours uses browser-local dates while Scheduling uses the company t
 - Not re-matched on purpose: setting an approved session back to Pending doesn't re-run the match; the job frozen at approval stays on the doc as a kept job (decision: a kept pick wins while pending).
 
 - After Step 6 (2026-11-30, tested on localhost by Emilio): chip colors follow the Colors legend (`components/dashboard/schedule/shiftColors.ts` = the one status -> classes map, `test/scheduleColors.test.mjs` guards it; the legend is the source of truth) and split shifts (see below).
+- Step 7: done (tested on localhost by Emilio). Company map `schedulingSettings` (`lib/schedulingSettings.ts` = defaults, ranges, resolver, patches; `lib/validators/schedulingSettings.ts`); gear = `ScheduleSettingsModal` + `useSaveScheduleSettings`, Settings > Scheduling = `SchedulingCard`, both on `SchedulingFields`. Old constants removed (`SCHEDULING_DEFAULTS`, `NO_CLOCK_IN_AFTER_MIN`, `DAY_VIEW_OPENS_AT_MIN`); `computeDirtyTabs` moved to `lib/settingsDirtyTabs.ts`. Rules: `validCompanySchedulingSettings` + Scheduling alone may change only that map. No functions change (no function reads these values). Tests: web 352/352, functions 868/868 (emulator), tsc clean, eslint 0 errors. Rules on orbitworks-dev-ew only; nothing on prod.
+- **Prod release (Step 7):** deploy firestore.rules before the website (the old website's full Settings save works with the new rules - emulator test).
+- **Known gap (Step 7, accepted for V1):** the Settings page still saves every field it loaded (only the new scheduling fields are written one by one, when changed). A Settings tab opened earlier and saved later can overwrite a Late after / Overtime after change made from the gear (last save wins). Follow-up after Tuesday: changed-only save for the whole Settings page. Note for it: `appSettings.askJobSiteEachTime` and business hours rely on a Settings save writing them for companies that never saved them.
+
+## Step 7 decisions (Emilio, 2026-11-30)
+- The 4 new fields: Scheduling OR Settings can edit (rules too). Late after + Overtime after: Settings only; greyed out in the gear with "Needs Settings permission". Settings-only and legacy admins can't open the gear, they edit on Settings > Scheduling. Site limits don't matter (company-wide values).
+- Late after keeps its field and default (0). Nothing changes for a company that never saved the new fields.
+- Ranges (whole numbers): No clock-in after 1-240 min (15), Day view opens at 0-1410 in 30-min steps (480), Min rest 0-24 h (8, 0 = off), Max hours in a day 1-24 (12). Late after 0-240, checked only when changed. Overtime after 0-168 (existing schema).
+- Late after longer than No clock-in after: soft note, saving allowed.
+- Note in both places: "Late after and Overtime after are also used by Reports, alerts and overtime."
+- Gear writes only what changed (dotted paths). Settings page keeps its full save; only the new map is per field.
+- Dirty dots: Late after = General + Scheduling, Overtime after = Export + Scheduling. Scheduling tab sits after Export Settings.
+- Legend colors, labels and order unchanged; only the "No clock-in" minutes follow the setting.
 
 ## Split shift decisions (Emilio, 2026-11-30)
 - Several shifts for one person on one day are fine (nothing ever blocked the save; only the clicks were missing).

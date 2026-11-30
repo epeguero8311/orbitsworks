@@ -2,12 +2,11 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Info } from "lucide-react";
-import { NO_CLOCK_IN_AFTER_MIN } from "@/lib/scheduleStatus";
 import { STATUS_CHIP, WORKED_CHIP } from "./shiftColors";
 
 // Toolbar "Colors" info icon: a small popover with the status legend (no
 // legend row - plan). Same open/close behavior as the "..." menu.
-export function ScheduleColorsInfo({ graceMin }: { graceMin: number }) {
+export function ScheduleColorsInfo({ graceMin, noClockInMin }: { graceMin: number; noClockInMin: number }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -29,7 +28,7 @@ export function ScheduleColorsInfo({ graceMin }: { graceMin: number }) {
     { cls: STATUS_CHIP.scheduled, label: "Scheduled", hint: "Not started yet" },
     { cls: STATUS_CHIP.working, label: "Working now", hint: "Clocked in" },
     { cls: STATUS_CHIP.late, label: "Late", hint: `Clocked in over ${graceMin} min after the start` },
-    { cls: STATUS_CHIP.noClockIn, label: "No clock-in", hint: `None ${NO_CLOCK_IN_AFTER_MIN} min after the start` },
+    { cls: STATUS_CHIP.noClockIn, label: "No clock-in", hint: `None ${noClockInMin} min after the start` },
     { cls: STATUS_CHIP.done, label: "Done", hint: "Worked and clocked out" },
     { cls: WORKED_CHIP, label: "Worked, no shift", hint: "A clock-in that matches no shift" },
   ];
