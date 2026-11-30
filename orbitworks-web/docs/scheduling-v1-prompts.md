@@ -61,3 +61,39 @@ What Step 4 includes:
 NOT in Step 4: status colors + "now" status / Issues panel contents (5), punch -> shift job matching (6), the "Day view opens at" setting (7; use 8 AM), PDFs (8), worked hours (5).
 
 First, before writing code: reply with (1) the layout you'll build as a short ASCII sketch, (2) the files you'll add/change, (3) how the Day view reuses the Step 3 state, listener and chips (no second shifts listener), (4) any questions (e.g. which day Week -> Day opens on, the add-shift end time from a clicked spot, whether to show a "now" line on today). Wait for my OK. After building: say what changed, exact localhost test steps (full admin + read-only admin + site-limited admin on Crescent Krewe dev), test/lint/tsc results, then update the Progress section of the plan doc and wait for OK before committing.
+
+## Step 5 prompt
+
+Start every reply with one short line: "What we're doing here: ...".
+
+We're on branch `scheduling-v1` in C:\Users\Epegu\orbitworks (web = orbitworks-web). Read `orbitworks-web/docs/scheduling-v1-plan.md` fully first: spec, Step 0 / 2 / 3 / 4 decisions, testing rule. Steps 0-4 are done (Step 4 = 7655ddb: Day view in `components/dashboard/schedule/DayTimeline.tsx`, pure logic in `lib/scheduleDay.ts`; week view in `ScheduleView.tsx` + `WeekGrid.tsx` + `lib/scheduleWeek.ts`). Now do **Step 5 only: worked hours + status colors + Issues panel + "Colors" info icon + the clock-in line in the Edit shift modal**, in both Week and Day view.
+
+Rules:
+- Ask before deciding anything not covered by the plan or this prompt. If the plan and the code disagree, stop and ask.
+- Repo conventions: types -> validator -> hook -> components -> page; page.tsx = composition only; one onSnapshot hook per collection (shifts stay on the ONE `lib/hooks/useShifts.ts` listener; clock events get one read for the same loaded range); no admin SDK in client code.
+- OrbitsWorks look: reuse the Step 3/4 Tailwind patterns (toolbar, chips, ShiftChip, tags, modals, side panel). The ONLY new colors are the shift status colors below. Calm, not bundled up.
+- Mock for logic/layout ONLY (not its colors, font or nav): https://claude.ai/artifact/FytnqqgZ51P6F7NVKUuBrG. Where it differs from the plan, the plan wins (no legend row: the legend sits behind the "Colors" icon; no separate Issues/Copy/PDF/settings buttons).
+- Test on localhost only (`npm run dev` in orbitworks-web = orbitworks-dev-ew). No `next build`/`next start`, no dev-site-deploy.ps1, nothing to prod (orbitworks-7ef59). If a functions change is truly needed for the site-limited path, ask first; it deploys to orbitworks-dev-ew only.
+- orbitworks-web/AGENTS.md: this Next.js version has breaking changes; read the relevant guide in `node_modules/next/dist/docs/` before writing code.
+- Don't run Prettier on existing files. Don't commit until I say OK.
+
+What Step 5 includes:
+- **Clock events for the loaded range** (previous + shown week, same as `useShifts`, plus whatever margin overnight shifts need). Full admins read clockEvents directly (reuse the existing clock-event hook pattern, e.g. `lib/hooks/useClockEvents.ts`). Site-limited admins go through the EXISTING server path (`lib/shiftData.ts` `fetchShiftData` -> `functions/src/shiftReads.ts`), the same way Approve Hours / Reports do for them. No new server path unless I OK it.
+- **Worked hours** use the EXISTING session pairing + worked-hours rules (clock in/out, breaks, rounding as Approve Hours / Reports already do them). Find and reuse that code, no new math. Before building, name the exact functions you'll reuse.
+- **Punch -> shift matching** by employee + time (NOT site). When two shifts overlap the punch, prefer the shift at the punch's site, else the earlier one. Put the matching in ONE pure function in its own file (e.g. `lib/shiftMatch.ts`), written so Step 6 can copy it unchanged into `functions/src/` (no `@/` imports, no Firebase, no React - same pattern as `lib/adminAccess.ts` -> `functions/src/adminAccessModel.ts`). Add a parity test like `test/adminAccess.test.mjs` that checks the functions copy is identical AND gives the same answers on the same cases (propose how it behaves until Step 6 creates the copy, e.g. skipped with a clear message).
+- **Status colors** on week chips and Day view blocks (company time zone "now"):
+  - green = scheduled (not started yet)
+  - blue = working now (matched session clocked in, not out)
+  - orange = late (matched clock-in more than `attendanceRules.gracePeriodMinutes` after start - the existing field, no new setting)
+  - red = no clock-in (none by 15 min after start; a constant for now, the "No clock-in after" setting comes in Step 7)
+  - gray = done (shift over and worked)
+  - dashed gray = worked with no shift (a session that matches no shift shows as its own dashed chip/block on that day)
+- **Row header** (week) shows worked/scheduled hours, e.g. 16/40 (replaces the "-"), plus the OT tag and a warning tag (propose what turns the warning tag on, e.g. "this person has an issue this week"). The Day view column header shows worked/scheduled for that day.
+- **Issues panel** (the existing `IssuesPanel.tsx` side panel + the header count badge), for the shown week, respecting the current filters (site, role, search, show only). Items per the plan: double-booked same site, at two locations at once (allowed, informational), short rest, late, no clock-in, overtime, inactive employee still scheduled, worked but not scheduled. Reuse the `lib/scheduling.ts` warning logic where it fits. Clicking an item jumps to it: in Week view scroll to + highlight that person/day; in Day view go to that day + column (propose the exact behavior).
+- **"Colors" info icon** in the toolbar (small, next to Filters or the "..." menu): opens a small popover with the status legend. No legend row.
+- **Edit shift modal**: replace the placeholder "Clock-in match: shown here in a later step." with the matched punch: "Clocked in {time} at {site}" / "No clock-in" / "Not started yet" (plus the clock-out time when done, if it fits). Same match function as the colors.
+- Unit tests for any new pure logic (in `test/scheduling.test.mjs`, or a new test file for the match): matching incl. overlap tie-breaks (site, then earlier) and overnight shifts, status per shift at a given "now" (incl. exactly at the grace / 15-min edges), worked-with-no-shift, the issue list per type + filter respect, worked/scheduled per row and per day.
+
+NOT in Step 5: saving shiftId/jobId on clock events server-side (6), the settings UI (7; use the existing grace period + a 15-min constant), PDFs (8). No employee app changes.
+
+First, before writing code: reply with (1) a short ASCII sketch of where the colors, worked/scheduled, the warning tag, the "Colors" popover and the Issues panel go (week + day), (2) the files you'll add/change, (3) exactly which existing session-pairing / worked-hours functions and which clock-event hook + server path you'll reuse (with file:line), and the clock-event read range, (4) the matching function's signature and how the Step 6 parity test will work, (5) any questions - at least: the time window a punch must fall in to match a shift (e.g. from X min before start to the shift end), how a session that starts in one shift and runs into the next is handled, what turns the warning tag on, and what "jump to it" does in each view. Wait for my OK. After building: say what changed, exact localhost test steps (full admin + read-only admin + site-limited admin on Crescent Krewe dev), test/lint/tsc results, then update the Progress section of the plan doc and wait for OK before committing.
