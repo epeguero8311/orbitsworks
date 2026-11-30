@@ -1,20 +1,26 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Plus } from "lucide-react";
-import { formatMinutes, nowInZone } from "@/lib/scheduling";
+import { formatMinutes } from "@/lib/scheduling";
 import { DAY_VIEW_OPENS_AT_MIN, assignLanes, minutesAtOffset, type DayColumn } from "@/lib/scheduleDay";
+import { formatCompactRange } from "@/lib/scheduleWeek";
+import type { WorkedItem } from "@/lib/scheduleStatus";
 import type { Employee, Shift } from "@/lib/types";
-import { ShiftChip } from "./ShiftChip";
+import { ShiftChip, WorkedChip } from "./ShiftChip";
 import { DayColumnHeader } from "./DayColumnHeader";
-import type { ChipInfo } from "./WeekGrid";
+import type { ChipInfo, StatusOf, WorkedInfo } from "./WeekGrid";
 
 const HOUR_PX = 48;
 const DAY_PX = 24 * HOUR_PX;
 const HOURS = Array.from({ length: 23 }, (_, i) => i + 1); // 1 AM ... 11 PM
 const MIN_BLOCK_PX = 22;
 
-export type DayCol = DayColumn<Employee, Shift> & { role: string };
+// A column's blocks: shifts, plus sessions that matched no shift (dashed).
+export type DayItem = Shift | WorkedItem;
+export type DayCol = DayColumn<Employee, DayItem> & { role: string; workedMinutes: number | null };
+
+const isWorked = (s: DayItem): s is WorkedItem => "worked" in s;
 
 // Day view: 24h timeline, sticky hour gutter + sticky column headers, one
 // column per person scheduled that day. Only the timeline scrolls (fits the
@@ -23,30 +29,33 @@ export function DayTimeline({
   maxHeight,
   day,
   dayText,
-  timeZone,
+  now,
   columns,
   emptyText,
   selectedEmployeeId,
   onColumnClick,
   chipInfo,
+  statusOf,
+  workedInfo,
   onBlockClick,
   onSpotClick,
 }: {
   maxHeight: number | undefined;
   day: string;
   dayText: string;
-  timeZone: string;
+  now: { day: string; minutes: number }; // company time zone, ticks every minute
   columns: DayCol[];
   emptyText: string;
   selectedEmployeeId: string | null;
   onColumnClick: (employeeId: string) => void;
   chipInfo: (shift: Shift, employee: Employee) => ChipInfo;
+  statusOf: StatusOf;
+  workedInfo: WorkedInfo;
   onBlockClick: ((shift: Shift) => void) | null; // null = read-only
   onSpotClick: ((employee: Employee, minutes: number) => void) | null;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [hover, setHover] = useState<{ employeeId: string; min: number } | null>(null);
-  const now = useNow(timeZone);
   const nowMin = now.day === day ? now.minutes : null;
 
   // Open (and every new day, or when the first column appears) at 8 AM.
@@ -81,6 +90,7 @@ export function DayTimeline({
               employee={c.employee}
               role={c.role}
               minutes={c.minutes}
+              workedMinutes={c.workedMinutes}
               fromLastNight={c.fromLastNight}
               selected={selectedEmployeeId === c.employee.id}
               onClick={() => onColumnClick(c.employee.id)}
@@ -155,7 +165,6 @@ export function DayTimeline({
 
               {c.segments.map((g, i) => {
                 const { lane, lanes: n } = lanes[i];
-                const info = chipInfo(g.shift, c.employee);
                 const height = Math.max(MIN_BLOCK_PX, ((g.bottom - g.top) / 60) * HOUR_PX);
                 return (
                   <div
@@ -170,16 +179,19 @@ export function DayTimeline({
                     onMouseMove={(e) => e.stopPropagation()}
                     onMouseEnter={() => setHover(null)}
                   >
-                    <ShiftChip
-                      shift={g.shift}
-                      nameLabel={null}
-                      siteLabel={info.siteLabel}
-                      jobLabel={info.jobLabel}
-                      faded={info.faded}
-                      fill
-                      timeSuffix={g.cont ? "(cont.)" : g.endsNextDay ? "(ends next day)" : ""}
-                      onClick={onBlockClick ? () => onBlockClick(g.shift) : null}
-                    />
+                    {isWorked(g.shift) ? (
+                      <WorkedBlock item={g.shift} employee={c.employee} cont={g.cont} workedInfo={workedInfo} />
+                    ) : (
+                      <ShiftBlock
+                        shift={g.shift}
+                        employee={c.employee}
+                        cont={g.cont}
+                        endsNextDay={g.endsNextDay}
+                        chipInfo={chipInfo}
+                        statusOf={statusOf}
+                        onBlockClick={onBlockClick}
+                      />
+                    )}
                   </div>
                 );
               })}
@@ -198,12 +210,60 @@ export function DayTimeline({
   );
 }
 
-// Company-time-zone "now", refreshed every minute (for the now line).
-function useNow(timeZone: string) {
-  const [now, setNow] = useState(() => nowInZone(Date.now(), timeZone));
-  useEffect(() => {
-    const id = setInterval(() => setNow(nowInZone(Date.now(), timeZone)), 60_000);
-    return () => clearInterval(id);
-  }, [timeZone]);
-  return now;
+function ShiftBlock({
+  shift,
+  employee,
+  cont,
+  endsNextDay,
+  chipInfo,
+  statusOf,
+  onBlockClick,
+}: {
+  shift: Shift;
+  employee: Employee;
+  cont: boolean;
+  endsNextDay: boolean;
+  chipInfo: (shift: Shift, employee: Employee) => ChipInfo;
+  statusOf: StatusOf;
+  onBlockClick: ((shift: Shift) => void) | null;
+}) {
+  const info = chipInfo(shift, employee);
+  return (
+    <ShiftChip
+      shift={shift}
+      nameLabel={null}
+      siteLabel={info.siteLabel}
+      jobLabel={info.jobLabel}
+      faded={info.faded}
+      status={statusOf(shift)}
+      fill
+      timeSuffix={cont ? "(cont.)" : endsNextDay ? "(ends next day)" : ""}
+      onClick={onBlockClick ? () => onBlockClick(shift) : null}
+    />
+  );
+}
+
+function WorkedBlock({
+  item,
+  employee,
+  cont,
+  workedInfo,
+}: {
+  item: WorkedItem;
+  employee: Employee;
+  cont: boolean;
+  workedInfo: WorkedInfo;
+}) {
+  const info = workedInfo(item, employee);
+  return (
+    <WorkedChip
+      range={formatCompactRange(item)}
+      siteLabel={info.siteLabel}
+      nameLabel={null}
+      open={item.session.outMs === null}
+      faded={info.faded}
+      fill
+      timeSuffix={cont ? "(cont.)" : item.end > 1440 ? "(ends next day)" : undefined}
+    />
+  );
 }

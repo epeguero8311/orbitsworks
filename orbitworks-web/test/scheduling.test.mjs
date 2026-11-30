@@ -377,3 +377,135 @@ test("week -> day: today if in the shown week, else the week's first day; day la
   assert.equal(D.dayForWeek("2026-11-30", "2026-12-06"), "2026-12-06");
   assert.equal(D.dayLabel("2026-12-01"), "Tue, Dec 1, 2026");
 });
+
+// ---- Step 5: status colors, worked hours, issues (lib/scheduleStatus.ts) ----
+const St = await import("../lib/scheduleStatus.ts");
+const TZ = "America/Chicago";
+const MIN = 60_000;
+const ts = (ms) => ({ toMillis: () => ms, toDate: () => new Date(ms) });
+const CE = (id, employeeId, type, ms, extra = {}) => ({ id, employeeId, type, siteId: "A", siteName: "Site A", timestamp: ts(ms), ...extra });
+const at = (day, min) => St.zonedMs(day, min, TZ);
+
+test("zonedMs: company wall time -> ms (CST), overnight end = next day", () => {
+  assert.equal(at("2026-12-01", 540), Date.UTC(2026, 11, 1, 15));
+  assert.equal(at("2026-12-01", 1500), Date.UTC(2026, 11, 2, 7));
+  assert.equal(at("2026-07-01", 540), Date.UTC(2026, 6, 1, 14)); // CDT
+});
+
+test("sessions: breaks + live Automatic Break, approved = frozen settings, open = live to now", () => {
+  const d = "2026-12-01";
+  const events = [
+    CE("i1", "e1", "in", at(d, 540)),
+    CE("b1", "e1", "breakStart", at(d, 720)),
+    CE("b2", "e1", "breakEnd", at(d, 735)),
+    CE("o1", "e1", "out", at(d, 1020)),
+    CE("i2", "e2", "in", at(d, 540)),
+    CE("o2", "e2", "out", at(d, 1020)),
+    CE("i3", "e3", "in", at(d, 600)),
+    CE("b3", "e3", "breakStart", at(d, 660)),
+  ];
+  const approvals = new Map([["i2", { status: "approved", autoBreakMinutesApplied: 0 }]]);
+  const now = at(d, 700);
+  const s = St.buildWorkSessions(events, approvals, { minutes: 30, minShiftHours: 6 }, TZ, now);
+  const by = Object.fromEntries(s.map((x) => [x.employeeId, x]));
+  assert.equal(by.e1.workedMs / MIN, 480 - 15 - 30); // 8h - real 15 - auto 30
+  assert.equal(by.e2.workedMs / MIN, 480); // approved with no auto break frozen
+  assert.equal(by.e3.outMs, null);
+  assert.equal(by.e3.workedMs / MIN, 60); // on break since 11:00, not counting
+  assert.equal(by.e1.day, d);
+  const byDay = St.workedByDay(s);
+  assert.equal(St.workedMinutesIn(byDay, "e1", ["2026-11-30", d]), 435);
+});
+
+test("status: grace edge, 15-min no clock-in edge, covered never late, late stays late", () => {
+  const span = { startMs: at("2026-12-01", 540), endMs: at("2026-12-01", 1020) };
+  const sess = (inMin, outMin) => ({ id: "x", employeeId: "e1", siteId: "A", siteName: "", inMs: at("2026-12-01", inMin), outMs: outMin === null ? null : at("2026-12-01", outMin), workedMs: 0, day: "2026-12-01" });
+  const now = at("2026-12-01", 600);
+  assert.equal(St.shiftStatus(span, { session: sess(545, null), via: "clockIn" }, now, 5).kind, "working"); // exactly 5 = on time
+  const late = St.shiftStatus(span, { session: sess(546, null), via: "clockIn" }, now, 5);
+  assert.deepEqual([late.kind, late.lateMin, late.working], ["late", 6, true]);
+  assert.equal(St.statusLabel(late), "Late 6 min · working now");
+  const lateDone = St.shiftStatus(span, { session: sess(560, 1020), via: "clockIn" }, at("2026-12-01", 1100), 5);
+  assert.equal(St.statusLabel(lateDone), "Late 20 min · done");
+  assert.equal(St.shiftStatus(span, { session: sess(300, null), via: "covered" }, now, 5).kind, "working");
+  assert.equal(St.shiftStatus(span, { session: sess(530, 1020), via: "clockIn" }, at("2026-12-01", 1100), 5).kind, "done");
+  assert.equal(St.shiftStatus(span, null, at("2026-12-01", 554), 5).kind, "scheduled");
+  assert.equal(St.shiftStatus(span, null, at("2026-12-01", 555), 5).kind, "noClockIn");
+  assert.equal(St.statusLabel(St.HIDDEN_STATUS), "Status not shown (other site)");
+});
+
+test("statuses: other-site shifts hidden for site-limited; worked with no shift -> dashed item", () => {
+  const d = "2026-12-01";
+  const shifts = [
+    { id: "s1", employeeId: "e1", siteId: "A", jobId: null, day: d, start: 540, end: 1020, breakMin: 0 },
+    { id: "s2", employeeId: "e2", siteId: "B", jobId: null, day: d, start: 540, end: 1020, breakMin: 0 },
+  ];
+  const sessions = [
+    { id: "x", employeeId: "e1", siteId: "A", siteName: "Site A", inMs: at(d, 538), outMs: null, workedMs: 0, day: d },
+    { id: "y", employeeId: "e3", siteId: "A", siteName: "Site A", inMs: at(d, 1320), outMs: at(d, 1560), workedMs: 0, day: d },
+  ];
+  const r = St.scheduleStatuses({ spans: St.shiftSpans(shifts, TZ), sessions, nowMs: at(d, 600), graceMin: 5, siteVisible: (s) => s === "A" });
+  assert.equal(r.byShift.get("s1").kind, "working");
+  assert.equal(r.byShift.get("s2").kind, "hidden");
+  assert.deepEqual(r.unmatched.map((s) => s.id), ["y"]);
+  const items = St.workedItems(r.unmatched, TZ, at(d, 600));
+  assert.deepEqual([items[0].day, items[0].start, items[0].end, items[0].worked], [d, 1320, 1560, true]);
+  // The dashed item lands in the Day view like an overnight shift.
+  assert.deepEqual(D.daySegments(items, "2026-12-02").map((g) => [g.top, g.bottom, g.cont]), [[0, 120, true]]);
+});
+
+test("issues: per type, site filter, one per kind/person/day, warning tag kinds only", () => {
+  const sh = (id, emp, day, start, end, siteId = "A") => ({ id, employeeId: emp, siteId, jobId: null, day, start, end, breakMin: 0 });
+  const shifts = [
+    sh("a1", "a", "2026-12-01", 540, 1020),
+    sh("a2", "a", "2026-12-01", 600, 900), // double-booked at A
+    sh("b1", "b", "2026-12-01", 540, 1020, "B"),
+    sh("b2", "b", "2026-12-01", 600, 700), // also at A at the same time
+    sh("c1", "c", "2026-11-29", 1080, 1440), // prev week (Sun) - short rest into Mon
+    sh("c2", "c", "2026-11-30", 180, 600),
+    sh("d1", "d", "2026-12-02", 0, 780), // 13 h > 12 h day max
+    ...[0, 1, 2, 3, 4].map((i) => sh(`o${i}`, "o", addDays("2026-11-30", i), 480, 1020)), // 45 h
+  ];
+  const statuses = new Map([
+    ["a1", { kind: "late", lateMin: 9, working: false, session: null }],
+    ["b1", { kind: "noClockIn", lateMin: null, working: false, session: null }],
+  ]);
+  const all = St.weekIssues({
+    weekStart: "2026-11-30",
+    employeeIds: ["a", "b", "c", "d", "o", "z"],
+    employee: (id) => ({ active: id !== "d", assignedSiteIds: [] }),
+    shifts,
+    statuses,
+    unmatched: [{ id: "u", employeeId: "z", siteId: "A", siteName: "Site A", inMs: at("2026-12-03", 600), outMs: null, workedMs: 0, day: "2026-12-03" }],
+    siteName: (id) => `Site ${id}`,
+    weeklyOvertimeHours: 40,
+    weekStartsOn: 1,
+    minRestHours: 8,
+    maxDayHours: 12,
+    timeLabel: () => "10:00 AM",
+    rangeLabel: () => "9-5",
+  });
+  const kinds = (list) => [...new Set(list.map((i) => `${i.kind}:${i.employeeId}`))].sort();
+  assert.deepEqual(kinds(all), [
+    "doubleBooked:a", "inactive:d", "late:a", "noClockIn:b", "otherSite:b", "overDayMax:d", "overtime:o", "shortRest:c", "workedNoShift:z",
+  ]);
+  const onlyB = St.visibleIssues(all, "B");
+  assert.deepEqual(kinds(onlyB), ["inactive:d", "noClockIn:b", "otherSite:b", "overtime:o"]);
+  assert.equal(St.visibleIssues(all, null).filter((i) => i.kind === "doubleBooked").length, 1); // both shifts -> one item
+  assert.equal(St.hasWarningTag(all, "a"), true); // double-booked
+  assert.equal(St.hasWarningTag(all, "b"), false); // other site + no clock-in = no tag
+  assert.equal(St.hasWarningTag(all, "o"), false); // overtime has its own OT tag
+  assert.equal(St.hasWarningTag(all, "d"), true); // inactive + over day max
+});
+
+test("badge counts actionable only; site-limited no clock-in gets the other-site hint", () => {
+  const I = (kind) => ({ kind, employeeId: "e", day: null, siteId: null, text: "" });
+  assert.equal(St.actionableCount([I("late"), I("workedNoShift"), I("otherSite"), I("overtime")]), 2);
+  const d = "2026-12-01";
+  const spans = St.shiftSpans([{ id: "s1", employeeId: "e1", siteId: "A", jobId: null, day: d, start: 540, end: 1020, breakMin: 0 }], TZ);
+  const args = { spans, sessions: [], nowMs: at(d, 600), graceMin: 5, siteVisible: () => true };
+  assert.equal(St.statusLabel(St.scheduleStatuses(args).byShift.get("s1")), "No clock-in");
+  const limited = St.scheduleStatuses({ ...args, limited: true }).byShift.get("s1");
+  assert.equal(limited.kind, "noClockIn");
+  assert.equal(St.statusLabel(limited), St.LIMITED_NO_CLOCK_IN);
+});

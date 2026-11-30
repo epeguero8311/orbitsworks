@@ -83,7 +83,7 @@ export const EMPTY_ROW_FILTERS: RowFilters = { siteId: null, group: null, search
 // filtered site when one is on). "Show only {person}" overrides the rest.
 export function visibleEmployees<E extends WeekEmployee>(
   employees: E[],
-  weekShifts: WeekShift[],
+  weekShifts: Pick<WeekShift, "employeeId" | "siteId">[], // shifts (+ Step 5: worked-no-shift sessions)
   filters: RowFilters,
   titleOf: (e: E) => string | null
 ): E[] {

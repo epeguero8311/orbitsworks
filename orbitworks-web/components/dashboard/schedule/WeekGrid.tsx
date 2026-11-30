@@ -3,15 +3,20 @@
 import { PanelLeftClose, PanelLeftOpen, Plus } from "lucide-react";
 import { WEEKDAY_SHORT, weekdayOf } from "@/lib/scheduling";
 import type { Employee, Shift } from "@/lib/types";
-import { ShiftChip } from "./ShiftChip";
+import type { ShiftStatus, WorkedItem } from "@/lib/scheduleStatus";
+import { formatCompactRange } from "@/lib/scheduleWeek";
+import { ShiftChip, WorkedChip } from "./ShiftChip";
 import { WeekRowHeader } from "./WeekRowHeader";
 
 export type WeekRow = {
   employee: Employee;
   role: string;
   scheduledHours: number;
+  workedHours: number | null; // null = "-" (site-limited admin, or clock data not loaded)
   overtime: boolean;
+  warning: boolean;
   cells: Record<string, Shift[]>; // day -> shifts, sorted by start
+  worked: Record<string, WorkedItem[]>; // day -> sessions with no shift
 };
 
 export type WeekGroup = { name: string; rows: WeekRow[] };
@@ -22,6 +27,11 @@ export type ChipInfo = {
   jobLabel: string | null;
   faded: boolean;
 };
+
+// Per-shift status (undefined = clock data not loaded yet: plain chip) and
+// the label of a worked-with-no-shift chip.
+export type StatusOf = (shift: Shift) => ShiftStatus | undefined;
+export type WorkedInfo = (item: WorkedItem, employee: Employee) => { siteLabel: string | null; nameLabel: string | null; faded: boolean };
 
 // Week grid: sticky day headers + sticky employee column, rows grouped by
 // main job title. The employee column can be hidden (icon at its top).
@@ -38,6 +48,8 @@ export function WeekGrid({
   selectedEmployeeId,
   onRowClick,
   chipInfo,
+  statusOf,
+  workedInfo,
   onChipClick,
   onCellClick,
   onDayClick,
@@ -53,6 +65,8 @@ export function WeekGrid({
   selectedEmployeeId: string | null;
   onRowClick: (employeeId: string) => void;
   chipInfo: (shift: Shift, employee: Employee) => ChipInfo;
+  statusOf: StatusOf;
+  workedInfo: WorkedInfo;
   onChipClick: ((shift: Shift) => void) | null; // null = read-only
   onCellClick: ((employee: Employee, day: string) => void) | null;
   onDayClick: (day: string) => void;
@@ -125,6 +139,8 @@ export function WeekGrid({
             selectedEmployeeId={selectedEmployeeId}
             onRowClick={onRowClick}
             chipInfo={chipInfo}
+            statusOf={statusOf}
+            workedInfo={workedInfo}
             onChipClick={onChipClick}
             onCellClick={onCellClick}
           />
@@ -142,6 +158,8 @@ function GroupRows({
   selectedEmployeeId,
   onRowClick,
   chipInfo,
+  statusOf,
+  workedInfo,
   onChipClick,
   onCellClick,
 }: {
@@ -152,6 +170,8 @@ function GroupRows({
   selectedEmployeeId: string | null;
   onRowClick: (employeeId: string) => void;
   chipInfo: (shift: Shift, employee: Employee) => ChipInfo;
+  statusOf: StatusOf;
+  workedInfo: WorkedInfo;
   onChipClick: ((shift: Shift) => void) | null;
   onCellClick: ((employee: Employee, day: string) => void) | null;
 }) {
@@ -172,7 +192,9 @@ function GroupRows({
                 employee={row.employee}
                 role={row.role}
                 scheduledHours={row.scheduledHours}
+                workedHours={row.workedHours}
                 overtime={row.overtime}
+                warning={row.warning}
                 selected={selectedEmployeeId === row.employee.id}
                 onClick={() => onRowClick(row.employee.id)}
               />
@@ -180,6 +202,7 @@ function GroupRows({
           </div>
           {days.map((d) => {
             const list = row.cells[d] ?? [];
+            const worked = row.worked[d] ?? [];
             const clickable = !!onCellClick;
             return (
               <div
@@ -199,11 +222,26 @@ function GroupRows({
                       siteLabel={info.siteLabel}
                       jobLabel={info.jobLabel}
                       faded={info.faded}
+                      status={statusOf(s)}
                       onClick={onChipClick ? () => onChipClick(s) : null}
                     />
                   );
                 })}
-                {clickable && list.length === 0 && (
+                {worked.map((w) => {
+                  const info = workedInfo(w, row.employee);
+                  return (
+                    <WorkedChip
+                      key={w.id}
+                      range={formatCompactRange(w)}
+                      siteLabel={info.siteLabel}
+                      nameLabel={info.nameLabel}
+                      open={w.session.outMs === null}
+                      faded={info.faded}
+                      timeSuffix={w.end > 1440 ? "(+1)" : undefined}
+                    />
+                  );
+                })}
+                {clickable && list.length === 0 && worked.length === 0 && (
                   <span className="pointer-events-none absolute inset-1 hidden items-center justify-center rounded-md border border-dashed border-gray-300 text-gray-400 group-hover:flex">
                     <Plus className="h-4 w-4" />
                   </span>

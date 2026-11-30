@@ -1,9 +1,35 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useShifts, ShiftBatchError } from "@/lib/hooks/useShifts";
 import { useFitBelow } from "@/lib/hooks/useFitBelow";
-import { addDays, nowInZone, scheduledMinutes, weekDays, weekStartOf } from "@/lib/scheduling";
+import { useScheduleClockData } from "@/lib/hooks/useScheduleClockData";
+import {
+  SCHEDULING_DEFAULTS,
+  addDays,
+  formatMinutes,
+  formatShiftTime,
+  nowInZone,
+  scheduledMinutes,
+  weekDays,
+  weekStartOf,
+} from "@/lib/scheduling";
+import {
+  actionableCount,
+  buildWorkSessions,
+  hasWarningTag,
+  scheduleStatuses,
+  shiftSpans,
+  visibleIssues,
+  weekIssues,
+  workedByDay,
+  workedItems,
+  workedMinutesIn,
+  zonedMs,
+  type AutoBreakSettings,
+  type Issue,
+  type WorkedItem,
+} from "@/lib/scheduleStatus";
 import {
   EMPTY_ROW_FILTERS,
   NOTHING_TO_COPY,
@@ -33,11 +59,13 @@ import { ScheduleFiltersPanel } from "./ScheduleFiltersPanel";
 import { ScheduleFilterChips, type FilterChip } from "./ScheduleFilterChips";
 import { ScheduleNotice } from "./ScheduleNotice";
 import { IssuesPanel } from "./IssuesPanel";
-import { WeekGrid, type ChipInfo, type WeekGroup } from "./WeekGrid";
+import { WeekGrid, type ChipInfo, type StatusOf, type WeekGroup, type WorkedInfo } from "./WeekGrid";
 import { DayTimeline, type DayCol } from "./DayTimeline";
 
 export type ScheduleViewSettings = ShiftModalSettings & {
   fallbackTimes: { start: number; end: number }; // empty-cell prefill when no history
+  graceMin: number; // "Late after" = attendanceRules.gracePeriodMinutes
+  autoBreak: AutoBreakSettings; // Export Settings (live) for pending sessions
 };
 
 type ModalState = {
@@ -70,17 +98,30 @@ export function ScheduleView({
   jobs,
   settings,
   canEdit,
+  siteVisible,
 }: {
   employees: Employee[];
   sites: JobSite[];
   jobs: Job[];
   settings: ScheduleViewSettings;
   canEdit: boolean;
+  // Site-limited admins: status colors only for their sites' shifts.
+  siteVisible: (siteId: string | null) => boolean;
 }) {
-  const [today] = useState(() => nowInZone(Date.now(), settings.timeZone).day);
+  // Step 5: one shared "now", ticking every minute, so green -> red and
+  // "working now" change without a reload (and the Day view's now line).
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNowMs(Date.now()), 60_000);
+    return () => clearInterval(id);
+  }, []);
+  const now = useMemo(() => nowInZone(nowMs, settings.timeZone), [nowMs, settings.timeZone]);
+  const today = now.day;
   const [view, setView] = useState<ScheduleViewMode>("week");
-  const [weekStart, setWeekStart] = useState(() => weekStartOf(today, settings.weekStartsOn));
-  const [day, setDay] = useState(today); // Day view's day; its week = weekStart
+  const [weekStart, setWeekStart] = useState(() =>
+    weekStartOf(nowInZone(Date.now(), settings.timeZone).day, settings.weekStartsOn),
+  );
+  const [day, setDay] = useState(() => nowInZone(Date.now(), settings.timeZone).day); // Day view's day; its week = weekStart
   const days = useMemo(() => weekDays(weekStart), [weekStart]);
   const weekEnd = days[6];
   // One listener: previous week + shown week (Copy last week counts and
@@ -88,6 +129,23 @@ export function ScheduleView({
   // follows the shown day, so the day before (overnight "(cont.)") is
   // always loaded too.
   const api = useShifts({ from: addDays(weekStart, -7), to: weekEnd });
+
+  // Clock events + approvals for the same range, one day of margin each
+  // side (early clock-ins, overnight shifts, next-day clock-outs).
+  const clockRange = useMemo(() => {
+    const from = addDays(weekStart, -8);
+    const to = addDays(weekEnd, 2);
+    return {
+      startMs: zonedMs(from, 0, settings.timeZone),
+      endMs: zonedMs(to, 0, settings.timeZone),
+      startDate: from,
+      endDate: addDays(weekEnd, 1),
+    };
+  }, [weekStart, weekEnd, settings.timeZone]);
+  const clock = useScheduleClockData(clockRange);
+  const clockReady = !clock.loading;
+  // Site-limited admins only get their sites' punches: worked hours = "-".
+  const showWorked = clockReady && !clock.limited;
 
   const goDay = useCallback(
     (d: string) => {
@@ -132,9 +190,34 @@ export function ScheduleView({
     [api.shifts, weekStart, weekEnd],
   );
 
+  // ---- Step 5: sessions, statuses, worked hours ----
+  const abMinutes = settings.autoBreak.minutes;
+  const abMinShift = settings.autoBreak.minShiftHours;
+  const sessions = useMemo(
+    () =>
+      buildWorkSessions(clock.events, clock.approvals, { minutes: abMinutes, minShiftHours: abMinShift }, settings.timeZone, nowMs),
+    [clock.events, clock.approvals, abMinutes, abMinShift, settings.timeZone, nowMs],
+  );
+  const spans = useMemo(() => shiftSpans(api.shifts, settings.timeZone), [api.shifts, settings.timeZone]);
+  const status = useMemo(
+    () => scheduleStatuses({ spans, sessions, nowMs, graceMin: settings.graceMin, siteVisible, limited: clock.limited }),
+    [spans, sessions, nowMs, settings.graceMin, siteVisible, clock.limited],
+  );
+  const statusOf: StatusOf = useCallback(
+    (s: Shift) => (clockReady ? status.byShift.get(s.id) : undefined),
+    [clockReady, status],
+  );
+  const worked: WorkedItem[] = useMemo(
+    () => (clockReady ? workedItems(status.unmatched, settings.timeZone, nowMs) : []),
+    [clockReady, status, settings.timeZone, nowMs],
+  );
+  const weekWorked = useMemo(() => worked.filter((w) => w.day >= weekStart && w.day <= weekEnd), [worked, weekStart, weekEnd]);
+  const workedDay = useMemo(() => workedByDay(sessions), [sessions]);
+
+  // Rows: shifts, plus anyone who worked with no shift this week (answer 4).
   const rows = useMemo(
-    () => visibleEmployees(employees, weekShifts, filters, titleOf),
-    [employees, weekShifts, filters, titleOf],
+    () => visibleEmployees(employees, [...weekShifts, ...weekWorked], filters, titleOf),
+    [employees, weekShifts, weekWorked, filters, titleOf],
   );
   const rowIds = useMemo(() => new Set(rows.map((e) => e.id)), [rows]);
   const dayCounts = useMemo(
@@ -147,11 +230,12 @@ export function ScheduleView({
     () =>
       view !== "day"
         ? []
-        : dayColumns(employees, api.shifts, day, filters, titleOf).map((c) => ({
+        : dayColumns<Employee, Shift | WorkedItem>(employees, [...api.shifts, ...worked], day, filters, titleOf).map((c) => ({
             ...c,
             role: titleOf(c.employee) ?? noJobLabel(c.employee.hourlyRate),
+            workedMinutes: showWorked ? workedMinutesIn(workedDay, c.employee.id, [day]) : null,
           })),
-    [view, employees, api.shifts, day, filters, titleOf],
+    [view, employees, api.shifts, worked, day, filters, titleOf, showWorked, workedDay],
   );
   // Everyone scheduled that day at the filtered site, before role/search -
   // tells "no one scheduled" apart from "no one matches these filters".
@@ -159,10 +243,14 @@ export function ScheduleView({
     () =>
       view !== "day"
         ? []
-        : dayColumns(employees, api.shifts, day, { ...EMPTY_ROW_FILTERS, siteId: filters.siteId }, titleOf).map(
-            (c) => c.employee,
-          ),
-    [view, employees, api.shifts, day, filters.siteId, titleOf],
+        : dayColumns<Employee, Shift | WorkedItem>(
+            employees,
+            [...api.shifts, ...worked],
+            day,
+            { ...EMPTY_ROW_FILTERS, siteId: filters.siteId },
+            titleOf,
+          ).map((c) => c.employee),
+    [view, employees, api.shifts, worked, day, filters.siteId, titleOf],
   );
 
   // Role filter options: groups of everyone who could get a row this week
@@ -171,9 +259,42 @@ export function ScheduleView({
     const base =
       view === "day"
         ? dayBase
-        : visibleEmployees(employees, weekShifts, { ...EMPTY_ROW_FILTERS, siteId: filters.siteId }, titleOf);
+        : visibleEmployees(employees, [...weekShifts, ...weekWorked], { ...EMPTY_ROW_FILTERS, siteId: filters.siteId }, titleOf);
     return [...new Set(base.map((e) => groupOf(titleOf(e))))].sort(compareGroups);
-  }, [view, dayBase, employees, weekShifts, filters.siteId, titleOf]);
+  }, [view, dayBase, employees, weekShifts, weekWorked, filters.siteId, titleOf]);
+
+  // Issues of the shown week for the shown rows (role / search / show only
+  // respected); the panel + badge also follow the Job site filter. The
+  // warning tag looks at every site.
+  const allIssues: Issue[] = useMemo(
+    () =>
+      weekIssues({
+        weekStart,
+        employeeIds: rows.map((e) => e.id),
+        employee: (id) => empById.get(id) ?? null,
+        shifts: api.shifts,
+        statuses: clockReady ? status.byShift : new Map(),
+        unmatched: clockReady ? status.unmatched : [],
+        siteName: (id) => siteById.get(id)?.name ?? "Unknown site",
+        weeklyOvertimeHours: settings.weeklyOvertimeHours,
+        weekStartsOn: settings.weekStartsOn,
+        minRestHours: SCHEDULING_DEFAULTS.minRestHours,
+        maxDayHours: SCHEDULING_DEFAULTS.maxDayHours,
+        timeLabel: (ms) => formatMinutes(nowInZone(ms, settings.timeZone).minutes),
+        rangeLabel: formatShiftTime,
+      }),
+    [weekStart, rows, empById, api.shifts, clockReady, status, siteById, settings.weeklyOvertimeHours, settings.weekStartsOn, settings.timeZone],
+  );
+  const issues = useMemo(() => visibleIssues(allIssues, filters.siteId), [allIssues, filters.siteId]);
+
+  function jumpTo(i: Issue) {
+    // Answer 4: a day -> Day view on that day; no day (overtime, inactive)
+    // -> Week view. Either way only that person.
+    setIssuesOpen(false);
+    setFilters((f) => ({ ...f, onlyEmployeeId: i.employeeId }));
+    if (i.day) openDay(i.day);
+    else setView("week");
+  }
 
   const groups: WeekGroup[] = useMemo(() => {
     const byEmp = new Map<string, Shift[]>();
@@ -181,24 +302,34 @@ export function ScheduleView({
       if (!byEmp.has(s.employeeId)) byEmp.set(s.employeeId, []);
       byEmp.get(s.employeeId)!.push(s);
     }
+    const workedByEmp = new Map<string, WorkedItem[]>();
+    for (const w of weekWorked) {
+      if (!workedByEmp.has(w.employeeId)) workedByEmp.set(w.employeeId, []);
+      workedByEmp.get(w.employeeId)!.push(w);
+    }
     return groupRows(rows, titleOf).map((g) => ({
       name: g.name,
       rows: g.employees.map((e) => {
         const mine = byEmp.get(e.id) ?? [];
         const cells: Record<string, Shift[]> = {};
         for (const s of [...mine].sort((a, b) => a.start - b.start)) (cells[s.day] ??= []).push(s);
+        const workedCells: Record<string, WorkedItem[]> = {};
+        for (const w of workedByEmp.get(e.id) ?? []) (workedCells[w.day] ??= []).push(w);
         // Answer 4: hours + OT count ALL their shifts, whatever the site filter.
         const minutes = scheduledMinutes(mine);
         return {
           employee: e,
           role: titleOf(e) ?? noJobLabel(e.hourlyRate),
           scheduledHours: minutes / 60,
+          workedHours: showWorked ? workedMinutesIn(workedDay, e.id, days) / 60 : null,
           overtime: minutes > settings.weeklyOvertimeHours * 60,
+          warning: hasWarningTag(allIssues, e.id),
           cells,
+          worked: workedCells,
         };
       }),
     }));
-  }, [rows, weekShifts, titleOf, settings.weeklyOvertimeHours]);
+  }, [rows, weekShifts, weekWorked, titleOf, settings.weeklyOvertimeHours, showWorked, workedDay, days, allIssues]);
 
   const chipInfo = useCallback(
     (s: Shift, e: Employee): ChipInfo => {
@@ -213,6 +344,37 @@ export function ScheduleView({
     },
     [filters.siteId, hideNames, view, siteById, jobById],
   );
+
+  const workedInfo: WorkedInfo = useCallback(
+    (w: WorkedItem, e: Employee) => {
+      const faded = !!filters.siteId && w.siteId !== filters.siteId;
+      return {
+        nameLabel: hideNames && view === "week" ? shortName(e.name) : null,
+        siteLabel: !filters.siteId || faded ? w.session.siteName || siteById.get(w.siteId)?.name || "No job site" : null,
+        faded,
+      };
+    },
+    [filters.siteId, hideNames, view, siteById],
+  );
+
+  // Edit shift modal line: the matched punch, or why there is none.
+  function clockInText(shift: Shift): string {
+    if (!clockReady) return "Checking clock-ins...";
+    const st = status.byShift.get(shift.id);
+    if (!st) return "";
+    if (st.kind === "hidden") return "Status not shown (other site).";
+    const fmt = (ms: number) => formatMinutes(nowInZone(ms, settings.timeZone).minutes);
+    if (st.session) {
+      const s = st.session;
+      const site = s.siteName || (s.siteId ? siteById.get(s.siteId)?.name : "") || "";
+      const late = st.kind === "late" ? ` (${st.lateMin} min late)` : "";
+      const tail = s.outMs === null ? " · working now" : ` · clocked out ${fmt(s.outMs)}`;
+      return `Clocked in ${fmt(s.inMs)}${site ? ` at ${site}` : ""}${late}${tail}`;
+    }
+    if (st.kind === "noClockIn") return st.hint ?? "No clock-in";
+    const span = spans.find((x) => x.id === shift.id);
+    return span && nowMs < span.startMs ? "Not started yet" : "No clock-in yet";
+  }
 
   // `at` = a clicked Day view spot (minutes): start there, end = start +
   // their most common shift length (8h if none). Otherwise their most
@@ -325,7 +487,7 @@ export function ScheduleView({
       {/* Everything above the grid; the grid gets the rest of the window. */}
       <div ref={aboveRef} className="space-y-4">
         <ScheduleHeader
-          issueCount={0}
+          issueCount={actionableCount(issues)}
           canEdit={canEdit}
           onIssues={() => setIssuesOpen(true)}
           onAdd={() => (view === "day" ? openAdd(null, day) : openAdd(null))}
@@ -348,6 +510,7 @@ export function ScheduleView({
           onToggleFilters={() => setFiltersOpen((o) => !o)}
           canEdit={canEdit}
           onCopyLastWeek={startCopy}
+          graceMin={settings.graceMin}
         />
 
         {filtersOpen && (
@@ -367,6 +530,7 @@ export function ScheduleView({
         <ScheduleFilterChips chips={chips} />
 
         {notice && <ScheduleNotice text={notice.text} tone={notice.tone} onClose={() => setNotice(null)} />}
+        {clock.error && <ScheduleNotice text={`${clock.error} Colors and worked hours may be missing.`} tone="error" onClose={() => {}} />}
       </div>
 
       {api.loading ? (
@@ -376,7 +540,7 @@ export function ScheduleView({
           maxHeight={gridMaxHeight}
           day={day}
           dayText={shownDay}
-          timeZone={settings.timeZone}
+          now={now}
           columns={dayCols}
           emptyText={dayBase.length > 0 ? "No one matches these filters." : ""}
           selectedEmployeeId={filters.onlyEmployeeId}
@@ -387,6 +551,8 @@ export function ScheduleView({
             }))
           }
           chipInfo={chipInfo}
+          statusOf={statusOf}
+          workedInfo={workedInfo}
           onBlockClick={canEdit ? (shift) => setModal({ shift }) : null}
           onSpotClick={canEdit ? (employee, minutes) => openAdd(employee, day, minutes) : null}
         />
@@ -408,6 +574,8 @@ export function ScheduleView({
             }))
           }
           chipInfo={chipInfo}
+          statusOf={statusOf}
+          workedInfo={workedInfo}
           onChipClick={canEdit ? (shift) => setModal({ shift }) : null}
           onCellClick={canEdit ? (employee, d) => openAdd(employee, d) : null}
           onDayClick={openDay}
@@ -423,6 +591,7 @@ export function ScheduleView({
           jobs={jobs}
           settings={settings}
           api={api}
+          clockInText={modal.shift ? clockInText(modal.shift) : null}
           onClose={() => setModal(null)}
         />
       )}
@@ -437,7 +606,16 @@ export function ScheduleView({
         />
       )}
 
-      {issuesOpen && <IssuesPanel onClose={() => setIssuesOpen(false)} />}
+      {issuesOpen && (
+        <IssuesPanel
+          weekLabel={weekRangeLabel(weekStart, weekEnd)}
+          issues={issues}
+          nameOf={(id) => empById.get(id)?.name ?? "Unknown employee"}
+          loading={!clockReady}
+          onJump={jumpTo}
+          onClose={() => setIssuesOpen(false)}
+        />
+      )}
     </div>
   );
 }

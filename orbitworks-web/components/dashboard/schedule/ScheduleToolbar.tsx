@@ -3,10 +3,11 @@
 import { ChevronLeft, ChevronRight, Search, SlidersHorizontal } from "lucide-react";
 import type { JobSite } from "@/lib/types";
 import { ScheduleMoreMenu } from "./ScheduleMoreMenu";
+import { ScheduleColorsInfo } from "./ScheduleColorsInfo";
 
 // One row on normal widths (wraps only on narrow screens): prev / Today /
 // next, week range (or the day in Day view), Week|Day, Job site, Search,
-// Filters, "...".
+// Colors (legend), Filters, "...".
 export type ScheduleViewMode = "week" | "day";
 
 export function ScheduleToolbar({
@@ -26,6 +27,7 @@ export function ScheduleToolbar({
   onToggleFilters,
   canEdit,
   onCopyLastWeek,
+  graceMin,
 }: {
   view: ScheduleViewMode;
   onViewChange: (v: ScheduleViewMode) => void;
@@ -43,6 +45,7 @@ export function ScheduleToolbar({
   onToggleFilters: () => void;
   canEdit: boolean;
   onCopyLastWeek: () => void;
+  graceMin: number;
 }) {
   const box = "rounded-md border border-gray-200 text-sm hover:border-gray-300";
   const unit = view === "day" ? "day" : "week";
@@ -102,6 +105,7 @@ export function ScheduleToolbar({
       </label>
 
       <div className="ml-auto flex shrink-0 items-center gap-2">
+        <ScheduleColorsInfo graceMin={graceMin} />
         <button
           type="button"
           onClick={onToggleFilters}

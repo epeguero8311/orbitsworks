@@ -39,6 +39,7 @@ export function ShiftModal({
   jobs,
   settings,
   api,
+  clockInText = null,
   onClose,
 }: {
   shift: Shift | null; // null = add
@@ -48,6 +49,9 @@ export function ShiftModal({
   jobs: Job[];
   settings: ShiftModalSettings;
   api: ShiftsApi;
+  // Edit only (Step 5): the matched punch, e.g. "Clocked in 9:05 AM at Site
+  // · working now" / "No clock-in" / "Not started yet".
+  clockInText?: string | null;
   onClose: () => void;
 }) {
   const isEdit = !!shift;
@@ -391,7 +395,7 @@ export function ShiftModal({
             </p>
           )}
 
-          {isEdit && <p className="text-xs text-gray-600">Clock-in match: shown here in a later step.</p>}
+          {isEdit && clockInText && <p className="text-xs text-gray-600">{clockInText}</p>}
 
           <ShiftWarningsList warnings={warnings} checking={checking} />
 

@@ -29,8 +29,16 @@ export default function SchedulePage() {
         weeklyOvertimeHours: settings.weeklyOvertimeThreshold,
         // Step 3 answer 5: business hours if the company set them, else 9-5.
         fallbackTimes: (settings.businessHoursSet && businessHoursMinutes(settings.businessHours)) || FALLBACK_TIMES,
+        // Step 5: Late after = the existing grace period; Automatic Break =
+        // Export Settings (pending sessions, same as Approve Hours).
+        graceMin: settings.attendanceRules.gracePeriodMinutes,
+        autoBreak: {
+          minutes: settings.exportSettings.automaticBreakMinutes,
+          minShiftHours: settings.exportSettings.minimumShiftHours,
+        },
       }}
       canEdit={access.can("scheduling")}
+      siteVisible={access.canSite}
     />
   );
 }

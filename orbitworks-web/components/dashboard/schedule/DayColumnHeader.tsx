@@ -3,13 +3,15 @@
 import { EmployeeAvatar } from "@/components/dashboard/employees/EmployeeAvatar";
 import type { Employee } from "@/lib/types";
 
-// Sticky top of a Day view column: avatar, name, role, scheduled hours that
-// day (start-day rule), "from last night", Inactive tag. Click = show only
-// them (same as the week row header).
+// Sticky top of a Day view column: avatar, name, role, worked/scheduled
+// hours that day (start-day rule; worked "-" for site-limited admins),
+// "from last night", Inactive tag. Click = show only them (same as the
+// week row header).
 export function DayColumnHeader({
   employee,
   role,
   minutes,
+  workedMinutes,
   fromLastNight,
   selected,
   onClick,
@@ -17,11 +19,13 @@ export function DayColumnHeader({
   employee: Employee;
   role: string;
   minutes: number;
+  workedMinutes: number | null;
   fromLastNight: boolean;
   selected: boolean;
   onClick: () => void;
 }) {
   const hours = Math.round((minutes / 60) * 10) / 10;
+  const worked = workedMinutes === null ? "-" : Math.round((workedMinutes / 60) * 10) / 10;
   return (
     <button
       type="button"
@@ -36,8 +40,8 @@ export function DayColumnHeader({
         </span>
         <span className="flex min-w-0 items-center gap-1 text-xs text-gray-600">
           <span className="truncate">{role}</span>
-          <span className="shrink-0 tabular-nums" title="Scheduled hours this day">
-            · {hours}h
+          <span className="shrink-0 tabular-nums" title="Worked / scheduled hours this day">
+            · {worked}/{hours}h
           </span>
           {!employee.active && (
             <span className="shrink-0 rounded-full bg-gray-100 px-1.5 text-[10px] font-medium text-gray-600">Inactive</span>

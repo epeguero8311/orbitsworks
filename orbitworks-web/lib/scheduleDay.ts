@@ -135,7 +135,9 @@ export function dayColumns<E extends WeekEmployee, S extends WeekShift>(
       segments,
       fromLastNight: starting.length === 0,
       firstStart: starting.length ? Math.min(...starting.map((g) => g.top)) : null,
-      minutes: scheduledMinutes(starting.map((g) => g.shift)),
+      // Worked-with-no-shift items (Step 5) place like shifts but add no
+      // scheduled hours.
+      minutes: scheduledMinutes(starting.map((g) => g.shift).filter((s) => !("worked" in s))),
     });
   }
   return cols.sort((a, b) => {

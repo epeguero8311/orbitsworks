@@ -102,7 +102,22 @@ Note: Approve Hours uses browser-local dates while Scheduling uses the company t
 - Step 2: done (ca151a2) - Add/Edit shift modal + temporary /dashboard/schedule list (Step 3 replaces it).
 - Step 3: done (e1de3de) - week view (header, one-row toolbar, Filters, "..." menu, chips, search, hide employee column, scheduled hours, OT/Inactive tags), Copy last week (`lib/scheduleWeek.ts` + `useShifts.addShiftInputs`, batches of 500), grid fits the window (`useFitBelow`), EmployeeAvatar in its own file. Temporary list removed. Tested on localhost by Emilio.
 - Step 4: done (7655ddb) - Day view: `lib/scheduleDay.ts` (segments incl. "(cont.)" / "(ends next day)", columns + order, lanes, click -> 15-min minutes, most common length) + `DayTimeline.tsx` + `DayColumnHeader.tsx`; Week|Day toggle, day header -> Day view, same single `useShifts` listener (week follows the shown day), ShiftChip reused (`fill`, `timeSuffix`). Tests 28/28, tsc + eslint on changed files clean. Tested on localhost by Emilio.
-- Step 5: prompt written (docs/scheduling-v1-prompts.md), not started.
+- Step 5: done - `lib/shiftMatch.ts` (pure, no imports; Step 6 copies it to `functions/src/shiftMatchModel.ts`, parity tests in `test/shiftMatch.test.mjs` skip until then), `lib/scheduleStatus.ts` (sessions via `pairReportShifts` + `applyAutoBreak` / live `accumulateWorkedMs`, statuses, worked hours, Issues), `lib/hooks/useScheduleClockData.ts` (live clockEvents + timesheetApprovals listeners; site-limited = getShiftData every 30 s), status colors + dashed "worked, no shift" chips/blocks, worked/scheduled + (!) tag, Issues panel + badge + jump, "Colors" popover, modal clock-in line, shared 1-minute "now" tick. Tests 41 pass + 2 skipped (parity), tsc + eslint on changed files clean. Tested on localhost by Emilio; then badge = actionable only, site-limited "No clock-in" tooltip.
+
+## Step 5 decisions (Emilio, 2026-11-29)
+- A clock-in matches a shift from 60 min before its start up to its end; overlapping shifts -> the one at the punch's site, else the earlier start. Match by employee + time, not site.
+- One session that runs over back-to-back shifts counts for both ("covered"; a covered shift is never late).
+- Warning (!) tag = any shift that week double-booked same site, short rest, over max hours in a day, or the employee is inactive. Late / no clock-in are colors only.
+- Jump from Issues: an item with a day -> Day view on that day, show only that person; no day (overtime, inactive) -> Week view, show only that person.
+- Site-limited admins: option (a), no server change. Status colors + worked-no-shift only for their sites; other-site shifts are neutral gray "Status not shown (other site)"; worked hours show "-".
+- Open sessions count live up to now. Late stays orange while working (small pulsing dot) and after; tooltip "Late 12 min · working now" / "· done".
+- A person with only a worked-no-shift session gets a Week row / Day column.
+- "Over max hours in a day" is an Issues item too. Short rest only sees the loaded range (previous + shown week) - OK for V1.
+- Full admins: live onSnapshot on clockEvents + timesheetApprovals (one per collection). Statuses recompute every minute (shared "now" tick).
+- No payroll rounding on worked hours (same as Approve Hours rows). Worked hours bucket by clock-in day in the company time zone.
+- Issues badge counts only actionable items: "Worked, no shift" and "At two locations (allowed)" are left out; the panel still lists them, at the bottom, collapsed by default.
+- Site-limited admins: a red "No clock-in" shift at their site has the tooltip "No clock-in at your sites (they may have clocked in at another site)" (they only get their sites' punches).
+- TODO after Step 6: shiftReads can also return punches whose shiftId points to a shift at the admin's sites - that fixes the site-limited "No clock-in" gap above.
 
 ## Step 4 decisions (Emilio, 2026-11-29)
 - Week -> Day opens on today if today is in the shown week, else the week's first day. Day -> Week = the shown day's week.
