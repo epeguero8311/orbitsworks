@@ -1,13 +1,15 @@
 "use client";
 
 // Schedule -> Filters: Role (main job title group) + "Only people with
-// shifts". Same look as the Employees / Timesheet Approvals filter panels.
+// shifts" (week view only - hidden in Day view, where everyone shown is
+// scheduled). Same look as the Employees / Timesheet Approvals filter panels.
 export function ScheduleFiltersPanel({
   groups,
   group,
   onGroupChange,
   onlyWithShifts,
   onOnlyWithShiftsChange,
+  showOnlyWithShifts,
   onClear,
 }: {
   groups: string[];
@@ -15,6 +17,7 @@ export function ScheduleFiltersPanel({
   onGroupChange: (g: string | null) => void;
   onlyWithShifts: boolean;
   onOnlyWithShiftsChange: (v: boolean) => void;
+  showOnlyWithShifts: boolean;
   onClear: () => void;
 }) {
   return (
@@ -35,15 +38,17 @@ export function ScheduleFiltersPanel({
             ))}
           </select>
         </label>
-        <label className="flex items-center gap-2 pb-1.5 text-sm text-gray-950">
-          <input
-            type="checkbox"
-            checked={onlyWithShifts}
-            onChange={(e) => onOnlyWithShiftsChange(e.target.checked)}
-            className="h-4 w-4 rounded border-gray-300 accent-accent"
-          />
-          Only people with shifts
-        </label>
+        {showOnlyWithShifts && (
+          <label className="flex items-center gap-2 pb-1.5 text-sm text-gray-950">
+            <input
+              type="checkbox"
+              checked={onlyWithShifts}
+              onChange={(e) => onOnlyWithShiftsChange(e.target.checked)}
+              className="h-4 w-4 rounded border-gray-300 accent-accent"
+            />
+            Only people with shifts
+          </label>
+        )}
         <button type="button" onClick={onClear} className="ml-auto pb-1.5 text-xs font-medium text-gray-600 hover:text-gray-950">
           Clear filters
         </button>

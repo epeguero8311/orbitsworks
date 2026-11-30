@@ -25,6 +25,7 @@ export type ChipInfo = {
 
 // Week grid: sticky day headers + sticky employee column, rows grouped by
 // main job title. The employee column can be hidden (icon at its top).
+// Clicking a day header opens the Day view on that day.
 export function WeekGrid({
   maxHeight,
   days,
@@ -39,6 +40,7 @@ export function WeekGrid({
   chipInfo,
   onChipClick,
   onCellClick,
+  onDayClick,
 }: {
   maxHeight: number | undefined; // fits the window (useFitBelow); only the grid scrolls
   days: string[];
@@ -53,6 +55,7 @@ export function WeekGrid({
   chipInfo: (shift: Shift, employee: Employee) => ChipInfo;
   onChipClick: ((shift: Shift) => void) | null; // null = read-only
   onCellClick: ((employee: Employee, day: string) => void) | null;
+  onDayClick: (day: string) => void;
 }) {
   const cols = `${hideNames ? "2.75rem" : "15rem"} repeat(7, minmax(8rem, 1fr))`;
   const toggleLabel = hideNames ? "Show employee list" : "Hide employee list";
@@ -86,9 +89,12 @@ export function WeekGrid({
           const isToday = d === today;
           const n = dayCounts[d] ?? 0;
           return (
-            <div
+            <button
+              type="button"
               key={d}
-              className={`sticky top-0 z-20 flex h-14 flex-col justify-center border-b border-l border-gray-200 px-3 ${
+              onClick={() => onDayClick(d)}
+              title="Open this day"
+              className={`sticky top-0 z-20 flex h-14 flex-col justify-center border-b border-l border-gray-200 px-3 text-left hover:bg-gray-50 ${
                 isToday ? "bg-gray-50" : "bg-white"
               }`}
             >
@@ -99,7 +105,7 @@ export function WeekGrid({
               <span className="text-xs text-gray-500">
                 {n} shift{n === 1 ? "" : "s"}
               </span>
-            </div>
+            </button>
           );
         })}
 

@@ -21,18 +21,20 @@ import {
   type CopyPlan,
   type RowFilters,
 } from "@/lib/scheduleWeek";
+import { dayColumns, dayForWeek, dayLabel, mostCommonLength } from "@/lib/scheduleDay";
 import { noJobLabel } from "@/lib/jobLabels";
 import type { Employee, Job, JobSite, Shift } from "@/lib/types";
 import type { ShiftInput } from "@/lib/validators/shift";
 import { ConfirmDialog } from "@/components/dashboard/sites/ConfirmDialog";
 import { ShiftModal, type ShiftModalSettings } from "./ShiftModal";
 import { ScheduleHeader } from "./ScheduleHeader";
-import { ScheduleToolbar } from "./ScheduleToolbar";
+import { ScheduleToolbar, type ScheduleViewMode } from "./ScheduleToolbar";
 import { ScheduleFiltersPanel } from "./ScheduleFiltersPanel";
 import { ScheduleFilterChips, type FilterChip } from "./ScheduleFilterChips";
 import { ScheduleNotice } from "./ScheduleNotice";
 import { IssuesPanel } from "./IssuesPanel";
 import { WeekGrid, type ChipInfo, type WeekGroup } from "./WeekGrid";
+import { DayTimeline, type DayCol } from "./DayTimeline";
 
 export type ScheduleViewSettings = ShiftModalSettings & {
   fallbackTimes: { start: number; end: number }; // empty-cell prefill when no history
@@ -58,9 +60,10 @@ function weekRangeLabel(from: string, to: string): string {
   return `${fmt(from, { month: "short", day: "numeric" })} - ${fmt(to, { month: "short", day: "numeric", year: "numeric" })}`;
 }
 
-// Scheduling V1 Step 3: the week view. Every admin/owner can view;
-// `canEdit` (Scheduling permission) adds Add shift, editing and Copy last
-// week (firestore.rules enforce it too).
+// Scheduling V1 Step 3 + 4: the week view and the Day view. Every
+// admin/owner can view; `canEdit` (Scheduling permission) adds Add shift,
+// editing and Copy last week (firestore.rules enforce it too). Both views
+// share the filters, the one shifts listener, the chips and the modals.
 export function ScheduleView({
   employees,
   sites,
@@ -75,12 +78,35 @@ export function ScheduleView({
   canEdit: boolean;
 }) {
   const [today] = useState(() => nowInZone(Date.now(), settings.timeZone).day);
+  const [view, setView] = useState<ScheduleViewMode>("week");
   const [weekStart, setWeekStart] = useState(() => weekStartOf(today, settings.weekStartsOn));
+  const [day, setDay] = useState(today); // Day view's day; its week = weekStart
   const days = useMemo(() => weekDays(weekStart), [weekStart]);
   const weekEnd = days[6];
   // One listener: previous week + shown week (Copy last week counts and
-  // most common times come from it, no extra read).
+  // most common times come from it, no extra read). In Day view the week
+  // follows the shown day, so the day before (overnight "(cont.)") is
+  // always loaded too.
   const api = useShifts({ from: addDays(weekStart, -7), to: weekEnd });
+
+  const goDay = useCallback(
+    (d: string) => {
+      setDay(d);
+      setWeekStart(weekStartOf(d, settings.weekStartsOn));
+    },
+    [settings.weekStartsOn],
+  );
+  function changeView(v: ScheduleViewMode) {
+    if (v === view) return;
+    // Week -> Day: today if it is in the shown week, else its first day.
+    // Day -> Week: the week of the shown day (weekStart already is).
+    if (v === "day") goDay(dayForWeek(weekStart, today));
+    setView(v);
+  }
+  function openDay(d: string) {
+    goDay(d);
+    setView("day");
+  }
 
   const [filters, setFilters] = useState<RowFilters>(EMPTY_ROW_FILTERS);
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -116,11 +142,38 @@ export function ScheduleView({
     [days, weekShifts, rowIds, filters.siteId],
   );
 
-  // Role filter options: groups of everyone who could get a row this week.
+  // Day view columns (from the same loaded shifts).
+  const dayCols: DayCol[] = useMemo(
+    () =>
+      view !== "day"
+        ? []
+        : dayColumns(employees, api.shifts, day, filters, titleOf).map((c) => ({
+            ...c,
+            role: titleOf(c.employee) ?? noJobLabel(c.employee.hourlyRate),
+          })),
+    [view, employees, api.shifts, day, filters, titleOf],
+  );
+  // Everyone scheduled that day at the filtered site, before role/search -
+  // tells "no one scheduled" apart from "no one matches these filters".
+  const dayBase = useMemo(
+    () =>
+      view !== "day"
+        ? []
+        : dayColumns(employees, api.shifts, day, { ...EMPTY_ROW_FILTERS, siteId: filters.siteId }, titleOf).map(
+            (c) => c.employee,
+          ),
+    [view, employees, api.shifts, day, filters.siteId, titleOf],
+  );
+
+  // Role filter options: groups of everyone who could get a row this week
+  // (Day view: a column that day).
   const groupOptions = useMemo(() => {
-    const base = visibleEmployees(employees, weekShifts, { ...EMPTY_ROW_FILTERS, siteId: filters.siteId }, titleOf);
+    const base =
+      view === "day"
+        ? dayBase
+        : visibleEmployees(employees, weekShifts, { ...EMPTY_ROW_FILTERS, siteId: filters.siteId }, titleOf);
     return [...new Set(base.map((e) => groupOf(titleOf(e))))].sort(compareGroups);
-  }, [employees, weekShifts, filters.siteId, titleOf]);
+  }, [view, dayBase, employees, weekShifts, filters.siteId, titleOf]);
 
   const groups: WeekGroup[] = useMemo(() => {
     const byEmp = new Map<string, Shift[]>();
@@ -152,28 +205,34 @@ export function ScheduleView({
       const faded = !!filters.siteId && s.siteId !== filters.siteId;
       const differentJob = (s.jobId ?? null) !== (e.jobId ?? null);
       return {
-        nameLabel: hideNames ? shortName(e.name) : null,
+        nameLabel: hideNames && view === "week" ? shortName(e.name) : null,
         siteLabel: !filters.siteId || faded ? (siteById.get(s.siteId)?.name ?? "Unknown site") : null,
         jobLabel: differentJob ? (s.jobId ? (jobById.get(s.jobId)?.name ?? "Unknown job") : "Custom rate") : null,
         faded,
       };
     },
-    [filters.siteId, hideNames, siteById, jobById],
+    [filters.siteId, hideNames, view, siteById, jobById],
   );
 
+  // `at` = a clicked Day view spot (minutes): start there, end = start +
+  // their most common shift length (8h if none). Otherwise their most
+  // common start/end (week cell) or the fallback times (header button).
   const openAdd = useCallback(
-    (employee: Employee | null, day?: string) => {
+    (employee: Employee | null, onDay?: string, at?: number) => {
       const prefill: NonNullable<ModalState["prefill"]> = {};
       if (filters.siteId) prefill.siteId = filters.siteId;
-      if (day) prefill.day = day;
+      if (onDay) prefill.day = onDay;
       if (employee) {
         prefill.employeeId = employee.id;
-        const t = mostCommonTimes(
-          api.shifts.filter((s) => s.employeeId === employee.id),
-          settings.fallbackTimes,
-        );
-        prefill.start = t.start;
-        prefill.end = t.end;
+        const mine = api.shifts.filter((s) => s.employeeId === employee.id);
+        if (at !== undefined) {
+          prefill.start = at;
+          prefill.end = at + mostCommonLength(mine);
+        } else {
+          const t = mostCommonTimes(mine, settings.fallbackTimes);
+          prefill.start = t.start;
+          prefill.end = t.end;
+        }
       } else {
         prefill.start = settings.fallbackTimes.start;
         prefill.end = settings.fallbackTimes.end;
@@ -237,7 +296,7 @@ export function ScheduleView({
           },
         ]
       : []),
-    ...(filters.onlyWithShifts
+    ...(filters.onlyWithShifts && view === "week"
       ? [
           {
             key: "only",
@@ -256,7 +315,10 @@ export function ScheduleView({
         ]
       : []),
   ];
-  const filterCount = (filters.group ? 1 : 0) + (filters.onlyWithShifts ? 1 : 0);
+  // "Only people with shifts" has no effect in Day view: its checkbox, chip
+  // and count are hidden there, but the setting is kept for Week.
+  const filterCount = (filters.group ? 1 : 0) + (filters.onlyWithShifts && view === "week" ? 1 : 0);
+  const shownDay = dayLabel(day);
 
   return (
     <div className="space-y-4">
@@ -266,14 +328,16 @@ export function ScheduleView({
           issueCount={0}
           canEdit={canEdit}
           onIssues={() => setIssuesOpen(true)}
-          onAdd={() => openAdd(null)}
+          onAdd={() => (view === "day" ? openAdd(null, day) : openAdd(null))}
         />
 
         <ScheduleToolbar
-          weekLabel={weekRangeLabel(weekStart, weekEnd)}
-          onPrev={() => setWeekStart(addDays(weekStart, -7))}
-          onToday={() => setWeekStart(weekStartOf(today, settings.weekStartsOn))}
-          onNext={() => setWeekStart(addDays(weekStart, 7))}
+          view={view}
+          onViewChange={changeView}
+          rangeLabel={view === "day" ? shownDay : weekRangeLabel(weekStart, weekEnd)}
+          onPrev={() => (view === "day" ? goDay(addDays(day, -1)) : setWeekStart(addDays(weekStart, -7)))}
+          onToday={() => (view === "day" ? goDay(today) : setWeekStart(weekStartOf(today, settings.weekStartsOn)))}
+          onNext={() => (view === "day" ? goDay(addDays(day, 1)) : setWeekStart(addDays(weekStart, 7)))}
           sites={sites}
           siteId={filters.siteId}
           onSiteChange={(siteId) => setFilters((f) => ({ ...f, siteId }))}
@@ -293,7 +357,10 @@ export function ScheduleView({
             onGroupChange={(group) => setFilters((f) => ({ ...f, group }))}
             onlyWithShifts={filters.onlyWithShifts}
             onOnlyWithShiftsChange={(onlyWithShifts) => setFilters((f) => ({ ...f, onlyWithShifts }))}
-            onClear={() => setFilters((f) => ({ ...f, group: null, onlyWithShifts: false }))}
+            showOnlyWithShifts={view === "week"}
+            onClear={() =>
+              setFilters((f) => ({ ...f, group: null, onlyWithShifts: view === "week" ? false : f.onlyWithShifts }))
+            }
           />
         )}
 
@@ -304,6 +371,25 @@ export function ScheduleView({
 
       {api.loading ? (
         <p className="text-sm text-gray-600">Loading...</p>
+      ) : view === "day" ? (
+        <DayTimeline
+          maxHeight={gridMaxHeight}
+          day={day}
+          dayText={shownDay}
+          timeZone={settings.timeZone}
+          columns={dayCols}
+          emptyText={dayBase.length > 0 ? "No one matches these filters." : ""}
+          selectedEmployeeId={filters.onlyEmployeeId}
+          onColumnClick={(id) =>
+            setFilters((f) => ({
+              ...f,
+              onlyEmployeeId: f.onlyEmployeeId === id ? null : id,
+            }))
+          }
+          chipInfo={chipInfo}
+          onBlockClick={canEdit ? (shift) => setModal({ shift }) : null}
+          onSpotClick={canEdit ? (employee, minutes) => openAdd(employee, day, minutes) : null}
+        />
       ) : (
         <WeekGrid
           maxHeight={gridMaxHeight}
@@ -323,7 +409,8 @@ export function ScheduleView({
           }
           chipInfo={chipInfo}
           onChipClick={canEdit ? (shift) => setModal({ shift }) : null}
-          onCellClick={canEdit ? (employee, day) => openAdd(employee, day) : null}
+          onCellClick={canEdit ? (employee, d) => openAdd(employee, d) : null}
+          onDayClick={openDay}
         />
       )}
 

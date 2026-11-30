@@ -5,9 +5,14 @@ import type { JobSite } from "@/lib/types";
 import { ScheduleMoreMenu } from "./ScheduleMoreMenu";
 
 // One row on normal widths (wraps only on narrow screens): prev / Today /
-// next, week range, Week|Day, Job site, Search, Filters, "...".
+// next, week range (or the day in Day view), Week|Day, Job site, Search,
+// Filters, "...".
+export type ScheduleViewMode = "week" | "day";
+
 export function ScheduleToolbar({
-  weekLabel,
+  view,
+  onViewChange,
+  rangeLabel,
   onPrev,
   onToday,
   onNext,
@@ -22,7 +27,9 @@ export function ScheduleToolbar({
   canEdit,
   onCopyLastWeek,
 }: {
-  weekLabel: string;
+  view: ScheduleViewMode;
+  onViewChange: (v: ScheduleViewMode) => void;
+  rangeLabel: string;
   onPrev: () => void;
   onToday: () => void;
   onNext: () => void;
@@ -38,34 +45,32 @@ export function ScheduleToolbar({
   onCopyLastWeek: () => void;
 }) {
   const box = "rounded-md border border-gray-200 text-sm hover:border-gray-300";
+  const unit = view === "day" ? "day" : "week";
+  const toggle = (v: ScheduleViewMode) =>
+    `rounded px-3 py-1 text-sm font-medium ${view === v ? "bg-accent text-white" : "text-gray-600 hover:text-gray-950"}`;
   // Active sites, plus the filtered one if it went inactive.
   const siteOptions = sites.filter((s) => s.active || s.id === siteId).sort((a, b) => a.name.localeCompare(b.name));
 
   return (
     <div className="flex flex-wrap items-center gap-2 xl:flex-nowrap">
       <div className="flex shrink-0 items-center gap-2">
-        <button type="button" onClick={onPrev} aria-label="Previous week" className={`${box} p-1.5 text-gray-600`}>
+        <button type="button" onClick={onPrev} aria-label={`Previous ${unit}`} className={`${box} p-1.5 text-gray-600`}>
           <ChevronLeft className="h-4 w-4" />
         </button>
         <button type="button" onClick={onToday} className={`${box} px-3 py-1.5 text-gray-600`}>
           Today
         </button>
-        <button type="button" onClick={onNext} aria-label="Next week" className={`${box} p-1.5 text-gray-600`}>
+        <button type="button" onClick={onNext} aria-label={`Next ${unit}`} className={`${box} p-1.5 text-gray-600`}>
           <ChevronRight className="h-4 w-4" />
         </button>
-        <span className="whitespace-nowrap px-1 text-sm font-medium text-gray-950">{weekLabel}</span>
+        <span className="whitespace-nowrap px-1 text-sm font-medium text-gray-950">{rangeLabel}</span>
       </div>
 
       <div className="flex shrink-0 rounded-md border border-gray-200 p-0.5">
-        <button type="button" className="rounded bg-accent px-3 py-1 text-sm font-medium text-white">
+        <button type="button" onClick={() => onViewChange("week")} aria-pressed={view === "week"} className={toggle("week")}>
           Week
         </button>
-        <button
-          type="button"
-          disabled
-          title="Day view is coming next"
-          className="cursor-not-allowed rounded px-3 py-1 text-sm font-medium text-gray-400"
-        >
+        <button type="button" onClick={() => onViewChange("day")} aria-pressed={view === "day"} className={toggle("day")}>
           Day
         </button>
       </div>

@@ -283,3 +283,97 @@ test("batches of 500", () => {
   assert.deepEqual(parts.map((p) => p.length), [500, 500, 201]);
   assert.deepEqual(W.chunk([], 500), []);
 });
+
+// ---- Step 4: Day view (lib/scheduleDay.ts) ----
+const D = await import("../lib/scheduleDay.ts");
+const DS = (employeeId, day, start, end, extra = {}) => ({ id: `${employeeId}-${day}-${start}`, employeeId, siteId: "A", jobId: null, day, start, end, breakMin: 0, ...extra });
+const DE = (id, name, extra = {}) => ({ id, name, active: true, assignedSiteIds: ["A"], jobId: null, jobTitle: "", ...extra });
+
+test("day segments: start day clipped at midnight (ends next day), night before = (cont.)", () => {
+  const segs = D.daySegments(
+    [DS("a", "2026-11-30", 1320, 1800), DS("a", "2026-12-01", 1080, 1560), DS("a", "2026-12-01", 540, 1020), DS("a", "2026-11-30", 540, 1020)],
+    "2026-12-01"
+  );
+  assert.deepEqual(
+    segs.map((g) => [g.top, g.bottom, g.cont, g.endsNextDay]),
+    [
+      [0, 360, true, false], // 10p-6a from last night
+      [540, 1020, false, false],
+      [1080, 1440, false, true], // 6p-2a, clipped at the bottom
+    ]
+  );
+});
+
+test("day columns: first start then name; last-night-only go last by name; hours = start day only", () => {
+  const emps = [DE("z", "Zed"), DE("b", "Bea"), DE("a", "Ana"), DE("n", "Nia"), DE("m", "Max"), DE("off", "Off Today")];
+  const shifts = [
+    DS("z", "2026-11-30", 1320, 1800), // last night only
+    DS("n", "2026-11-30", 1260, 1500), // last night only
+    DS("b", "2026-12-01", 600, 900),
+    DS("a", "2026-12-01", 600, 1080, { breakMin: 30 }),
+    DS("m", "2026-12-01", 420, 600),
+    DS("m", "2026-11-30", 1380, 1500), // also from last night, but starts today too
+    DS("off", "2026-12-02", 540, 1020),
+  ];
+  const cols = D.dayColumns(emps, shifts, "2026-12-01", W.EMPTY_ROW_FILTERS, () => null);
+  assert.deepEqual(cols.map((c) => c.employee.name), ["Max", "Ana", "Bea", "Nia", "Zed"]);
+  assert.deepEqual(cols.map((c) => c.fromLastNight), [false, false, false, true, true]);
+  assert.deepEqual(cols.map((c) => c.minutes), [180, 450, 300, 0, 0]);
+});
+
+test("day columns: site filter = a shift that day there; role, search, show only", () => {
+  const emps = [DE("a", "Ana", { jobTitle: "Cook" }), DE("b", "Bea", { jobTitle: "Server" }), DE("c", "Cal", { jobTitle: "Cook" })];
+  const shifts = [
+    DS("a", "2026-12-01", 540, 1020),
+    DS("b", "2026-12-01", 540, 1020, { siteId: "B" }),
+    DS("c", "2026-11-30", 1320, 1560, { siteId: "B" }), // (cont.) at B
+    DS("c", "2026-12-01", 600, 700),
+  ];
+  const t = (e) => e.jobTitle || null;
+  const names = (f) => D.dayColumns(emps, shifts, "2026-12-01", { ...W.EMPTY_ROW_FILTERS, ...f }, t).map((c) => c.employee.name);
+  assert.deepEqual(names({ siteId: "B" }), ["Bea", "Cal"]);
+  assert.deepEqual(names({ group: "Cook" }), ["Ana", "Cal"]);
+  assert.deepEqual(names({ search: "serv" }), ["Bea"]);
+  assert.deepEqual(names({ onlyEmployeeId: "a", siteId: "B" }), ["Ana"]); // show only overrides
+  assert.deepEqual(names({ onlyWithShifts: true }), ["Ana", "Bea", "Cal"]); // no effect in Day view
+  // Cal keeps both blocks (other-site one gets faded in the UI).
+  assert.equal(D.dayColumns(emps, shifts, "2026-12-01", { ...W.EMPTY_ROW_FILTERS, siteId: "B" }, t)[1].segments.length, 2);
+});
+
+test("lanes: overlaps side by side, touching = same lane, clusters separate", () => {
+  const lanes = D.assignLanes([
+    { top: 540, bottom: 1020 }, // 9-5
+    { top: 600, bottom: 840 }, // 10-2 overlaps
+    { top: 840, bottom: 1080 }, // 2-6 touches the 10-2 -> reuses lane 1
+    { top: 1200, bottom: 1320 }, // 8-10p alone
+  ]);
+  assert.deepEqual(lanes, [
+    { lane: 0, lanes: 2 },
+    { lane: 1, lanes: 2 },
+    { lane: 1, lanes: 2 },
+    { lane: 0, lanes: 1 },
+  ]);
+  assert.deepEqual(D.assignLanes([]), []);
+});
+
+test("click position -> minutes snapped down to 15, inside the day", () => {
+  assert.equal(D.minutesAtOffset(0, 48), 0);
+  assert.equal(D.minutesAtOffset(8 * 48 + 11, 48), 480); // 8:13 -> 8:00
+  assert.equal(D.minutesAtOffset(8 * 48 + 12, 48), 495); // 8:15
+  assert.equal(D.minutesAtOffset(-5, 48), 0);
+  assert.equal(D.minutesAtOffset(24 * 48 + 30, 48), 1425);
+});
+
+test("clicked-spot end: most common shift length (ties -> shorter), fallback 8h", () => {
+  assert.equal(D.mostCommonLength([{ start: 540, end: 1020 }, { start: 600, end: 1080 }, { start: 600, end: 840 }]), 480);
+  assert.equal(D.mostCommonLength([{ start: 540, end: 840 }, { start: 600, end: 1080 }]), 300);
+  assert.equal(D.mostCommonLength([{ start: 1320, end: 1800 }]), 480);
+  assert.equal(D.mostCommonLength([]), 480);
+});
+
+test("week -> day: today if in the shown week, else the week's first day; day label", () => {
+  assert.equal(D.dayForWeek("2026-11-30", "2026-12-02"), "2026-12-02");
+  assert.equal(D.dayForWeek("2026-12-07", "2026-12-02"), "2026-12-07");
+  assert.equal(D.dayForWeek("2026-11-30", "2026-12-06"), "2026-12-06");
+  assert.equal(D.dayLabel("2026-12-01"), "Tue, Dec 1, 2026");
+});

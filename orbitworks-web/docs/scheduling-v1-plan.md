@@ -101,7 +101,18 @@ Note: Approve Hours uses browser-local dates while Scheduling uses the company t
 - Step 1: done (55aa761) - Shift type, validator, converter, shifts rules, Scheduling permission; setAdminAccess treats a missing `scheduling` key as false. Dev config unblock: bbfc7fd. Rules + functions + website on orbitworks-dev-ew; checked on Crescent Krewe.
 - Step 2: done (ca151a2) - Add/Edit shift modal + temporary /dashboard/schedule list (Step 3 replaces it).
 - Step 3: done (e1de3de) - week view (header, one-row toolbar, Filters, "..." menu, chips, search, hide employee column, scheduled hours, OT/Inactive tags), Copy last week (`lib/scheduleWeek.ts` + `useShifts.addShiftInputs`, batches of 500), grid fits the window (`useFitBelow`), EmployeeAvatar in its own file. Temporary list removed. Tested on localhost by Emilio.
-- Step 4: prompt written (docs/scheduling-v1-prompts.md), not started.
+- Step 4: built, not committed (waiting for Emilio's localhost test + OK) - Day view: `lib/scheduleDay.ts` (segments incl. "(cont.)" / "(ends next day)", columns + order, lanes, click -> 15-min minutes, most common length) + `DayTimeline.tsx` + `DayColumnHeader.tsx`; Week|Day toggle, day header -> Day view, same single `useShifts` listener (week follows the shown day), ShiftChip reused (`fill`, `timeSuffix`). Tests 28/28, tsc + eslint on changed files clean.
+
+## Step 4 decisions (Emilio, 2026-11-29)
+- Week -> Day opens on today if today is in the shown week, else the week's first day. Day -> Week = the shown day's week.
+- Clicked-spot add: start = clicked time snapped down to 15 min; end = start + that person's most common shift length (fallback 8h).
+- Thin red "now" line on today (company time zone, refreshed every minute).
+- Copy last week stays in the "..." menu in Day view, copying into the week that contains the shown day (same confirm text).
+- "Only people with shifts": setting kept, its checkbox + chip + count hidden in Day view, back in Week. Clear filters in Day view leaves it alone.
+- Last-night-only people go last, sorted by name; column hours = hours that belong to that day (start-day rule), so they show 0h + "from last night".
+- A shift starting that day and running past midnight is clipped at the bottom; its block shows the full range + "(ends next day)", e.g. "6p-2a (ends next day)". The next day's part shows "(cont.)".
+- Day view header "Add shift" prefills the shown day.
+- Empty day: "No one scheduled on {day}."; if people are scheduled but filters hide them: "No one matches these filters."
 
 ## Testing rule (from 2026-11-29, after Step 2)
 - Test on localhost (`npm run dev` in orbitworks-web, uses .env.development.local + .env.local = orbitworks-dev-ew). Never `next build`/`next start` for testing: .env.production.local points at prod.
