@@ -123,6 +123,10 @@ Note: Approve Hours uses browser-local dates while Scheduling uses the company t
 ## Step 3 scope decisions (Emilio, 2026-11-29)
 - Copy last week IS part of Step 3: respects the site filter, skips exact duplicates, one batched write, reuses the existing write path.
 - Worked hours move to Step 5 with status colors (same clock-event read, incl. the shiftReads path for site-limited admins). Step 3 row header shows scheduled hours only; worked shows as "-".
+- Copy last week duplicate = same employee, site, day, start and end (break and job ignored); skipped.
+- Copy last week asks first: "Copy N shifts from last week? M already exist and will be skipped." Writes only after confirm.
+- Row groups: job titles alphabetical, "Other" last.
+- With a Job site filter on, clicking an empty cell prefills that site in the Add shift modal.
 
 ## To do in Step 6
 - Add a composite index on shifts (employeeId + day) for the warnings query (today it reads by employeeId and filters days in the browser) - same query the punch -> shift matching needs.
