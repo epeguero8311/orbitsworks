@@ -100,7 +100,8 @@ Note: Approve Hours uses browser-local dates while Scheduling uses the company t
 - Step 0: done (1928708).
 - Step 1: done (55aa761) - Shift type, validator, converter, shifts rules, Scheduling permission; setAdminAccess treats a missing `scheduling` key as false. Dev config unblock: bbfc7fd. Rules + functions + website on orbitworks-dev-ew; checked on Crescent Krewe.
 - Step 2: done (ca151a2) - Add/Edit shift modal + temporary /dashboard/schedule list (Step 3 replaces it).
-- Step 3: built, waiting for Emilio's localhost test + OK (not committed) - week view (header, one-row toolbar, Filters, "..." menu, chips, search, hide employee column, scheduled hours, OT/Inactive tags), Copy last week (`lib/scheduleWeek.ts` plan + `useShifts.addShiftInputs`, batches of 500), EmployeeAvatar moved to its own file, `businessHoursSet` on company settings. Temporary list removed.
+- Step 3: done (e1de3de) - week view (header, one-row toolbar, Filters, "..." menu, chips, search, hide employee column, scheduled hours, OT/Inactive tags), Copy last week (`lib/scheduleWeek.ts` + `useShifts.addShiftInputs`, batches of 500), grid fits the window (`useFitBelow`), EmployeeAvatar in its own file. Temporary list removed. Tested on localhost by Emilio.
+- Step 4: prompt written (docs/scheduling-v1-prompts.md), not started.
 
 ## Testing rule (from 2026-11-29, after Step 2)
 - Test on localhost (`npm run dev` in orbitworks-web, uses .env.development.local + .env.local = orbitworks-dev-ew). Never `next build`/`next start` for testing: .env.production.local points at prod.

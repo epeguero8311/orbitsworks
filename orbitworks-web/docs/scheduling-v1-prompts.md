@@ -30,3 +30,34 @@ What Step 3 includes:
 NOT in Step 3: Day view (4), status colors + Issues panel contents (5; chips use the plain "scheduled" style for now, Issues can open an empty/"coming in Step 5" panel), punch -> shift job matching (6), settings (7; menu item can be disabled), PDFs (8), worked hours (5).
 
 First, before writing code: reply with (1) the layout you'll build as a short ASCII sketch, (2) the files you'll add/change, (3) how Copy last week reuses the existing write path, (4) any questions. Wait for my OK. After building: say what changed, exact localhost test steps (full admin + read-only admin + site-limited admin on Crescent Krewe dev), test/lint/tsc results, then update the Progress section of the plan doc and wait for OK before committing.
+
+## Step 4 prompt
+
+Start every reply with one short line: "What we're doing here: ...".
+
+We're on branch `scheduling-v1` in C:\Users\Epegu\orbitworks (web = orbitworks-web). Read `orbitworks-web/docs/scheduling-v1-plan.md` fully first: spec, Step 0 / 2 / 3 decisions, testing rule. Steps 0-3 are done (Step 3 = e1de3de: week view in `components/dashboard/schedule/ScheduleView.tsx` + `WeekGrid.tsx`, pure logic in `lib/scheduleWeek.ts`). Now do **Step 4 only: the Day view**, inside the existing Schedule page (same header, toolbar, filters, chips, "..." menu, ShiftModal).
+
+Rules:
+- Ask before deciding anything not covered by the plan or this prompt. If the plan and the code disagree, stop and ask.
+- Repo conventions: types -> validator -> hook -> components -> page; page.tsx = composition only; one onSnapshot hook per collection (reuse `lib/hooks/useShifts.ts` - widen its range if needed, no second listener; reuse `lib/scheduling.ts` + `lib/scheduleWeek.ts`); no admin SDK in client code.
+- OrbitsWorks look: reuse the Step 3 Tailwind patterns (toolbar, chips, ShiftChip look, tags, modals, `useFitBelow` so only the timeline scrolls, not the page). No new colors (status colors come in Step 5). Calm, not bundled up.
+- Mock for logic/layout ONLY (not its colors, font or nav): https://claude.ai/artifact/FytnqqgZ51P6F7NVKUuBrG. Where it differs from the plan, the plan wins (no color legend row, no separate Issues/Copy/PDF/settings buttons, week starts on `overtimeWeekStartsOn`).
+- Test on localhost only (`npm run dev` in orbitworks-web = orbitworks-dev-ew). No `next build`/`next start`, no dev-site-deploy.ps1, nothing to prod (orbitworks-7ef59).
+- orbitworks-web/AGENTS.md: this Next.js version has breaking changes; read the relevant guide in `node_modules/next/dist/docs/` before writing code.
+- Don't commit until I say OK.
+
+What Step 4 includes:
+- Week|Day toggle: Day is enabled. Clicking a day name (day header) in week view opens the Day view on that day. In Day view, prev / Today / next move one day and the range label shows the day (e.g. "Tue, Dec 1, 2026"). Days and "now" use the company time zone.
+- Timeline: 24h, vertical hours, hour labels in a sticky left gutter, the timeline scrolls (1 AM ... 11 PM labels). It opens scrolled to 8 AM (a constant for now; the "Day view opens at" setting comes in Step 7).
+- Columns: one per person scheduled that day (a shift starting that day, or an overnight shift from the night before that runs into it). Sticky column header: avatar, name, role, scheduled hours that day. Many people = horizontal scroll with the gutter + headers sticky.
+- Column order: by their first start time that day, then name. People whose only shift that day started the night before go last, with "from last night" under their name.
+- Overnight shifts: on the start day the block runs to midnight; on the next day the rest shows from 12 AM to its end, marked "(cont.)". Hours still belong to the start day (existing `lib/scheduling.ts` rule).
+- Shift blocks: same content and rules as week chips (time range, planned break, "as {Job}" when not their main job, site name when "All job sites", plain "scheduled" style until Step 5). Shifts at another site than the Job site filter stay in the column, faded. Overlapping shifts in one column sit side by side.
+- Filters: Job site, Search, Role and "show only {person}" work the same as week view. Clicking a person's column header shows only them (same removable chip). With a Job site filter on, a person gets a column if they have a shift that day at that site. "Only people with shifts" has no effect in Day view (everyone shown is scheduled) - hide or disable it there.
+- Click a block -> existing ShiftModal (edit). Click an empty spot in a person's column -> ShiftModal add for that person and day, start = the clicked time snapped to 15 minutes, plus the Job site filter's site when one is on. Read-only admins (no Scheduling permission): nothing clickable to edit.
+- Empty day: a calm "No one scheduled on {day}" message (Add shift stays in the header for editors).
+- Unit tests in `test/scheduling.test.mjs` for any new pure logic (which shifts/segments land on a day incl. "(cont.)", column order with "from last night" last, side-by-side lanes for overlaps, click position -> snapped minutes, Day view filtering).
+
+NOT in Step 4: status colors + "now" status / Issues panel contents (5), punch -> shift job matching (6), the "Day view opens at" setting (7; use 8 AM), PDFs (8), worked hours (5).
+
+First, before writing code: reply with (1) the layout you'll build as a short ASCII sketch, (2) the files you'll add/change, (3) how the Day view reuses the Step 3 state, listener and chips (no second shifts listener), (4) any questions (e.g. which day Week -> Day opens on, the add-shift end time from a clicked spot, whether to show a "now" line on today). Wait for my OK. After building: say what changed, exact localhost test steps (full admin + read-only admin + site-limited admin on Crescent Krewe dev), test/lint/tsc results, then update the Progress section of the plan doc and wait for OK before committing.
