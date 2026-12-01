@@ -12,6 +12,7 @@ import { decodeSelfie, normalizeName } from "./joinCompanyValidators";
 import { JOIN_ERRORS } from "./joinCompany";
 import { acceptEmployeeInviteSchema, AcceptEmployeeInviteInput, INVITE_ERRORS } from "./employeeInviteValidators";
 import { EmployeeInviteDoc } from "./employeeInviteTypes";
+import { inviteName } from "./lib/inviteName";
 import { inviteProblem, InviteCompany, InviteEmployeeRow } from "./lib/employeeInviteChecks";
 import { copySelfieToPhoto, deleteStorageFile, isProPlan, releaseSignupPin, saveSelfieFile } from "./lib/signupShared";
 import { storagePathFromDownloadUrl } from "./rekognition";
@@ -40,13 +41,9 @@ import { employeeDocPinOnCreate, employeePinData, employeePinRef, pickPin } from
 // invite back to pending and restoring an existing row's old fields.
 //
 // Existing row (decision I1): its PIN, sites, rate and history stay.
-// Name (Phase 5d): the app prefills the row's name and lets the person
-// edit it. Only when the app says it prefilled the name (nameFromPrefill)
-// AND the typed name differs is it saved to the row (same rules as website
-// names, via employeeNameField) with fieldEditedAt.name, so the website
-// shows it and older offline edits lose to it. Without the flag (app
-// builds before 5d, where the box started empty) the row's name is kept
-// and nothing name-related is written - same as before 5d. Birthday is saved, the subcontractor becomes what they picked (logged in
+// Name: always the admin's (lib/inviteName.ts) - the row's, or for a new
+// person the one saved on the invite. The name the phone sends is ignored,
+// except for a new-person invite that has none. Birthday is saved, the subcontractor becomes what they picked (logged in
 // subcontractorHistory when it changes), the selfie becomes the photo (and
 // so the face reference on Pro). Pro: the old photo file is deleted once
 // the sign-up fully succeeds (step 8). Core: the old file is kept.
@@ -105,6 +102,15 @@ function parseInput(raw: unknown): AcceptEmployeeInviteInput {
 const subProblem = (subcontractorId: string | null, sub: FirebaseFirestore.DocumentSnapshot | null) =>
   subcontractorId !== null && (!sub || !sub.exists || sub.get("active") === false);
 
+// The name this sign-up writes (lib/inviteName.ts). Throws when an existing
+// row has no usable name - before any login exists.
+function nameFor(input: AcceptEmployeeInviteInput, invite: EmployeeInviteDoc, row: { name?: unknown } | undefined): string {
+  const name = inviteName(invite, row);
+  if (name) return name;
+  if (invite.kind === "existingEmployee") throw inviteError("invalid", "There's a problem with your name on file. Ask your admin to fix it, then try again.");
+  return input.fullName;
+}
+
 const paths = (companyId: string, employeeId: string, inviteId: string, existingRow: boolean) => ({
   selfie: `companies/${companyId}/employees/${employeeId}/selfie/invite-${inviteId}.jpg`,
   // A new row gets the standard reference.jpg (like QR). An existing row
@@ -118,8 +124,6 @@ const paths = (companyId: string, employeeId: string, inviteId: string, existing
 // Existing-row fields this sign-up may change, saved so rollback can put
 // them back exactly (undefined = the field wasn't there).
 const RESTORE_FIELDS = [
-  "name",
-  "fieldEditedAt",
   "dob",
   "subcontractorId",
   "subcontractorName",
@@ -235,6 +239,7 @@ export async function runAcceptEmployeeInvite(raw: unknown, hooks: AcceptHooks =
   if (existingRow && !precheck.employeeId) throw inviteError("inviteUnusable");
   const companyRef = db.collection("companies").doc(companyId);
   const employeesRef = companyRef.collection("employees");
+  let signupName: string;
   {
     const [companySnap, rowSnap, counts, sub] = await Promise.all([
       companyRef.get(),
@@ -254,12 +259,13 @@ export async function runAcceptEmployeeInvite(raw: unknown, hooks: AcceptHooks =
     if (input.email !== precheck.email) throw inviteError("emailMismatch");
     if (problem) throw inviteError(problem);
     if (subProblem(input.subcontractorId, sub)) throw inviteError("subcontractor");
+    signupName = nameFor(input, precheck, rowSnap?.data());
   }
 
   // 3. Auth user
   let uid: string;
   try {
-    const user = await admin.auth().createUser({ email: input.email, password: input.password, displayName: input.fullName });
+    const user = await admin.auth().createUser({ email: input.email, password: input.password, displayName: signupName });
     uid = user.uid;
   } catch (err) {
     const code = (err as { code?: string }).code;
@@ -322,7 +328,7 @@ export async function runAcceptEmployeeInvite(raw: unknown, hooks: AcceptHooks =
       ]);
       const invite = inviteNow.exists ? (inviteNow.data() as EmployeeInviteDoc) : undefined;
       const companyData = company.exists ? (company.data() as InviteCompany) : undefined;
-      const rowData = row && row.exists ? (row.data() as InviteEmployeeRow & Record<string, unknown>) : undefined;
+      const rowData = row && row.exists ? (row.data() as InviteEmployeeRow & { name?: unknown } & Record<string, unknown>) : undefined;
       if (!invite || invite.companyId !== companyId || invite.inviteId !== inviteId) throw inviteError("inviteInactive");
       const counts = active && total ? withoutKiosks({ active: active.data().count, total: total.data().count }, kiosks) : undefined;
       const problem = inviteProblem({ invite, company: companyData, row: rowData, counts });
@@ -330,6 +336,7 @@ export async function runAcceptEmployeeInvite(raw: unknown, hooks: AcceptHooks =
       if (input.email !== invite.email) throw inviteError("emailMismatch");
       if (problem) throw inviteError(problem);
       if (subProblem(input.subcontractorId, sub)) throw inviteError("subcontractor");
+      const name = nameFor(input, invite, rowData);
       if (hooks.inTransaction) await hooks.inTransaction();
 
       companyName = companyData?.name ?? companyName;
@@ -343,12 +350,6 @@ export async function runAcceptEmployeeInvite(raw: unknown, hooks: AcceptHooks =
         pin = pickPin(rowPinDoc?.data(), rowData) ?? "";
         r.before = Object.fromEntries(RESTORE_FIELDS.map((k) => [k, rowData[k]]));
         const update: Record<string, unknown> = { dob: input.birthday };
-        // 5d: a name edited on the prefilled sign-up form goes to the row.
-        const nameChanged = input.nameFromPrefill === true && input.fullName !== String(rowData.name ?? "").trim();
-        if (nameChanged) {
-          update.name = input.fullName;
-          update["fieldEditedAt.name"] = now;
-        }
         const prevSubId = (rowData.subcontractorId as string | null | undefined) ?? null;
         if (prevSubId !== input.subcontractorId) {
           update.subcontractorId = input.subcontractorId;
@@ -359,7 +360,7 @@ export async function runAcceptEmployeeInvite(raw: unknown, hooks: AcceptHooks =
             newSubcontractorId: input.subcontractorId,
             newSubcontractorName: subName,
             changedByUid: uid,
-            changedByName: nameChanged ? input.fullName : String(rowData.name ?? ""),
+            changedByName: name,
             changedAt: admin.firestore.Timestamp.now(),
             reason: "Picked at app sign-up (email invite)",
           });
@@ -367,10 +368,10 @@ export async function runAcceptEmployeeInvite(raw: unknown, hooks: AcceptHooks =
         tx.update(employeeRef, update);
       } else {
         const siteOk = !!site && site.exists && site.get("active") !== false;
-        const nameKey = normalizeName(input.fullName);
+        const nameKey = normalizeName(name);
         const duplicates = (sameBirthday?.docs ?? []).filter((d) => normalizeName(String(d.get("name") ?? "")) === nameKey).map((d) => d.id);
         tx.create(employeeRef, {
-          name: input.fullName,
+          name,
           dob: input.birthday,
           active: true,
           faceStatus: "not_enrolled",

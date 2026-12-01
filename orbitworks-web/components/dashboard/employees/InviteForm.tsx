@@ -35,6 +35,7 @@ export function InviteForm({ sites, createAppInvite }: InviteFormProps) {
   const staff = useStaffInviteSend();
   const [role, setRole] = useState<InviteRole>("employee");
   const [email, setEmail] = useState("");
+  const [fullName, setFullName] = useState("");
   const [siteId, setSiteId] = useState("");
   const [siteIds, setSiteIds] = useState<string[]>([]);
   const [sending, setSending] = useState(false);
@@ -53,19 +54,20 @@ export function InviteForm({ sites, createAppInvite }: InviteFormProps) {
     e.preventDefault();
     if (busy || block) return;
     setMessage(null);
-    const draft = role === "employee" ? { role, email, siteId: siteId || null } : role === "supervisor" ? { role, email, siteIds } : { role, email };
+    const draft = role === "employee" ? { role, email, fullName, siteId: siteId || null } : role === "supervisor" ? { role, email, siteIds } : { role, email };
     const parsed = inviteFormSchema.safeParse(draft);
     if (!parsed.success) return setMessage({ text: parsed.error.issues[0]?.message ?? "Check the form.", isError: true });
     setSending(true);
     const input = parsed.data;
     const res =
       input.role === "employee"
-        ? await createAppInvite({ kind: "newPerson", email: input.email, siteId: input.siteId })
+        ? await createAppInvite({ kind: "newPerson", email: input.email, fullName: input.fullName, siteId: input.siteId })
         : await staff.send(input.role, input.email, input.role === "supervisor" ? input.siteIds : []);
     setSending(false);
     if (res.ok) {
       setMessage({ text: `Invite sent to ${input.email}.`, isError: false });
       setEmail("");
+      setFullName("");
       setSiteId("");
       setSiteIds([]);
     } else {
@@ -95,6 +97,12 @@ export function InviteForm({ sites, createAppInvite }: InviteFormProps) {
             })}
           </select>
         </div>
+        {role === "employee" && (
+          <div className="min-w-64 flex-1">
+            <label htmlFor="inviteName" className={labelClass}>Full name</label>
+            <input id="inviteName" type="text" required maxLength={100} value={fullName} onChange={(e) => setFullName(e.target.value)} className={inputClass} placeholder="First and last name" />
+          </div>
+        )}
         <div className="min-w-64 flex-1">
           <label htmlFor="inviteEmail" className={labelClass}>Email</label>
           <input id="inviteEmail" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} className={inputClass} placeholder="name@company.com" />

@@ -118,10 +118,13 @@ export async function runCreateEmployeeInvite(request: CallableRequest): Promise
     await assertRowFree(companyId, input.employeeId);
     employeeId = input.employeeId;
     employeeName = row.name;
-  } else if (input.siteId !== null) {
-    const site = await companyRef(companyId).collection("jobSites").doc(input.siteId).get();
-    if (!site.exists || site.get("active") === false) throw new HttpsError("invalid-argument", MESSAGES.site);
-    siteId = input.siteId;
+  } else {
+    employeeName = input.fullName ?? null;
+    if (input.siteId !== null) {
+      const site = await companyRef(companyId).collection("jobSites").doc(input.siteId).get();
+      if (!site.exists || site.get("active") === false) throw new HttpsError("invalid-argument", MESSAGES.site);
+      siteId = input.siteId;
+    }
   }
   await assertEmailFree(companyId, input.email);
   await checkInviteRateLimit(companyId, "employeeInvites");

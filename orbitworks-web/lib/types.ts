@@ -273,7 +273,8 @@ export interface EmployeeInvite {
   // existingEmployee: the row being linked. newPerson: null until
   // accepted, then the row it created.
   employeeId: string | null;
-  // existingEmployee only: the row's name when the invite was sent.
+  // existingEmployee: the row's name when the invite was sent. newPerson:
+  // the name the admin typed (null on invites sent before that existed).
   employeeName: string | null;
   // newPerson only; null = no site until an admin assigns one.
   siteId: string | null;

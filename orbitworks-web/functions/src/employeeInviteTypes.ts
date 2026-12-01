@@ -38,8 +38,10 @@ export interface EmployeeInviteDoc {
   // existingEmployee: the row being linked (set at create). newPerson: null
   // until accept, then the row it created.
   employeeId: string | null;
-  // existingEmployee only: the row's name when the invite was sent, for
-  // the invite list. Accept always uses the row's live name (decision I1).
+  // existingEmployee: the row's name when the invite was sent, for the
+  // invite list. Accept always uses the row's live name (decision I1).
+  // newPerson: the name the admin typed - the sign-up's name. null on
+  // invites sent before invites stored one (the person types it).
   employeeName: string | null;
   // newPerson only. null = no site until an admin assigns one.
   // existingEmployee keeps the row's own sites, so this is always null.
@@ -77,8 +79,9 @@ export function inviteDisplayStatus(
 // Only these fields - nothing the sign-up form doesn't have a box for.
 //   email           always: the invited address. The app shows it read-only;
 //                   acceptEmployeeInvite still checks it.
-//   fullName        existingEmployee: the row's live name (editable; a new
-//                   name is saved to the row at accept). newPerson: null.
+//   fullName        existingEmployee: the row's live name. newPerson: the
+//                   invite's name, null if it has none. The app shows it
+//                   read-only; accept writes its own copy anyway.
 //   birthday        existingEmployee: the row's dob (YYYY-MM-DD) if it is a
 //                   real date, else null.
 //   subcontractorId existingEmployee: the row's subcontractor if it is in

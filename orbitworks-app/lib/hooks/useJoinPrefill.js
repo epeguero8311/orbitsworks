@@ -15,18 +15,18 @@ import { applyPrefill } from "../validators/joinSignup";
 //
 // Returns emailLocked: true once the invited email is in the form. The
 // screen shows it read-only; acceptEmployeeInvite still checks it.
-// And nameFromPrefill: true once the employee's name was filled in from the
-// invite. The submit sends it so the server may save an edited name to the
-// row (without it - e.g. app builds before 5d - the row's name is kept).
+// And nameLocked: true once the name was filled in from the invite. Also
+// read-only: acceptEmployeeInvite writes the admin's name, not the form's.
+// false on an invite with no name (sent before invites stored one).
 export function useJoinPrefill({ token, kind, info, setForm }) {
-  const [applied, setApplied] = useState({ token: null, emailLocked: false, nameFromPrefill: false });
+  const [applied, setApplied] = useState({ token: null, emailLocked: false, nameLocked: false });
 
   if (token && info && applied.token !== token) {
     const prefill = kind === "invite" ? info.prefill : null;
-    setApplied({ token, emailLocked: !!(prefill && prefill.email), nameFromPrefill: !!(prefill && prefill.fullName) });
+    setApplied({ token, emailLocked: !!(prefill && prefill.email), nameLocked: !!(prefill && prefill.fullName) });
     if (prefill) setForm((f) => applyPrefill(f, prefill, info.subcontractors));
   }
 
   const current = applied.token === token;
-  return { emailLocked: current && applied.emailLocked, nameFromPrefill: current && applied.nameFromPrefill };
+  return { emailLocked: current && applied.emailLocked, nameLocked: current && applied.nameLocked };
 }

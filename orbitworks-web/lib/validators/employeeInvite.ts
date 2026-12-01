@@ -11,13 +11,17 @@ const idField = z.string().regex(ID_REGEX);
 // Same rule as crew code tokens (joinCodeTokenField).
 export const employeeInviteTokenField = z.string().regex(/^[A-Za-z0-9_-]{32,128}$/, "Invalid invite");
 
+// Same limits as employeeNameField in the functions package.
+const fullNameField = z.string().trim().min(2, "Enter their full name.").max(100, "That name is too long.");
+
 const emailField = z.string().trim().toLowerCase().max(254).pipe(z.email("Enter a valid email."));
 
 //   existingEmployee - "Invite to app" on an employee row (keeps its sites)
-//   newPerson        - "Invite new person"; siteId null = no site yet
+//   newPerson        - "Invite new person"; fullName becomes their name,
+//                      siteId null = no site yet
 export const employeeInviteCreateSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("existingEmployee"), employeeId: idField, email: emailField }),
-  z.object({ kind: z.literal("newPerson"), email: emailField, siteId: idField.nullable() }),
+  z.object({ kind: z.literal("newPerson"), email: emailField, fullName: fullNameField, siteId: idField.nullable() }),
 ]);
 
 // Resend / revoke / remove.
@@ -33,7 +37,7 @@ export type EmployeeInviteCreateInput = z.infer<typeof employeeInviteCreateSchem
 //   admin      -> an invites doc, no job sites
 // Same email rule for all three.
 export const inviteFormSchema = z.discriminatedUnion("role", [
-  z.object({ role: z.literal("employee"), email: emailField, siteId: idField.nullable() }),
+  z.object({ role: z.literal("employee"), email: emailField, fullName: fullNameField, siteId: idField.nullable() }),
   z.object({ role: z.literal("supervisor"), email: emailField, siteIds: z.array(idField).max(200) }),
   z.object({ role: z.literal("kiosk"), email: emailField }),
   z.object({ role: z.literal("admin"), email: emailField }),

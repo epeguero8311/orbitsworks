@@ -24,8 +24,8 @@ import { ipAllowed, TOO_MANY_MESSAGE } from "./lib/publicRateLimit";
 // A Firestore failure throws a plain "internal" (the app offers Retry).
 //
 // Phase 5d autofill: the active answer also carries prefill (the invited
-// email, plus the row's name / birthday / subcontractor for "Invite to
-// app") - see lib/invitePrefill.ts. This replaces decision M1's "never the
+// email, the row's or invite's name, plus the row's birthday /
+// subcontractor for "Invite to app") - see lib/invitePrefill.ts. This replaces decision M1's "never the
 // email": the link is a 256-bit secret mailed to that address, and the app
 // shows the email read-only. Still sent ONLY for a usable invite (inactive
 // says nothing), and still never counts, caps, PIN, phone, rate, other
