@@ -65,6 +65,16 @@ export function groupRows<E extends WeekEmployee>(rows: E[], titleOf: (e: E) => 
     .map(([name, list]) => ({ name, employees: [...list].sort((x, y) => x.name.localeCompare(y.name)) }));
 }
 
+// "as {Job}" when a shift isn't on their main job (chips + PDFs); else null.
+export function otherJobLabel(
+  s: Pick<WeekShift, "jobId">,
+  e: Pick<WeekEmployee, "jobId">,
+  jobName: (id: string) => string | undefined
+): string | null {
+  if ((s.jobId ?? null) === (e.jobId ?? null)) return null;
+  return s.jobId ? (jobName(s.jobId) ?? "Unknown job") : "Custom rate";
+}
+
 // ---- rows ----
 
 export type RowFilters = {
@@ -119,6 +129,16 @@ export function dayShiftCounts(days: string[], shifts: WeekShift[], rowIds: Set<
 }
 
 // ---- names + times ----
+
+// "Nov 30 - Dec 6, 2026".
+export function weekRangeLabel(from: string, to: string): string {
+  const fmt = (d: string, opts: Intl.DateTimeFormatOptions) =>
+    new Date(`${d}T00:00:00Z`).toLocaleDateString("en-US", {
+      ...opts,
+      timeZone: "UTC",
+    });
+  return `${fmt(from, { month: "short", day: "numeric" })} - ${fmt(to, { month: "short", day: "numeric", year: "numeric" })}`;
+}
 
 // "Ana Reyes" -> "Ana R."; one word stays as is.
 export function shortName(name: string): string {

@@ -24,6 +24,7 @@ export default function SchedulePage() {
       sites={sites}
       jobs={jobs}
       settings={{
+        companyName: settings.name,
         timeZone: settings.timeZone,
         weekStartsOn: settings.overtimeWeekStartsOn,
         weeklyOvertimeHours: settings.weeklyOvertimeThreshold,

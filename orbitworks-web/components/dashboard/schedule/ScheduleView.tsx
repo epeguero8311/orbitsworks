@@ -40,9 +40,11 @@ import {
   groupRows,
   mainTitle,
   mostCommonTimes,
+  otherJobLabel,
   planCopyLastWeek,
   shortName,
   visibleEmployees,
+  weekRangeLabel,
   type CopyPlan,
   type RowFilters,
 } from "@/lib/scheduleWeek";
@@ -58,11 +60,13 @@ import { ScheduleFiltersPanel } from "./ScheduleFiltersPanel";
 import { ScheduleFilterChips, type FilterChip } from "./ScheduleFilterChips";
 import { ScheduleNotice } from "./ScheduleNotice";
 import { ScheduleSettingsModal } from "./ScheduleSettingsModal";
+import { SchedulePdfModal } from "./SchedulePdfModal";
 import { IssuesPanel } from "./IssuesPanel";
 import { WeekGrid, type ChipInfo, type StatusOf, type WeekGroup, type WorkedInfo } from "./WeekGrid";
 import { DayTimeline, type DayCol } from "./DayTimeline";
 
 export type ScheduleViewSettings = ShiftModalSettings & {
+  companyName: string | null; // PDF header
   fallbackTimes: { start: number; end: number }; // empty-cell prefill when no history
   graceMin: number; // "Late after" = attendanceRules.gracePeriodMinutes
   noClockInAfterMin: number;
@@ -80,15 +84,6 @@ type ModalState = {
     end?: number;
   };
 };
-
-function weekRangeLabel(from: string, to: string): string {
-  const fmt = (d: string, opts: Intl.DateTimeFormatOptions) =>
-    new Date(`${d}T00:00:00Z`).toLocaleDateString("en-US", {
-      ...opts,
-      timeZone: "UTC",
-    });
-  return `${fmt(from, { month: "short", day: "numeric" })} - ${fmt(to, { month: "short", day: "numeric", year: "numeric" })}`;
-}
 
 // Scheduling V1 Step 3 + 4: the week view and the Day view. Every
 // admin/owner can view; `canEdit` (Scheduling permission) adds Add shift,
@@ -176,6 +171,7 @@ export function ScheduleView({
   const [hideNames, setHideNames] = useState(false);
   const [issuesOpen, setIssuesOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [pdfOpen, setPdfOpen] = useState(false);
   const [modal, setModal] = useState<ModalState | null>(null);
   const [kept, setKept] = useState<{ day: string; ids: ReadonlySet<string> }>({ day: "", ids: new Set() });
   const [copyPlan, setCopyPlan] = useState<CopyPlan | null>(null);
@@ -366,15 +362,14 @@ export function ScheduleView({
   const chipInfo = useCallback(
     (s: Shift, e: Employee): ChipInfo => {
       const faded = !!filters.siteId && s.siteId !== filters.siteId;
-      const differentJob = (s.jobId ?? null) !== (e.jobId ?? null);
       return {
         nameLabel: hideNames && view === "week" ? shortName(e.name) : null,
         siteLabel: !filters.siteId || faded ? (siteById.get(s.siteId)?.name ?? "Unknown site") : null,
-        jobLabel: differentJob ? (s.jobId ? (jobById.get(s.jobId)?.name ?? "Unknown job") : "Custom rate") : null,
+        jobLabel: otherJobLabel(s, e, jobName),
         faded,
       };
     },
-    [filters.siteId, hideNames, view, siteById, jobById],
+    [filters.siteId, hideNames, view, siteById, jobName],
   );
 
   const workedInfo: WorkedInfo = useCallback(
@@ -552,6 +547,7 @@ export function ScheduleView({
           onToggleFilters={() => setFiltersOpen((o) => !o)}
           canEdit={canEdit}
           onCopyLastWeek={startCopy}
+          onDownloadPdf={() => setPdfOpen(true)}
           onSettings={() => setSettingsOpen(true)}
           graceMin={settings.graceMin}
           noClockInMin={settings.noClockInAfterMin}
@@ -664,6 +660,25 @@ export function ScheduleView({
           }}
           canEditShared={canEditShared}
           onClose={() => setSettingsOpen(false)}
+        />
+      )}
+
+      {pdfOpen && (
+        <SchedulePdfModal
+          data={{
+            weekStart,
+            shifts: weekShifts,
+            employees,
+            sites,
+            jobName,
+            companyName: settings.companyName,
+            timeZone: settings.timeZone,
+          }}
+          weekLabel={weekRangeLabel(weekStart, weekEnd)}
+          loading={api.loading}
+          defaultSiteId={filters.siteId}
+          defaultEmployeeId={filters.onlyEmployeeId}
+          onClose={() => setPdfOpen(false)}
         />
       )}
 

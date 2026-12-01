@@ -27,6 +27,7 @@ export function ScheduleToolbar({
   onToggleFilters,
   canEdit,
   onCopyLastWeek,
+  onDownloadPdf,
   onSettings,
   graceMin,
   noClockInMin,
@@ -47,6 +48,7 @@ export function ScheduleToolbar({
   onToggleFilters: () => void;
   canEdit: boolean;
   onCopyLastWeek: () => void;
+  onDownloadPdf: () => void;
   onSettings: () => void;
   graceMin: number;
   noClockInMin: number;
@@ -121,7 +123,7 @@ export function ScheduleToolbar({
           <SlidersHorizontal className="h-3.5 w-3.5" />
           Filters{filterCount > 0 ? ` (${filterCount})` : ""}
         </button>
-        <ScheduleMoreMenu canEdit={canEdit} onCopyLastWeek={onCopyLastWeek} onSettings={onSettings} />
+        <ScheduleMoreMenu canEdit={canEdit} onCopyLastWeek={onCopyLastWeek} onDownloadPdf={onDownloadPdf} onSettings={onSettings} />
       </div>
     </div>
   );

@@ -5,14 +5,15 @@ import { Copy, Ellipsis, FileDown, Settings } from "lucide-react";
 
 // Toolbar "..." menu. Copy last week + Schedule settings need the
 // Scheduling permission; read-only admins only see Download PDF.
-// PDF (Step 8) is disabled until that step.
 export function ScheduleMoreMenu({
   canEdit,
   onCopyLastWeek,
+  onDownloadPdf,
   onSettings,
 }: {
   canEdit: boolean;
   onCopyLastWeek: () => void;
+  onDownloadPdf: () => void;
   onSettings: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -34,7 +35,6 @@ export function ScheduleMoreMenu({
 
   const item = "flex w-full items-center gap-2 px-3 py-2 text-left text-sm";
   const enabled = `${item} text-gray-950 hover:bg-gray-50`;
-  const disabled = `${item} cursor-not-allowed text-gray-400`;
 
   return (
     <div className="relative" ref={ref}>
@@ -63,10 +63,17 @@ export function ScheduleMoreMenu({
               Copy last week
             </button>
           )}
-          <button type="button" role="menuitem" disabled className={disabled} title="Coming soon">
-            <FileDown className="h-4 w-4" />
+          <button
+            type="button"
+            role="menuitem"
+            className={enabled}
+            onClick={() => {
+              setOpen(false);
+              onDownloadPdf();
+            }}
+          >
+            <FileDown className="h-4 w-4 text-gray-600" />
             Download PDF
-            <span className="ml-auto text-xs">Soon</span>
           </button>
           {canEdit && (
             <button
