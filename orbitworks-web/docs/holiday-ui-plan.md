@@ -1,6 +1,6 @@
 # Holiday UI plan
 
-Spec from Emilio, 2026-12-01 (saved as written). Branch `holiday-ui`, created
+Spec from Emilio, 2026-12-01 (saved as written, then updated to his later decisions). Branch `holiday-ui`, created
 from local `scheduling-v1` at 500345ba935a7af636ac2f19cbdae23d5b0f4201.
 
 We're adding an optional Holiday UI feature to OrbitsWorks (web admin = orbitworks-web). Small, fun seasonal decorations on the dashboard that never change its professional look. We start with Christmas ONLY.
@@ -25,7 +25,7 @@ We're adding an optional Holiday UI feature to OrbitsWorks (web admin = orbitwor
    seasonal_theme: "christmas"
    Customers never pick a holiday. They only turn Holiday UI on or off. Decorations show only when the company toggle is ON, seasonal_enabled is true, and the theme is one we support.
 3. Holiday calendar (later themes, NOT this task, but design the system so adding one is easy):
-   New Year's 3d, Lunar New Year 3d, Valentine's 3d, St. Patrick's 3d, Easter weekend, Cinco de Mayo 1d, Independence Day 3d, Halloween 3d, Dia de los Muertos 2d, Diwali 3d, Thanksgiving 3d, Christmas Dec 1-26, Kwanzaa Dec 26-Jan 1. Moving holidays get calculated each year.
+   New Year's 3d, Lunar New Year 3d, Valentine's 3d, St. Patrick's 3d, Easter weekend, Cinco de Mayo 1d, Independence Day 3d, Halloween 3d, Dia de los Muertos 2d, Diwali 3d, Thanksgiving 3d, Christmas Dec 1-26. Moving holidays get calculated each year.
 4. Christmas theme: subtle and tasteful. Must not block clicks, hurt readability, or slow the page.
 
 ## STEP 0 (no code yet): explore and report back
@@ -40,7 +40,7 @@ Then propose: the data field name, the theme registry structure (so new holidays
 ## Decisions (Emilio, 2026-12-01)
 
 1. Decorations: A + B. A = string lights under the top bar (about 14px, slow soft twinkle). B = Santa hat on the Orbit icon in the sidebar (about 12px, static). No snow. Emilio sees both on localhost before they are committed.
-2. Remote Config + calendar backup: a theme shows only if Remote Config enables it AND today is inside its date window (browser's local date). Christmas = Dec 1-26. Windows live in the theme registry with tests, incl. the Dec 26 Christmas/Kwanzaa overlap: first match in registry order wins (Christmas wins Dec 26).
+2. Remote Config + calendar backup: a theme shows only if Remote Config enables it AND today is inside its date window (browser's local date). Christmas = Dec 1-26. Windows live in the theme registry with tests.
 3. Field: holidayUiEnabled (top-level boolean on the company doc, missing = OFF, written only when changed).
 4. Remote Config fetch: 1 hour on prod, 0 on localhost, 5 s timeout, hourly recheck while the tab is open. Fetched only when the toggle is ON. Code defaults: seasonal_enabled false, seasonal_theme "". Failed fetch = last values this browser got, else no decorations.
 5. The toggle uses the normal Save changes button.

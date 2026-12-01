@@ -1444,3 +1444,27 @@ export interface ExportSettings {
   // no minimum (every shift qualifies once automaticBreakMinutes is set).
   minimumShiftHours: number;
 }
+
+// ---- Holiday UI (docs/holiday-ui-plan.md) ----
+
+export type SeasonalThemeId = "christmas";
+
+// First and last day shown, both included, "YYYY-MM-DD".
+export interface SeasonalWindow {
+  start: string;
+  end: string;
+}
+
+export interface SeasonalTheme {
+  id: SeasonalThemeId;
+  label: string;
+  // The window that STARTS in this year (it may end in the next one). A
+  // function, so moving holidays are calculated each year.
+  windowFor: (year: number) => SeasonalWindow;
+}
+
+// Remote Config seasonal_enabled + seasonal_theme.
+export interface SeasonalRemoteConfig {
+  enabled: boolean;
+  theme: string;
+}
