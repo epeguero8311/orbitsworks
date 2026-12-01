@@ -32,6 +32,8 @@ import {
 import {
   EMPTY_ROW_FILTERS,
   NOTHING_TO_COPY,
+  activeFilterCount,
+  clearPanelFilters,
   compareGroups,
   copyConfirmText,
   copyResultText,
@@ -43,6 +45,7 @@ import {
   otherJobLabel,
   planCopyLastWeek,
   shortName,
+  siteFilterOptions,
   visibleEmployees,
   weekRangeLabel,
   type CopyPlan,
@@ -486,6 +489,15 @@ export function ScheduleView({
 
   const selectedName = filters.onlyEmployeeId ? (empById.get(filters.onlyEmployeeId)?.name ?? "this person") : null;
   const chips: FilterChip[] = [
+    ...(filters.siteId
+      ? [
+          {
+            key: "site",
+            label: `Job site: ${siteById.get(filters.siteId)?.name ?? "Unknown site"}`,
+            onRemove: () => setFilters((f) => ({ ...f, siteId: null })),
+          },
+        ]
+      : []),
     ...(filters.group
       ? [
           {
@@ -516,7 +528,7 @@ export function ScheduleView({
   ];
   // "Only people with shifts" has no effect in Day view: its checkbox, chip
   // and count are hidden there, but the setting is kept for Week.
-  const filterCount = (filters.group ? 1 : 0) + (filters.onlyWithShifts && view === "week" ? 1 : 0);
+  const filterCount = activeFilterCount(filters, view);
   const shownDay = dayLabel(day);
 
   return (
@@ -537,9 +549,6 @@ export function ScheduleView({
           onPrev={() => (view === "day" ? goDay(addDays(day, -1)) : setWeekStart(addDays(weekStart, -7)))}
           onToday={() => (view === "day" ? goDay(today) : setWeekStart(weekStartOf(today, settings.weekStartsOn)))}
           onNext={() => (view === "day" ? goDay(addDays(day, 1)) : setWeekStart(addDays(weekStart, 7)))}
-          sites={sites}
-          siteId={filters.siteId}
-          onSiteChange={(siteId) => setFilters((f) => ({ ...f, siteId }))}
           search={filters.search}
           onSearchChange={(search) => setFilters((f) => ({ ...f, search }))}
           filterCount={filterCount}
@@ -555,15 +564,16 @@ export function ScheduleView({
 
         {filtersOpen && (
           <ScheduleFiltersPanel
+            sites={siteFilterOptions(sites, filters.siteId)}
+            siteId={filters.siteId}
+            onSiteChange={(siteId) => setFilters((f) => ({ ...f, siteId }))}
             groups={groupOptions}
             group={filters.group}
             onGroupChange={(group) => setFilters((f) => ({ ...f, group }))}
             onlyWithShifts={filters.onlyWithShifts}
             onOnlyWithShiftsChange={(onlyWithShifts) => setFilters((f) => ({ ...f, onlyWithShifts }))}
             showOnlyWithShifts={view === "week"}
-            onClear={() =>
-              setFilters((f) => ({ ...f, group: null, onlyWithShifts: view === "week" ? false : f.onlyWithShifts }))
-            }
+            onClear={() => setFilters((f) => clearPanelFilters(f, view))}
           />
         )}
 

@@ -1,13 +1,12 @@
 "use client";
 
 import { ChevronLeft, ChevronRight, Search, SlidersHorizontal } from "lucide-react";
-import type { JobSite } from "@/lib/types";
 import { ScheduleMoreMenu } from "./ScheduleMoreMenu";
 import { ScheduleColorsInfo } from "./ScheduleColorsInfo";
 
 // One row on normal widths (wraps only on narrow screens): prev / Today /
-// next, week range (or the day in Day view), Week|Day, Job site, Search,
-// Colors (legend), Filters, "...".
+// next, week range (or the day in Day view), Week|Day, Search, Colors (legend),
+// Filters (Job site, Role, ...), "...".
 export type ScheduleViewMode = "week" | "day";
 
 export function ScheduleToolbar({
@@ -17,9 +16,6 @@ export function ScheduleToolbar({
   onPrev,
   onToday,
   onNext,
-  sites,
-  siteId,
-  onSiteChange,
   search,
   onSearchChange,
   filterCount,
@@ -38,9 +34,6 @@ export function ScheduleToolbar({
   onPrev: () => void;
   onToday: () => void;
   onNext: () => void;
-  sites: JobSite[];
-  siteId: string | null;
-  onSiteChange: (id: string | null) => void;
   search: string;
   onSearchChange: (v: string) => void;
   filterCount: number;
@@ -57,8 +50,6 @@ export function ScheduleToolbar({
   const unit = view === "day" ? "day" : "week";
   const toggle = (v: ScheduleViewMode) =>
     `rounded px-3 py-1 text-sm font-medium ${view === v ? "bg-accent text-white" : "text-gray-600 hover:text-gray-950"}`;
-  // Active sites, plus the filtered one if it went inactive.
-  const siteOptions = sites.filter((s) => s.active || s.id === siteId).sort((a, b) => a.name.localeCompare(b.name));
 
   return (
     <div className="flex flex-wrap items-center gap-2 xl:flex-nowrap">
@@ -83,20 +74,6 @@ export function ScheduleToolbar({
           Day
         </button>
       </div>
-
-      <select
-        value={siteId ?? ""}
-        onChange={(e) => onSiteChange(e.target.value || null)}
-        aria-label="Job site"
-        className="w-48 shrink-0 rounded-md border border-gray-200 bg-white px-2.5 py-1.5 text-sm text-gray-950 focus:border-accent focus:outline-none"
-      >
-        <option value="">All job sites</option>
-        {siteOptions.map((s) => (
-          <option key={s.id} value={s.id}>
-            {s.name}
-          </option>
-        ))}
-      </select>
 
       <label className="flex min-w-[12rem] flex-1 items-center gap-2 rounded-md border border-gray-200 px-2.5 py-1.5 focus-within:border-accent focus-within:ring-1 focus-within:ring-accent xl:max-w-xs">
         <Search className="h-4 w-4 shrink-0 text-gray-400" />

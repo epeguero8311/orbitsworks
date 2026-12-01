@@ -566,3 +566,25 @@ test("badge counts actionable only; site-limited: an other-site session matched 
   assert.equal(r.byShift.get("s1").kind, "working");
   assert.deepEqual(r.unmatched, []);
 });
+
+test("Filters panel: Job site counts, clears and lists like the other filters", () => {
+  const all = { siteId: "A", group: "Cook", search: "ana", onlyWithShifts: true, onlyEmployeeId: "e1" };
+  assert.equal(W.activeFilterCount(W.EMPTY_ROW_FILTERS, "week"), 0);
+  assert.equal(W.activeFilterCount({ ...W.EMPTY_ROW_FILTERS, siteId: "A" }, "week"), 1);
+  assert.equal(W.activeFilterCount({ ...W.EMPTY_ROW_FILTERS, siteId: "A" }, "day"), 1);
+  assert.equal(W.activeFilterCount(all, "week"), 3);
+  assert.equal(W.activeFilterCount(all, "day"), 2); // "Only people with shifts" has no effect in Day view
+  // Clear filters: the panel's three; search and Show only stay. Day view keeps "Only people with shifts".
+  assert.deepEqual(W.clearPanelFilters(all, "week"), { ...W.EMPTY_ROW_FILTERS, search: "ana", onlyEmployeeId: "e1" });
+  assert.deepEqual(W.clearPanelFilters(all, "day"), { ...W.EMPTY_ROW_FILTERS, search: "ana", onlyEmployeeId: "e1", onlyWithShifts: true });
+  // Options: active A-Z, plus the filtered one if it went inactive.
+  const sites = [
+    { id: "B", name: "Beta", active: true },
+    { id: "X", name: "Closed", active: false },
+    { id: "A", name: "Alpha", active: true },
+  ];
+  const names = (id) => W.siteFilterOptions(sites, id).map((s) => s.name);
+  assert.deepEqual(names(null), ["Alpha", "Beta"]);
+  assert.deepEqual(names("X"), ["Alpha", "Beta", "Closed"]);
+  assert.deepEqual(sites.map((s) => s.id), ["B", "X", "A"]); // not sorted in place
+});

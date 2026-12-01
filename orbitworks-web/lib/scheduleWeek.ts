@@ -87,6 +87,22 @@ export type RowFilters = {
 
 export const EMPTY_ROW_FILTERS: RowFilters = { siteId: null, group: null, search: "", onlyWithShifts: false, onlyEmployeeId: null };
 
+// The Filters panel (Job site, Role, "Only people with shifts"). The last one
+// has no effect in Day view: not counted there, and Clear filters keeps it.
+// Search and "Show only {person}" have their own controls.
+export function activeFilterCount(f: RowFilters, view: "week" | "day"): number {
+  return (f.siteId ? 1 : 0) + (f.group ? 1 : 0) + (f.onlyWithShifts && view === "week" ? 1 : 0);
+}
+
+export function clearPanelFilters(f: RowFilters, view: "week" | "day"): RowFilters {
+  return { ...f, siteId: null, group: null, onlyWithShifts: view === "week" ? false : f.onlyWithShifts };
+}
+
+// Job site options, A-Z: active sites, plus the filtered one if it went inactive.
+export function siteFilterOptions<S extends { id: string; name: string; active: boolean }>(sites: S[], siteId: string | null): S[] {
+  return sites.filter((s) => s.active || s.id === siteId).sort((a, b) => a.name.localeCompare(b.name));
+}
+
 // Who gets a row this week. Base: active employees + anyone with a shift
 // this week. Site filter: assigned to that site or with a shift there.
 // Then role, search (name or title) and "Only people with shifts" (at the
