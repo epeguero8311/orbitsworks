@@ -50,7 +50,7 @@ Then propose: the data field name, the theme registry structure (so new holidays
 9. Dev: deploy rules + publish the 2 Remote Config values to orbitworks-dev-ew at their steps. Dev website not touched until after 2026-12-07. Never prod.
 10. Commit the spec now, then after each step Emilio OKs. No push.
 
-Web dashboard only: no functions changes; employee, supervisor and kiosk apps are not touched.
+Scope: ONLY the web admin dashboard (app/dashboard layout). Nothing on login/signup/join pages, the employee app, supervisor app, kiosk, emails, PDFs or Excel exports. No functions changes.
 
 ## Build steps
 
