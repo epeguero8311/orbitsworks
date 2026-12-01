@@ -160,6 +160,20 @@ export function repeatDays(firstDay: string, weekdays: number[], weeks: number, 
   return out;
 }
 
+// Which weekdays Repeat has ticked: the date's own weekday (it follows the
+// date when the date changes) plus every weekday the admin ticked or unticked
+// by hand, which wins. No date yet = only the hand-ticked ones.
+export function repeatWeekdays(day: string, ticks: Readonly<Record<number, boolean>>): number[] {
+  const own = day ? weekdayOf(day) : -1;
+  return [0, 1, 2, 3, 4, 5, 6].filter((wd) => ticks[wd] ?? wd === own);
+}
+
+// A new date: its weekday is ticked again even if it was unticked before;
+// weekdays ticked by hand stay.
+export function ticksForNewDate(ticks: Readonly<Record<number, boolean>>): Record<number, boolean> {
+  return Object.fromEntries(Object.entries(ticks).filter(([, on]) => on));
+}
+
 // "This and following": the group's shifts on or after this shift's day.
 export function followingInGroup<T extends { day: string; repeatGroupId?: string | null }>(
   group: T[],

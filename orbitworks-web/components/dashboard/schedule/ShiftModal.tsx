@@ -12,10 +12,11 @@ import {
   formatMinutes,
   nowInZone,
   repeatDays,
+  repeatWeekdays,
   shiftMinutes,
   shiftWarnings,
+  ticksForNewDate,
   warningReadRange,
-  weekdayOf,
   weekdayOrder,
   type ShiftLike,
 } from "@/lib/scheduling";
@@ -86,7 +87,9 @@ export function ShiftModal({
   const [endClock, setEndClock] = useState(((shift?.end ?? prefill?.end ?? 1020) % 1440 + 1440) % 1440);
   const [breakMin, setBreakMin] = useState<ShiftBreakMinutes>(shift?.breakMin ?? 0);
   const [repeatOn, setRepeatOn] = useState(false);
-  const [weekdays, setWeekdays] = useState<number[]>(() => [weekdayOf(shift?.day ?? prefill?.day ?? today)]);
+  // Weekdays ticked/unticked by hand; the date's own weekday is on by default.
+  const [weekdayTicks, setWeekdayTicks] = useState<Record<number, boolean>>({});
+  const weekdays = useMemo(() => repeatWeekdays(day, weekdayTicks), [day, weekdayTicks]);
   const [weeks, setWeeks] = useState(1);
 
   // Result of the one-off read, tagged with the request it answers.
@@ -180,7 +183,7 @@ export function ShiftModal({
   }
 
   function toggleWeekday(wd: number) {
-    setWeekdays((prev) => (prev.includes(wd) ? prev.filter((d) => d !== wd) : [...prev, wd]));
+    setWeekdayTicks((prev) => ({ ...prev, [wd]: !weekdays.includes(wd) }));
   }
 
   async function run(action: () => Promise<void>, failText: string) {
@@ -319,7 +322,7 @@ export function ShiftModal({
               value={day}
               onChange={(e) => {
                 setDay(e.target.value);
-                if (e.target.value) setWeekdays((prev) => [...new Set([...prev, weekdayOf(e.target.value)])]);
+                if (e.target.value) setWeekdayTicks(ticksForNewDate);
               }}
               className={`${field} w-48`}
             />

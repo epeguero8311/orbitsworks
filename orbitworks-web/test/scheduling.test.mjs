@@ -10,6 +10,8 @@ const {
   formatShiftTime,
   nowInZone,
   repeatDays,
+  repeatWeekdays,
+  ticksForNewDate,
   scheduledMinutes,
   shiftWarnings,
   warningReadRange,
@@ -59,6 +61,22 @@ test("repeat: Mon/Wed/Fri for 2 weeks from Mon Nov 30 (answer 5 example)", () =>
   ]);
   // Starting mid-week: days before the date are skipped.
   assert.deepEqual(repeatDays("2026-12-02", [1, 3, 5], 1, MON), ["2026-12-02", "2026-12-04"]);
+});
+
+test("repeat weekdays: the date's weekday follows the date, hand-ticked days stay", () => {
+  // 2026-11-30 = Monday, 2026-12-03 = Thursday.
+  assert.deepEqual(repeatWeekdays("2026-11-30", {}), [1]);
+  // Date moved Monday -> Thursday: Monday is gone (the old bug kept it).
+  assert.deepEqual(repeatWeekdays("2026-12-03", ticksForNewDate({})), [4]);
+  assert.deepEqual(repeatDays("2026-12-03", repeatWeekdays("2026-12-03", {}), 2, MON), ["2026-12-03", "2026-12-10"]);
+  // Wednesday + Friday ticked by hand, then the date moves.
+  assert.deepEqual(repeatWeekdays("2026-11-30", { 3: true, 5: true }), [1, 3, 5]);
+  assert.deepEqual(repeatWeekdays("2026-12-03", ticksForNewDate({ 3: true, 5: true })), [3, 4, 5]);
+  // Through a cleared date (the input goes empty while typing).
+  assert.deepEqual(repeatWeekdays("", { 3: true }), [3]);
+  // Own weekday unticked by hand stays off until the date changes.
+  assert.deepEqual(repeatWeekdays("2026-11-30", { 1: false, 3: true }), [3]);
+  assert.deepEqual(repeatWeekdays("2026-12-07", ticksForNewDate({ 1: false, 3: true })), [1, 3]);
 });
 
 test("this and following: same group, on/after this day", () => {
