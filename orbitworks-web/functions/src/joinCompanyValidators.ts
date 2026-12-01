@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { NAME_MAX_LENGTH } from "./createEmployee";
+import { NAME_MAX_LENGTH } from "./lib/nameLimits";
 
 // ---- joinCompany input (Employee App QR sign-up) ----
 //

@@ -1,7 +1,8 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import * as admin from "firebase-admin";
 import { db } from "./shared";
-import { requireCreatorAuth, EMPLOYEE_ID_REGEX, NAME_MAX_LENGTH, clientTimeOrNow } from "./createEmployee";
+import { requireCreatorAuth, EMPLOYEE_ID_REGEX, clientTimeOrNow } from "./createEmployee";
+import { NAME_MAX_LENGTH } from "./lib/nameLimits";
 import { reservePinOrReplacement } from "./pins";
 import { DEVICE_ID_REGEX } from "./clockEvents";
 import {
