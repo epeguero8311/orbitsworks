@@ -184,6 +184,24 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     keywords: ["early", "clock out", "overview"],
   },
   {
+    id: "shift-late-alert",
+    label: "Late for a scheduled shift",
+    tab: "alerts",
+    keywords: ["late", "shift", "schedule", "clock in"],
+  },
+  {
+    id: "shift-no-show-alert",
+    label: "No-show for a scheduled shift",
+    tab: "alerts",
+    keywords: ["no show", "no clock-in", "shift", "schedule"],
+  },
+  {
+    id: "shift-left-early-alert",
+    label: "Left a scheduled shift early",
+    tab: "alerts",
+    keywords: ["early", "left", "shift", "schedule", "clock out"],
+  },
+  {
     id: "max-hours-warning",
     label: "Max hours warning",
     tab: "alerts",

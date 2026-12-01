@@ -65,6 +65,7 @@ export { setAdminAccess, setSiteAdmins, onJobSiteCreated, fillJobSiteCreator } f
 export { adminClockAction } from "./adminClockActions";
 export { getShiftData } from "./shiftReads";
 export { onShiftWritten } from "./shiftJobMatch";
+export { checkShiftNoShows } from "./shiftAlerts";
 
 export {
   generateTempClockLink,

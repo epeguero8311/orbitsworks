@@ -724,7 +724,13 @@ export type MobileAlertType =
   // pushed and shown in the mobile Alerts tab. One per punch.
   | "punchSyncedLate"
   | "punchSyncedVeryLate"
-  | "punchFlagged";
+  | "punchFlagged"
+  // Scheduling V1 Step 10 (functions/src/shiftAlerts.ts): scheduled shifts
+  // only, default OFF, pushed and shown in the mobile Alerts tab. One of each
+  // per shift, ever (id = the shift id).
+  | "shiftLate"
+  | "shiftNoShow"
+  | "shiftLeftEarly";
 
 export interface MobileAlert {
   id: string;

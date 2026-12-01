@@ -47,6 +47,39 @@ export function AlertsCard({
           />
         </div>
 
+        <div id="shift-late-alert" className="py-1">
+          <Toggle
+            label="Late for a scheduled shift"
+            description="Scheduled shifts only: clocked in later than Late after (Scheduling). Also sent to the supervisor app. Replaces the late clock-in alert for that punch."
+            checked={alerts.shiftLateAlert}
+            onChange={(v) => setAlerts((prev) => ({ ...prev, shiftLateAlert: v }))}
+          />
+        </div>
+
+        <div id="shift-no-show-alert" className="py-1">
+          <Toggle
+            label="No-show for a scheduled shift"
+            description="Scheduled shifts only: no clock-in by No clock-in after (Scheduling). Also sent to the supervisor app."
+            checked={alerts.shiftNoShowAlert}
+            onChange={(v) => setAlerts((prev) => ({ ...prev, shiftNoShowAlert: v }))}
+          />
+        </div>
+
+        <div id="shift-left-early-alert" className="py-1">
+          <Toggle
+            label="Left a scheduled shift early"
+            description="Scheduled shifts only: clocked out before the shift's end. Also sent to the supervisor app. Replaces the early clock-out alert for that punch."
+            checked={alerts.shiftLeftEarlyAlert}
+            onChange={(v) => setAlerts((prev) => ({ ...prev, shiftLeftEarlyAlert: v }))}
+          />
+          <ThresholdField
+            label="Alert when more than:"
+            suffix="minutes before the end"
+            value={alerts.shiftLeftEarlyMinutes}
+            onChange={(v) => setAlerts((prev) => ({ ...prev, shiftLeftEarlyMinutes: v }))}
+          />
+        </div>
+
         <div id="max-hours-warning" className="py-1">
           <Toggle
             label="Max hours warning"

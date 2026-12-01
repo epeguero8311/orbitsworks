@@ -47,6 +47,13 @@ export type Alerts = {
   // also controls the employee's own "Couldn't detect a face" message.
   faceMismatchAlert: boolean;
   faceNoFaceAlert: boolean;
+  // Scheduling V1 Step 10 - scheduled shifts only (functions/src/
+  // shiftAlerts.ts). Default OFF. Late uses attendanceRules.
+  // gracePeriodMinutes, No-show uses schedulingSettings.noClockInAfterMin.
+  shiftLateAlert: boolean;
+  shiftNoShowAlert: boolean;
+  shiftLeftEarlyAlert: boolean;
+  shiftLeftEarlyMinutes: number;
 };
 
 export type AppSettings = {
@@ -211,6 +218,10 @@ export const DEFAULT_ALERTS: Alerts = {
   leftJobSiteAlert: true,
   faceMismatchAlert: true,
   faceNoFaceAlert: true,
+  shiftLateAlert: false,
+  shiftNoShowAlert: false,
+  shiftLeftEarlyAlert: false,
+  shiftLeftEarlyMinutes: 15,
 };
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {

@@ -104,9 +104,16 @@ export const ALERT_TYPES = [
   "punchSyncedLate",
   "punchSyncedVeryLate",
   "punchFlagged",
+  // Scheduling V1 Step 10 - scheduled shifts only (shiftAlerts.ts). Overview,
+  // supervisor Alerts tab and push, behind their own toggles (default OFF).
+  // Keyed by shiftId alone: at most one of each per shift, ever.
+  "shiftLate",
+  "shiftNoShow",
+  "shiftLeftEarly",
 ] as const;
 
 export type AlertType = (typeof ALERT_TYPES)[number];
+export type ShiftAlertType = "shiftLate" | "shiftNoShow" | "shiftLeftEarly";
 
 export const ALERT_SEVERITY: Record<AlertType, "urgent" | "warning" | "info"> = {
   maxHours: "urgent",
@@ -146,6 +153,9 @@ export const ALERT_SEVERITY: Record<AlertType, "urgent" | "warning" | "info"> = 
   // Over 30 days late: pay may already be done.
   punchSyncedVeryLate: "urgent",
   punchFlagged: "warning",
+  shiftLate: "warning",
+  shiftNoShow: "warning",
+  shiftLeftEarly: "warning",
 };
 
 // The untrusted-input boundary for alert generation: validates every id
@@ -171,6 +181,8 @@ export const alertInputSchema = z.object({
   // Phase 8 - set only for leftJobSite (the SiteExit doc id, which keys
   // the alert). Optional so every other type stays as it was.
   siteExitId: z.string().min(1).nullable().optional(),
+  // Step 10 - set only for the shift alerts (the shift keys the alert).
+  shiftId: z.string().min(1).nullable().optional(),
   dateKey: z.string().min(1),
 });
 
@@ -309,7 +321,21 @@ const ALERT_ID_PREFIX: Record<AlertType, string> = {
   punchSyncedLate: "synclate",
   punchSyncedVeryLate: "syncverylate",
   punchFlagged: "punchflag",
+  // Only used by shiftAlertId below (no dateKey in the id).
+  shiftLate: "shiftlate",
+  shiftNoShow: "shiftnoshow",
+  shiftLeftEarly: "shiftleftearly",
 };
+
+// Step 10: no date in the id, so a shift moved to another day can't repeat
+// an alert it already had.
+export function shiftAlertId(alertType: ShiftAlertType, shiftId: string): string {
+  return `${ALERT_ID_PREFIX[alertType]}-${shiftId}`;
+}
+
+function isShiftAlertType(t: AlertType): t is ShiftAlertType {
+  return t === "shiftLate" || t === "shiftNoShow" || t === "shiftLeftEarly";
+}
 
 function buildAlertId(alertType: AlertType, subjectId: string, dateKey: string): string {
   return `${ALERT_ID_PREFIX[alertType]}-${subjectId}-${dateKey}`;
@@ -364,7 +390,14 @@ export async function createAlertIfNew(input: AlertInput, occurredAt: Timestamp)
         data.alertType === "overtime" && data.eventId && data.employeeId
         ? `${data.employeeId}-day`
         : data.employeeId ?? data.siteId ?? "company";
-  const alertId = buildAlertId(data.alertType, subjectId, data.dateKey);
+  if (isShiftAlertType(data.alertType) && !data.shiftId) {
+    console.warn("Skipping shift alert without a shift", { companyId: data.companyId, alertType: data.alertType });
+    return null;
+  }
+  const alertId =
+    isShiftAlertType(data.alertType) && data.shiftId
+      ? shiftAlertId(data.alertType, data.shiftId)
+      : buildAlertId(data.alertType, subjectId, data.dateKey);
   const ref = db.collection("companies").doc(data.companyId).collection("alerts").doc(alertId);
 
   const docData = {
@@ -388,7 +421,8 @@ export async function createAlertIfNew(input: AlertInput, occurredAt: Timestamp)
   return { id: alertId, ...data, severity: ALERT_SEVERITY[data.alertType], createdAt: occurredAt, occurredAt, readByDeviceIds: [] };
 }
 
-async function maybeCreateAndPush(input: AlertInput, occurredAt: Timestamp): Promise<void> {
+// Exported for shiftAlerts.ts (Step 10).
+export async function maybeCreateAndPush(input: AlertInput, occurredAt: Timestamp): Promise<void> {
   let alert: AlertDoc | null = null;
   try {
     alert = await createAlertIfNew(input, occurredAt);

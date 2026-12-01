@@ -13,6 +13,7 @@ import {
 import { MAPBOX_TOKEN, haversineMeters, reverseGeocode } from "./geocoding";
 import { classifyGeofence, geofenceForDetectedSite, geofenceForKeptSite, isSiteMismatch, loadDetectableSites, pickDetectedClockInSite, GeofenceStatus } from "./geofencing";
 import { checkLateClockIn, checkEarlyClockOut, checkOutsideGeofence, checkSiteMismatch, createAlertIfNew } from "./alerts";
+import { checkShiftPunch } from "./shiftAlerts";
 import { closeOpenSiteExits } from "./employeeSiteExits";
 import { APP_VERSION_REGEX } from "./appVersions";
 import { checkFaceMatch, REKOGNITION_ACCESS_KEY_ID, REKOGNITION_SECRET_ACCESS_KEY } from "./rekognition";
@@ -877,13 +878,22 @@ export const onClockEventCreated = onDocumentCreated(
     // never declines/flags/modifies the clock event itself. A failure
     // here is swallowed, not rethrown - a bad alert must never break
     // clock-in/out.
+    // Scheduling V1 Step 10: true = this punch belongs to a scheduled shift
+    // and its shift alert toggle is on, so the business-hours late / early
+    // alert is skipped (never two alerts for one punch). A failure = false.
+    let shiftAlertHandled = false;
     try {
-      await checkLateClockIn(companyId, event.params.eventId, data);
+      shiftAlertHandled = await checkShiftPunch(companyId, event.params.eventId, data);
+    } catch (err) {
+      console.warn("Shift alert failed", { eventId: event.params.eventId, companyId, error: String(err) });
+    }
+    try {
+      if (!shiftAlertHandled) await checkLateClockIn(companyId, event.params.eventId, data);
     } catch (err) {
       console.warn("Alert generation failed", { eventId: event.params.eventId, companyId, error: String(err) });
     }
     try {
-      await checkEarlyClockOut(companyId, event.params.eventId, data);
+      if (!shiftAlertHandled) await checkEarlyClockOut(companyId, event.params.eventId, data);
     } catch (err) {
       console.warn("Alert generation failed", { eventId: event.params.eventId, companyId, error: String(err) });
     }

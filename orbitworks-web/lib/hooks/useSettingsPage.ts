@@ -25,6 +25,7 @@ import {
 import { overtimeSettingsSchema } from "@/lib/validators/overtimeSettings";
 import { tipsEnabledSchema } from "@/lib/validators/shiftTip";
 import { schedulingValuesError } from "@/lib/validators/schedulingSettings";
+import { shiftAlertsError } from "@/lib/validators/shiftAlerts";
 import { computeDirtyTabs, type SettingsSnapshot } from "@/lib/settingsDirtyTabs";
 import {
   DEFAULT_SCHEDULING_SETTINGS,
@@ -199,6 +200,11 @@ export function useSettingsPage() {
     );
     if (schedulingError) {
       setError(schedulingError);
+      return;
+    }
+    const alertsError = shiftAlertsError(alerts);
+    if (alertsError) {
+      setError(alertsError);
       return;
     }
 
