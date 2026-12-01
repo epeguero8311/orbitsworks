@@ -51,6 +51,7 @@ try {
     git -C $Repo archive --format=tar -o $tar HEAD orbitworks-web
     if ($LASTEXITCODE -ne 0) { throw "git archive exit $LASTEXITCODE" }
     tar -xf $tar -C $Stage
+    if ($LASTEXITCODE -ne 0) { throw "tar exit $LASTEXITCODE" }
     Remove-Item $tar
   }
 
