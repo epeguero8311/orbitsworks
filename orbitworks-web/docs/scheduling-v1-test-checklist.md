@@ -150,3 +150,27 @@ Start: all three toggles OFF, the old Late / Early toggles as they are.
 
 - [ ] Delete the test shifts you added (Week view), and the test punches or leave them pending and note them.
 - [ ] Settings back to the values from section 0; shift alert toggles OFF; admins' Scheduling back as they were.
+
+## Automated run, Dec 1 2026 (dev, Crescent Krewe)
+
+Owner in the browser; admins A-D in the browser and through the client SDK (78 access checks). All test data deleted, settings back to the snapshot.
+
+| Area | Result |
+|---|---|
+| Permissions A-D (menu, schedule, gear, Settings, other sites, server refusals) | PASS |
+| Add, different job, split, overnight, repeat, this and following, just this | PASS, 1 UI bug (below) |
+| Week, Day, filters, search, Issues, colors, Copy last week (twice) | PASS |
+| PDFs (location, employee) | PASS |
+| Punch -> job: 60 min early yes, 61 no, two sites, no shift, pending edit / move follows, approved frozen, picked job kept, unapprove | PASS |
+| Reports, Overtime ON and OFF, payroll CSV | PASS |
+| Shift alerts: late, no-show, left early once each; late after no-show; none without a shift, on time, back-to-back or split; edit doesn't repeat; Ignore | PASS |
+| Settings: 241 refused, search, saved values | PASS, 1 bug (below) |
+| Cleanup counts | PASS |
+
+Failures (logged, not fixed):
+1. **Settings / Crew Access tabs stuck** when the page is opened or refreshed with `?tab=...` in the link. Opening the page without it works. Crew Access has the same bug and its tab code isn't in this branch. Waiting for Emilio's check on prod.
+2. **Repeat days:** changing the date in Add shift adds the new weekday but keeps the old one, so Mon 21 preselected Mon + Tue (`ShiftModal.tsx` line 322). "N shifts will be added" shows it before saving.
+
+Question: a clock-in 61 min early doesn't get the shift's job, but the Schedule shows that shift as done (the session covers it).
+
+Not tested live: real phones, supervisor app, kiosk, push, offline, punches from the apps, auto clock-out, the old and new alerts ON together, alerts with the toggles OFF, Late / No-show minutes other than 5 / 15, legacy / no-access / Full access admins, losing access with the form open, adjust time / employee / site on a pending row, every warning text, Excel exports, Site Costs, roster, 500+ shift copy, Permissions presets.

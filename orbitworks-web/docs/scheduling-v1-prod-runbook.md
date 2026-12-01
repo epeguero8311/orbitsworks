@@ -12,7 +12,7 @@ Start only after Emilio's "go prod". One command at a time. First FAILED or "sto
 | Window | **TO FILL: [NEW RELEASE WINDOW - from Emilio]**. Same order: indexes first (wait for READY), then rules, functions, website. |
 | Commits after `424a696` | docs only (checklist, this file) |
 | Smoke test company | **TO FILL: [TEST COMPANY NAME / ID - from Emilio]** |
-| Bourbon St | **TO FILL: [NAME / ID]**, admins to get Scheduling: **[NAMES]** - from Emilio |
+| Client | Crescent Krewe Hospitality Group (confirm the prod company id first: a demo company with the same name may exist on prod). The client owner turns on Scheduling for their admins after go-live (stage 10). |
 
 Release B is a separate stage (9). Skipping it leaves prod on Release A exactly; it can ship any later day.
 
@@ -41,7 +41,7 @@ Read-only commands here were run once against `orbitworks-dev-ew` on Dec 1 (same
 | 7 | Website | rollout SUCCEEDED, 100% | | |
 | 8 | Smoke test | all ticked | | |
 | 9 | Release B (shift alerts) | skip or OK | | |
-| 10 | Bourbon St setup | done | | |
+| 10 | Client setup (Crescent Krewe) | done | | |
 
 ## 1. Pre-checks, git and local (no prod)
 
@@ -104,13 +104,15 @@ Expected: a) `True`, write the ruleset id here: ____; b) 16 composite, all READY
 ## 3. Backup (before any change)
 
 ```powershell
-gcloud storage buckets describe gs://orbitworks-7ef59-backups --project $P --format="value(name,location)"
+gcloud storage buckets describe gs://orbitworks-7ef59-backups --project $P --format="value(name,location,uniform_bucket_level_access,public_access_prevention)"
+# ONLY if that says the bucket doesn't exist (404), create it (Emilio OK'd, Dec 1; location from step 2f: nam5 = US):
+# gcloud storage buckets create gs://orbitworks-7ef59-backups --project $P --location=US --uniform-bucket-level-access --public-access-prevention
 $ex="gs://orbitworks-7ef59-backups/pre-scheduling-$((Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmZ'))"; $ex
 gcloud firestore export $ex --project $P --async
 gcloud firestore operations list --project $P --format="csv[no-heading](name.basename(),metadata.'@type'.basename(),metadata.state,metadata.operationState,done)"
 gcloud storage ls $ex --project $P
 ```
-Expected: bucket exists; the list has the operation name the export printed, as `ExportDocumentsMetadata,,SUCCESSFUL,True` (repeat until so; other lines are index builds), and the path has files. Path: ____. **Stop if** the bucket is missing (notes from 11/26 say there was none; creating one is your decision) or the export is not SUCCESSFUL.
+Expected: bucket exists; the list has the operation name the export printed, as `ExportDocumentsMetadata,,SUCCESSFUL,True` (repeat until so; other lines are index builds), and the path has files. Path: ____. The create command was not run anywhere yet. **Stop if** step 2f's location is not nam5, describe fails with anything other than "not found", the create fails, or the export is not SUCCESSFUL.
 
 Restore: `gcloud firestore import <path> --project orbitworks-7ef59`. It overwrites documents with the same id and deletes nothing. Do NOT import to undo this release (real punches made since the export would be overwritten); it is only for lost or corrupted data, and only with a second OK.
 
@@ -262,10 +264,16 @@ const admin = require("firebase-admin"); admin.initializeApp({ projectId: proces
 ```
 Draft notice: "From [RELEASE DATE], when Overtime is off, the Payroll CSV pays a day at the rate of the job you approved it under, not the employee's default rate. If you approved days under another job, check your next export before paying. Nothing you already exported changes."
 
-## 10. Bourbon St setup
+## 10. Client setup (Crescent Krewe Hospitality Group)
 
-**TO FILL** from Emilio: company [NAME / ID], admins [NAMES].
-1. The **owner** (or a Full access admin) opens Employees > Permissions for each admin and turns **Scheduling** on. Legacy admins (never edited) don't have it until this is done. The admin then reloads, or signs out and in (new claim).
+We don't pick the admins: the client owner does, after go-live. The owner (and Full access admins) already have Scheduling.
+1. **How to turn on Scheduling (send this to the client owner):**
+   1. Sign in at orbitsworks.com as the owner.
+   2. Open **Employees** and click the admin's name.
+   3. Under Admin access, click **Permissions**.
+   4. Tick **Scheduling (add / edit shifts)** and click **Save**.
+   5. Ask the admin to sign out and back in. They now see Add shift on the Schedule page.
+   Everyone else with admin access sees the schedule read-only.
 2. Check with them: time zone, week start, Late after, No clock-in after, Overtime after, Day view opens at, Min rest, Max hours, business hours; job titles and rates; active job sites; who is assigned where.
 3. First schedule in 5 minutes: open Schedule > add one shift > click a cell for another person > repeat weekly > Copy last week next week > Download PDF > show Colors and Issues.
 
