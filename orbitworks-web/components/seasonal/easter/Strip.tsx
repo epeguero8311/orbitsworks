@@ -9,7 +9,7 @@ const EGG = "M6 3 C9.5 3 11.5 9 11.5 12.5 C11.5 16 9 18.5 6 18.5 C3 18.5 0.5 16 
 
 export function EasterStrip() {
   return (
-    <HolidayStrip label="holiday decorations">
+    <HolidayStrip label="holiday decorations" theme="easter">
       {() => (
         <HangingString
           spacing={36}
