@@ -103,3 +103,15 @@ Decided (Emilio, 2026-12-02): Diwali removed completely; Easter weekend = Good F
 - Lunar New Year table (day 1): 2027-02-06, 2028-01-26, 2029-02-13, 2030-02-03, 2031-01-23, 2032-02-11, 2033-01-31, 2034-02-19, 2035-02-08. CHECKED against multiple calendar sources (Emilio, 2026-12-01); the code matched, nothing changed.
 - Windows may overlap in the future; that's fine: Remote Config names one theme at a time.
 - The ids are proposals; they become the Remote Config seasonal_theme values.
+
+## Animations upgrade (Emilio, 2026-12-02)
+
+New rules (replace "CSS only, no timers"): ONE shared effects engine for all holidays (lib/seasonal/effects/engine.ts, the only frame loop) with one scheduler (scheduler.ts): random timing; stops completely while the tab is hidden; not mounted at all with prefers-reduced-motion (static strip only) or while the strip is switched off; loaded lazily (components/seasonal/HolidayEffects.tsx via next/dynamic, each holiday's effects in its own chunk, lib/seasonal/effects/registry.ts). Everything ignores clicks (canvases are pointer-events none) except the strip button; hidden in print and from screen readers.
+- Normal effects: subtle, always on, in the banner (falling things may go ~100px into the page and fade there).
+- Special effects: one at a time, every 20-40 s at random (counted while nothing special runs and the tab is visible), each 2-5 s.
+- Christmas has no canvas effects (unchanged).
+- Localhost preview: add &fx=now to a preview URL = first special right away, then every special in turn with a 1.5 s gap.
+
+Fireworks: adapted from animate-ui's FireworksBackground (lib/seasonal/effects/fireworks.ts). License: MIT + Commons Clause, Copyright (c) 2025 Elliot Sutton - use, modify and ship it as part of an application allowed (commercial too); NOT allowed: selling or redistributing the component itself in its original form. Notice kept in the file header and lib/seasonal/effects/fireworks.LICENSE.md (em dash written as "-" for ASCII only).
+
+Checked 2026-12-02 on localhost (Chrome, 180 Hz screen, New Year's with &fx=now so specials ran back to back): 10 s of frames = 1801 frames, median 5.6 ms, worst 6.1 ms, 0 frames over 1.5x the median (no dropped frames). Hidden tab (visibilitychange): 0 engine frames in 5 s, back to full rate when visible. Lunar lanterns: canvas pointer-events none, clicks reach the page under them.
