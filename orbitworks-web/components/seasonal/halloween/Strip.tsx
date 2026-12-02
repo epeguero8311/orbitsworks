@@ -17,7 +17,7 @@ const BAT =
 export function HalloweenStrip() {
   const bats = Array.from({ length: stripCount(SPACING) }, (_, i) => i).filter((i) => i % 3 === 1);
   return (
-    <HolidayStrip label="holiday lights">
+    <HolidayStrip label="holiday lights" theme="halloween">
       {() => (
         <>
           <HangingString
