@@ -56,6 +56,10 @@ Scope: ONLY the web admin dashboard (app/dashboard layout). Nothing on login/sig
 
 The toggle lives in the existing General tab, in a new section at the bottom called "Extras" (ExtrasCard). Extras is for future optional add-ons (not only UI), built as a normal section more toggles can be added to. One toggle for now: "Holiday UI" with a one-line helper text. It uses General's save, unsaved dot and the settings search. Spec item 1 and decision 6 ("Settings permission changes the toggle") are unchanged. Steps 3, 4 and 5 run back to back, a commit after each (no push), stopping when the decorations are ready to look at on localhost.
 
+## Done on dev
+
+- 2026-12-02 (UTC): Remote Config published on orbitworks-dev-ew, template version 1: seasonal_enabled=true (BOOLEAN), seasonal_theme="christmas" (STRING), via the REST API. The only Firebase change before step 6.
+
 ## Build steps
 
 1. Theme types, registry (date windows) and show/hide decision, with tests. Nothing visible.
