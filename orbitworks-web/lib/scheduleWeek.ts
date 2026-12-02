@@ -77,68 +77,133 @@ export function otherJobLabel(
 
 // ---- rows ----
 
+// 12/02 multi-select: inside one filter = OR, across filters = AND, an
+// empty list = no filter. Statuses use the legend's keys (+ "worked" for
+// the dashed worked-with-no-shift item).
+export type StatusFilterKey = "scheduled" | "working" | "late" | "noClockIn" | "notCompleted" | "done" | "worked" | "deleted";
+export const STATUS_FILTER_KEYS: StatusFilterKey[] = [
+  "scheduled",
+  "working",
+  "late",
+  "noClockIn",
+  "notCompleted",
+  "done",
+  "worked",
+  "deleted",
+];
+
 export type RowFilters = {
-  siteId: string | null; // null = All job sites
-  group: string | null; // role filter = a group name (title or "Other")
+  siteIds: string[]; // [] = All job sites
+  groups: string[]; // role filter = group names (title or "Other"); [] = all
+  statuses: StatusFilterKey[]; // [] = every status
   search: string;
   onlyWithShifts: boolean;
-  onlyEmployeeId: string | null; // "Show only {person}"
+  onlyEmployeeIds: string[]; // "Show only {people}" (row / column clicks); [] = everyone
 };
 
-export const EMPTY_ROW_FILTERS: RowFilters = { siteId: null, group: null, search: "", onlyWithShifts: false, onlyEmployeeId: null };
+export const EMPTY_ROW_FILTERS: RowFilters = {
+  siteIds: [],
+  groups: [],
+  statuses: [],
+  search: "",
+  onlyWithShifts: false,
+  onlyEmployeeIds: [],
+};
 
-// The Filters panel (Job site, Role, "Only people with shifts"). The last one
-// has no effect in Day view: not counted there, and Clear filters keeps it.
-// Search and "Show only {person}" have their own controls.
+// Add or remove one value of a multi-select.
+export function toggleValue<T>(list: readonly T[], v: T): T[] {
+  return list.includes(v) ? list.filter((x) => x !== v) : [...list, v];
+}
+
+// A shift / worked item passes the Job site AND Status filters (each: any
+// of its picked values). statusKey: its status (null = not known yet or
+// not shown, e.g. another site's shift for a site-limited admin).
+export function itemMatches(
+  item: { siteId: string | null },
+  filters: Pick<RowFilters, "siteIds" | "statuses">,
+  statusKey?: StatusFilterKey | null
+): boolean {
+  if (filters.siteIds.length > 0 && !(item.siteId && filters.siteIds.includes(item.siteId))) return false;
+  if (filters.statuses.length > 0 && !(statusKey && filters.statuses.includes(statusKey))) return false;
+  return true;
+}
+
+export function hasItemFilter(f: Pick<RowFilters, "siteIds" | "statuses">): boolean {
+  return f.siteIds.length > 0 || f.statuses.length > 0;
+}
+
+// The Filters panel (Job site, Role, Status, "Only people with shifts"):
+// one per picked value. The last one has no effect in Day view: not
+// counted there, and Clear filters keeps it. Search and "Show only
+// {people}" have their own controls.
 export function activeFilterCount(f: RowFilters, view: "week" | "day"): number {
-  return (f.siteId ? 1 : 0) + (f.group ? 1 : 0) + (f.onlyWithShifts && view === "week" ? 1 : 0);
+  return f.siteIds.length + f.groups.length + f.statuses.length + (f.onlyWithShifts && view === "week" ? 1 : 0);
 }
 
 export function clearPanelFilters(f: RowFilters, view: "week" | "day"): RowFilters {
-  return { ...f, siteId: null, group: null, onlyWithShifts: view === "week" ? false : f.onlyWithShifts };
+  return { ...f, siteIds: [], groups: [], statuses: [], onlyWithShifts: view === "week" ? false : f.onlyWithShifts };
 }
 
-// Job site options, A-Z: active sites, plus the filtered one if it went inactive.
-export function siteFilterOptions<S extends { id: string; name: string; active: boolean }>(sites: S[], siteId: string | null): S[] {
-  return sites.filter((s) => s.active || s.id === siteId).sort((a, b) => a.name.localeCompare(b.name));
+// The chips' "Clear all": the panel filters + Show only (search keeps its box).
+export function clearAllFilters(f: RowFilters, view: "week" | "day"): RowFilters {
+  return { ...clearPanelFilters(f, view), onlyEmployeeIds: [] };
+}
+
+// Job site options, A-Z: active sites, plus filtered ones that went inactive.
+export function siteFilterOptions<S extends { id: string; name: string; active: boolean }>(sites: S[], siteIds: string[]): S[] {
+  return sites.filter((s) => s.active || siteIds.includes(s.id)).sort((a, b) => a.name.localeCompare(b.name));
 }
 
 // Who gets a row this week. Base: active employees + anyone with a shift
-// this week. Site filter: assigned to that site or with a shift there.
-// Then role, search (name or title) and "Only people with shifts" (at the
-// filtered site when one is on). "Show only {person}" overrides the rest.
-export function visibleEmployees<E extends WeekEmployee>(
+// this week. Status filter: someone with a shift (or worked item) matching
+// it (and the Job site filter). Job site filter alone: a shift there, or
+// assigned to one of the sites. Then role, search (name or title) and
+// "Only people with shifts" (matching ones when a site / status filter is
+// on). "Show only {people}" overrides the rest.
+export function visibleEmployees<E extends WeekEmployee, I extends Pick<WeekShift, "employeeId" | "siteId">>(
   employees: E[],
-  weekShifts: Pick<WeekShift, "employeeId" | "siteId">[], // shifts (+ Step 5: worked-no-shift sessions)
+  weekShifts: I[], // shifts (+ Step 5: worked-no-shift sessions)
   filters: RowFilters,
-  titleOf: (e: E) => string | null
+  titleOf: (e: E) => string | null,
+  statusOf: (item: I) => StatusFilterKey | null = () => null
 ): E[] {
-  if (filters.onlyEmployeeId) return employees.filter((e) => e.id === filters.onlyEmployeeId);
+  if (filters.onlyEmployeeIds.length > 0) return employees.filter((e) => filters.onlyEmployeeIds.includes(e.id));
   const anyShift = new Set<string>();
-  const siteShift = new Set<string>();
+  const matching = new Set<string>();
+  const itemFilter = hasItemFilter(filters);
   for (const s of weekShifts) {
     anyShift.add(s.employeeId);
-    if (filters.siteId && s.siteId === filters.siteId) siteShift.add(s.employeeId);
+    if (itemFilter && itemMatches(s, filters, filters.statuses.length ? statusOf(s) : null)) matching.add(s.employeeId);
   }
   const q = filters.search.trim().toLowerCase();
   return employees.filter((e) => {
     if (!e.active && !anyShift.has(e.id)) return false;
-    if (filters.siteId && !e.assignedSiteIds.includes(filters.siteId) && !siteShift.has(e.id)) return false;
+    if (filters.statuses.length > 0) {
+      if (!matching.has(e.id)) return false;
+    } else if (filters.siteIds.length > 0) {
+      if (!e.assignedSiteIds.some((id) => filters.siteIds.includes(id)) && !matching.has(e.id)) return false;
+    }
     const title = titleOf(e);
-    if (filters.group && groupOf(title) !== filters.group) return false;
+    if (filters.groups.length > 0 && !filters.groups.includes(groupOf(title))) return false;
     if (q && !`${e.name} ${title ?? ""}`.toLowerCase().includes(q)) return false;
-    if (filters.onlyWithShifts && !(filters.siteId ? siteShift : anyShift).has(e.id)) return false;
+    if (filters.onlyWithShifts && !(itemFilter ? matching : anyShift).has(e.id)) return false;
     return true;
   });
 }
 
-// Day header count: shifts that day of the shown rows, only at the
-// filtered site when a site filter is on (faded ones don't count).
-export function dayShiftCounts(days: string[], shifts: WeekShift[], rowIds: Set<string>, siteId: string | null): Record<string, number> {
+// Day header count: shifts that day of the shown rows, only the ones
+// matching the Job site / Status filters (faded ones don't count).
+export function dayShiftCounts<S extends WeekShift>(
+  days: string[],
+  shifts: S[],
+  rowIds: Set<string>,
+  filters: Pick<RowFilters, "siteIds" | "statuses">,
+  statusOf: (s: S) => StatusFilterKey | null = () => null
+): Record<string, number> {
   const out: Record<string, number> = Object.fromEntries(days.map((d) => [d, 0]));
   for (const s of shifts) {
     if (!(s.day in out) || !rowIds.has(s.employeeId)) continue;
-    if (siteId && s.siteId !== siteId) continue;
+    if (!itemMatches(s, filters, filters.statuses.length ? statusOf(s) : null)) continue;
     out[s.day]++;
   }
   return out;
@@ -237,7 +302,7 @@ const dupKey = (s: Pick<WeekShift, "employeeId" | "siteId" | "day" | "start" | "
 export function planCopyLastWeek(args: {
   weekStart: string; // shown week's first day
   shifts: WeekShift[]; // anything loaded; filtered to the two weeks here
-  siteId: string | null;
+  siteIds: string[]; // the Job site filter ([] = all sites)
   today: string;
   isActiveEmployee: (id: string) => boolean;
   isActiveSite: (id: string) => boolean;
@@ -247,7 +312,7 @@ export function planCopyLastWeek(args: {
   const weekEnd = addDays(args.weekStart, 6);
   const existing = new Set(args.shifts.filter((s) => s.day >= args.weekStart && s.day <= weekEnd).map(dupKey));
   const sources = args.shifts
-    .filter((s) => s.day >= prevStart && s.day <= prevEnd && (!args.siteId || s.siteId === args.siteId))
+    .filter((s) => s.day >= prevStart && s.day <= prevEnd && (args.siteIds.length === 0 || args.siteIds.includes(s.siteId)))
     .sort((a, b) => (a.day === b.day ? a.start - b.start : a.day < b.day ? -1 : 1));
   const plan: CopyPlan = { toCopy: [], already: 0, inactive: 0, past: 0, skipped: 0 };
   for (const s of sources) {

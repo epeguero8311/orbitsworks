@@ -3,7 +3,8 @@
 // side-by-side lanes, click position -> minutes. No React, no Firebase, so
 // test/scheduling.test.mjs runs it under plain Node.
 import { addDays, scheduledMinutes, weekdayOf } from "@/lib/scheduling";
-import { groupOf, type RowFilters, type WeekEmployee, type WeekShift } from "@/lib/scheduleWeek";
+import { groupOf, hasItemFilter, itemMatches, type RowFilters, type StatusFilterKey, type WeekEmployee, type WeekShift } from "@/lib/scheduleWeek";
+import { isDeletedShift } from "@/lib/scheduleStatus";
 
 const DAY_MIN = 1440;
 
@@ -107,9 +108,9 @@ export type DayColumn<E, S> = {
 };
 
 // One column per person scheduled that day (a shift starting that day, or
-// an overnight one from the night before). Site filter: a shift that day
-// at that site. Then role + search (name or title), same as week view;
-// "Show only {person}" overrides them. "Only people with shifts" has no
+// an overnight one from the night before). Job site / Status filters: a
+// shift (or worked item) that day matching them. Then role + search (name
+// or title), same as week view; "Show only {people}" overrides them. "Only people with shifts" has no
 // effect here. Order: first start, then name; last-night-only people go
 // last, by name. `keepIds`: people who keep their column even with nothing
 // left that day (their last shift was just deleted, so it can be added
@@ -120,7 +121,8 @@ export function dayColumns<E extends WeekEmployee, S extends WeekShift>(
   day: string,
   filters: RowFilters,
   titleOf: (e: E) => string | null,
-  keepIds?: ReadonlySet<string>
+  keepIds?: ReadonlySet<string>,
+  statusOf: (s: S) => StatusFilterKey | null = () => null
 ): DayColumn<E, S>[] {
   const byEmp = new Map<string, S[]>();
   for (const s of shifts) {
@@ -133,12 +135,14 @@ export function dayColumns<E extends WeekEmployee, S extends WeekShift>(
     const segments = daySegments(byEmp.get(e.id) ?? [], day);
     const kept = !!keepIds?.has(e.id);
     if (segments.length === 0 && !kept) continue;
-    if (filters.onlyEmployeeId) {
-      if (e.id !== filters.onlyEmployeeId) continue;
+    if (filters.onlyEmployeeIds.length > 0) {
+      if (!filters.onlyEmployeeIds.includes(e.id)) continue;
     } else {
-      if (filters.siteId && !kept && !segments.some((g) => g.shift.siteId === filters.siteId)) continue;
+      if (hasItemFilter(filters) && !kept && !segments.some((g) => itemMatches(g.shift, filters, filters.statuses.length ? statusOf(g.shift) : null))) {
+        continue;
+      }
       const title = titleOf(e);
-      if (filters.group && groupOf(title) !== filters.group) continue;
+      if (filters.groups.length > 0 && !filters.groups.includes(groupOf(title))) continue;
       if (q && !`${e.name} ${title ?? ""}`.toLowerCase().includes(q)) continue;
     }
     const starting = segments.filter((g) => !g.cont);
@@ -149,7 +153,8 @@ export function dayColumns<E extends WeekEmployee, S extends WeekShift>(
       firstStart: starting.length ? Math.min(...starting.map((g) => g.top)) : null,
       // Worked-with-no-shift items (Step 5) place like shifts but add no
       // scheduled hours.
-      minutes: scheduledMinutes(starting.map((g) => g.shift).filter((s) => !("worked" in s))),
+      // Soft-deleted shifts show but add nothing either.
+      minutes: scheduledMinutes(starting.map((g) => g.shift).filter((s) => !("worked" in s) && !isDeletedShift(s))),
     });
   }
   return cols.sort((a, b) => {

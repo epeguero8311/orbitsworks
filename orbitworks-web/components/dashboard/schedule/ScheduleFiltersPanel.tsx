@@ -1,28 +1,37 @@
 "use client";
 
 import type { JobSite } from "@/lib/types";
+import type { StatusFilterKey } from "@/lib/scheduleWeek";
+import { MultiSelectFilter } from "./MultiSelectFilter";
+import { STATUS_FILTER_OPTIONS } from "./statusFilterOptions";
 
-// Schedule -> Filters: Job site + Role (main job title group) + "Only people with
-// shifts" (week view only - hidden in Day view, where everyone shown is
-// scheduled). Same look as the Employees / Timesheet Approvals filter panels.
+// Schedule -> Filters: Job site + Role (main job title group) + Status
+// (legend colors) - each a multi-select (12/02: inside one = OR, across =
+// AND, nothing picked = all) - + "Only people with shifts" (week view only
+// - hidden in Day view, where everyone shown is scheduled). Same look as
+// the Employees / Timesheet Approvals filter panels.
 export function ScheduleFiltersPanel({
   sites,
-  siteId,
-  onSiteChange,
+  siteIds,
+  onSitesChange,
   groups,
-  group,
-  onGroupChange,
+  selectedGroups,
+  onGroupsChange,
+  statuses,
+  onStatusesChange,
   onlyWithShifts,
   onOnlyWithShiftsChange,
   showOnlyWithShifts,
   onClear,
 }: {
   sites: JobSite[]; // the options (siteFilterOptions)
-  siteId: string | null;
-  onSiteChange: (id: string | null) => void;
+  siteIds: string[];
+  onSitesChange: (ids: string[]) => void;
   groups: string[];
-  group: string | null;
-  onGroupChange: (g: string | null) => void;
+  selectedGroups: string[];
+  onGroupsChange: (g: string[]) => void;
+  statuses: StatusFilterKey[];
+  onStatusesChange: (s: StatusFilterKey[]) => void;
   onlyWithShifts: boolean;
   onOnlyWithShiftsChange: (v: boolean) => void;
   showOnlyWithShifts: boolean;
@@ -31,36 +40,27 @@ export function ScheduleFiltersPanel({
   return (
     <div className="rounded-xl border border-gray-200 bg-gray-50 px-6 py-3">
       <div className="flex flex-wrap items-end gap-6">
-        <label className="block w-56">
-          <span className="mb-1 block text-xs font-medium text-gray-600">Job site</span>
-          <select
-            value={siteId ?? ""}
-            onChange={(e) => onSiteChange(e.target.value || null)}
-            className="w-full rounded-md border border-gray-200 bg-white px-2 py-1.5 text-sm text-gray-950 focus:border-accent focus:outline-none"
-          >
-            <option value="">All job sites</option>
-            {sites.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="block w-56">
-          <span className="mb-1 block text-xs font-medium text-gray-600">Role</span>
-          <select
-            value={group ?? ""}
-            onChange={(e) => onGroupChange(e.target.value || null)}
-            className="w-full rounded-md border border-gray-200 bg-white px-2 py-1.5 text-sm text-gray-950 focus:border-accent focus:outline-none"
-          >
-            <option value="">All roles</option>
-            {groups.map((g) => (
-              <option key={g} value={g}>
-                {g}
-              </option>
-            ))}
-          </select>
-        </label>
+        <MultiSelectFilter
+          label="Job site"
+          allLabel="All job sites"
+          options={sites.map((s) => ({ value: s.id, label: s.name }))}
+          selected={siteIds}
+          onChange={onSitesChange}
+        />
+        <MultiSelectFilter
+          label="Role"
+          allLabel="All roles"
+          options={groups.map((g) => ({ value: g, label: g }))}
+          selected={selectedGroups}
+          onChange={onGroupsChange}
+        />
+        <MultiSelectFilter
+          label="Status"
+          allLabel="All statuses"
+          options={STATUS_FILTER_OPTIONS.map((o) => ({ value: o.key, label: o.label, swatch: o.swatch }))}
+          selected={statuses}
+          onChange={(next) => onStatusesChange(next as StatusFilterKey[])}
+        />
         {showOnlyWithShifts && (
           <label className="flex items-center gap-2 pb-1.5 text-sm text-gray-950">
             <input
