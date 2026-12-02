@@ -61,3 +61,12 @@ export function seasonalPreviewLabel(preview: SeasonalPreview, companyEnabled: b
   const base = `Preview: ${name} on ${preview.dateKey}`;
   return status === "shown" ? base : `${base} - not shown (${NOT_SHOWN[status]})`;
 }
+
+// Localhost preview only: &fx=now starts a special effect right away, then
+// every special in turn with a short gap (lib/seasonal/effects/scheduler.ts),
+// so nobody waits 20-40 s. Needs ?holiday=... too.
+export function previewForcesFx(search: string, nodeEnv: string | undefined): boolean {
+  if (nodeEnv !== "development") return false;
+  const params = new URLSearchParams(search);
+  return params.has("holiday") && params.get("fx") === "now";
+}
