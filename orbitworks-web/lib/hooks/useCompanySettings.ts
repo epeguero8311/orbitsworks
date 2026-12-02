@@ -114,6 +114,9 @@ export type CompanySettings = {
   // Scheduling V1 Step 7: No clock-in after, Day view opens at, Min rest,
   // Max hours in a day (missing / bad = defaults).
   schedulingSettings: SchedulingSettings;
+  // Holiday UI: Settings > Appearance toggle, top-level company field,
+  // default OFF (docs/holiday-ui-plan.md).
+  holidayUiEnabled: boolean;
 };
 
 // Overtime (Task 1), Settings > Export Settings. Stored top-level on the
@@ -273,6 +276,7 @@ const DEFAULT_SETTINGS: CompanySettings = {
   approvalsColumns: null,
   tipsEnabled: false,
   schedulingSettings: DEFAULT_SCHEDULING_SETTINGS,
+  holidayUiEnabled: false,
 };
 
 export function useCompanySettings() {
@@ -340,6 +344,7 @@ export function useCompanySettings() {
         approvalsColumns: readSavedApprovalsColumns(data.approvalsColumns),
         tipsEnabled: data.tipsEnabled === true,
         schedulingSettings: resolveSchedulingSettings(data.schedulingSettings),
+        holidayUiEnabled: data.holidayUiEnabled === true,
       });
       setLoading(false);
     });

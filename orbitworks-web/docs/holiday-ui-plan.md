@@ -47,7 +47,7 @@ Then propose: the data field name, the theme registry structure (so new holidays
 6. All dashboard users see the decorations, incl. "No access yet" admins. Settings permission changes the toggle.
 7. The field goes in CompanySettings (lib/hooks/useCompanySettings.ts), new theme types in lib/types.ts, no converter.
 8. Ships after Scheduling. Stay on holiday-ui.
-9. Dev: deploy rules + publish the 2 Remote Config values to orbitworks-dev-ew at their steps. Dev website not touched until after 2026-12-07. Never prod.
+9. No deploys during the build: localhost only. Rules are written and tested locally (emulator); the dev rules deploy is batched into step 6. One exception: step 4 publishes the 2 Remote Config values to orbitworks-dev-ew once (seasonal_enabled=true, seasonal_theme="christmas"), the only Firebase change before step 6. Dev website not touched until after 2026-12-07. Never prod.
 10. Commit the spec now, then after each step Emilio OKs. No push.
 
 Scope: ONLY the web admin dashboard (app/dashboard layout). Nothing on login/signup/join pages, the employee app, supervisor app, kiosk, emails, PDFs or Excel exports. No functions changes.
@@ -55,8 +55,8 @@ Scope: ONLY the web admin dashboard (app/dashboard layout). Nothing on login/sig
 ## Build steps
 
 1. Theme types, registry (date windows) and show/hide decision, with tests. Nothing visible.
-2. holidayUiEnabled: zod validator, rules bool check + rules tests, CompanySettings field + default. Dev rules deploy.
+2. holidayUiEnabled: zod validator, rules bool check + rules tests (emulator only, no deploy), CompanySettings field + default.
 3. Settings -> Appearance tab: card, toggle, save, unsaved dot, search entry.
-4. Remote Config client + useSeasonalTheme hook, with tests. Publish the 2 values on dev.
+4. Remote Config client + useSeasonalTheme hook, with tests. Publish the 2 values on dev once.
 5. Christmas decorations A + B, mounted in the dashboard layout. Localhost review before the commit.
-6. Final check: mobile, collapsed sidebar, no logo, past-due banner, reduced motion, print, toggle OFF, failed fetch; tsc, lint, all tests; prod checklist.
+6. Final check: mobile, collapsed sidebar, no logo, past-due banner, reduced motion, print, toggle OFF, failed fetch; tsc, lint, all tests; dev rules deploy; prod checklist.
