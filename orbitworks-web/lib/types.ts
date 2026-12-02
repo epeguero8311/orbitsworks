@@ -1447,7 +1447,7 @@ export interface ExportSettings {
 
 // ---- Holiday UI (docs/holiday-ui-plan.md) ----
 
-export type SeasonalThemeId = "christmas" | "new-year" | "lunar-new-year" | "valentines" | "st-patricks" | "easter" | "cinco-de-mayo";
+export type SeasonalThemeId = "christmas" | "new-year" | "lunar-new-year" | "valentines" | "st-patricks" | "easter" | "cinco-de-mayo" | "independence-day";
 
 // First and last day shown, both included, "YYYY-MM-DD".
 export interface SeasonalWindow {
