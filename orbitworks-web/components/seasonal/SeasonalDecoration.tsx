@@ -1,0 +1,24 @@
+"use client";
+
+import type { ComponentType } from "react";
+import type { SeasonalThemeId } from "@/lib/types";
+import { ChristmasLights } from "@/components/seasonal/christmas/ChristmasLights";
+import { SantaHat } from "@/components/seasonal/christmas/SantaHat";
+
+// Holiday UI: each theme fills the dashboard's decoration slots. A new
+// holiday = a lib/seasonal/themes.ts entry + one line here (a slot left out
+// stays empty). The layout only ever renders <SeasonalDecoration>.
+//   belowTopBar: its own row right under the top bar (takes space only
+//                while showing)
+//   brand:       on the sidebar's Orbit icon (its wrapper is the positioned
+//                parent)
+export type SeasonalSlot = "belowTopBar" | "brand";
+
+const DECORATIONS: Record<SeasonalThemeId, Partial<Record<SeasonalSlot, ComponentType>>> = {
+  christmas: { belowTopBar: ChristmasLights, brand: SantaHat },
+};
+
+export function SeasonalDecoration({ theme, slot }: { theme: SeasonalThemeId | null; slot: SeasonalSlot }) {
+  const Decoration = theme ? DECORATIONS[theme]?.[slot] : undefined;
+  return Decoration ? <Decoration /> : null;
+}
