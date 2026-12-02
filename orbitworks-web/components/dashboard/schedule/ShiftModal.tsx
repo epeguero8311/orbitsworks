@@ -408,7 +408,7 @@ export function ShiftModal({
           )}
 
           {isEdit && clockInText && (
-            <p className={`w-fit rounded-md border px-2 py-1 text-xs text-gray-950 ${statusChip(clockInStatus)}`}>{clockInText}</p>
+            <p className={`w-fit rounded-md border px-2 py-1 text-xs ${statusChip(clockInStatus)}`}>{clockInText}</p>
           )}
 
           <ShiftWarningsList warnings={warnings} checking={checking} />

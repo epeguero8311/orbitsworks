@@ -2,11 +2,20 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Info } from "lucide-react";
+import { formatDurationMin } from "@/lib/durationText";
 import { STATUS_CHIP, WORKED_CHIP } from "./shiftColors";
 
 // Toolbar "Colors" info icon: a small popover with the status legend (no
 // legend row - plan). Same open/close behavior as the "..." menu.
-export function ScheduleColorsInfo({ graceMin, noClockInMin }: { graceMin: number; noClockInMin: number }) {
+export function ScheduleColorsInfo({
+  graceMin,
+  noClockInMin,
+  earlyOutMin,
+}: {
+  graceMin: number;
+  noClockInMin: number;
+  earlyOutMin: number;
+}) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -27,10 +36,12 @@ export function ScheduleColorsInfo({ graceMin, noClockInMin }: { graceMin: numbe
   const rows: { cls: string; label: string; hint: string }[] = [
     { cls: STATUS_CHIP.scheduled, label: "Scheduled", hint: "Not started yet" },
     { cls: STATUS_CHIP.working, label: "Working now", hint: "Clocked in" },
-    { cls: STATUS_CHIP.late, label: "Late", hint: `Clocked in over ${graceMin} min after the start` },
-    { cls: STATUS_CHIP.noClockIn, label: "No clock-in", hint: `None ${noClockInMin} min after the start` },
     { cls: STATUS_CHIP.done, label: "Done", hint: "Worked and clocked out" },
+    { cls: STATUS_CHIP.late, label: "Late", hint: `Clocked in over ${formatDurationMin(graceMin)} after the start` },
+    { cls: STATUS_CHIP.noClockIn, label: "No clock-in", hint: `None ${formatDurationMin(noClockInMin)} after the start` },
+    { cls: STATUS_CHIP.notCompleted, label: "Not completed", hint: `Clocked out over ${formatDurationMin(earlyOutMin)} before the end` },
     { cls: WORKED_CHIP, label: "Worked, no shift", hint: "A clock-in that matches no shift" },
+    { cls: STATUS_CHIP.deleted, label: "Deleted", hint: "Shift was removed" },
   ];
 
   return (
@@ -56,7 +67,9 @@ export function ScheduleColorsInfo({ graceMin, noClockInMin }: { graceMin: numbe
             ))}
           </ul>
           <p className="mt-3 border-t border-gray-100 pt-2 text-xs text-gray-500">
-            Late with a pulsing dot = still working. Punches match a shift from 60 min before its start to its end.
+            Solid = good, striped = needs a look. Late with a pulsing dot = still working. Late and left early shows
+            Not completed. A punch matches that day&apos;s shift however early, up to its end. Deleted shifts stay on the
+            grid but don&apos;t count in hours or Issues.
           </p>
         </div>
       )}

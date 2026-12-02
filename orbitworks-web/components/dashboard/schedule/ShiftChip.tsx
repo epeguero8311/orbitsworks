@@ -4,7 +4,7 @@ import { BREAK_LABELS } from "@/lib/scheduling";
 import { formatCompactRange } from "@/lib/scheduleWeek";
 import { statusLabel, type ShiftStatus } from "@/lib/scheduleStatus";
 import type { Shift } from "@/lib/types";
-import { FADED_CHIP, LATE_DOT, WORKED_CHIP, statusChip } from "./shiftColors";
+import { FADED_CHIP, LATE_DOT, WORKED_CHIP, statusChip, statusSub } from "./shiftColors";
 
 // The small pulsing dot of a late shift that is still being worked.
 function PulseDot() {
@@ -19,17 +19,19 @@ function PulseDot() {
 // One shift in a week cell or a Day view block. Faded = at another site
 // than the Job site filter. `fill` = fills a positioned Day view block
 // (text clipped). `timeSuffix` replaces the week view's " (+1)" (Day view:
-// "(cont.)" / "(ends next day)").
+// "(cont.)" / "(ends next day)"). A deleted shift is always read-only;
+// `deletedLabel` ("Deleted by Sam · Dec 2, 3:15 PM") goes in its tooltip.
 export function ShiftChip({
   shift,
   nameLabel,
   siteLabel,
   jobLabel,
   faded,
-  onClick,
+  onClick: onClickProp,
   status,
   fill = false,
   timeSuffix,
+  deletedLabel,
 }: {
   shift: Shift;
   nameLabel: string | null; // short name when the employee column is hidden
@@ -40,7 +42,10 @@ export function ShiftChip({
   status?: ShiftStatus;
   fill?: boolean;
   timeSuffix?: string;
+  deletedLabel?: string;
 }) {
+  const deleted = status?.kind === "deleted";
+  const onClick = deleted ? null : onClickProp;
   const time = formatCompactRange(shift);
   const sub = [
     shift.breakMin ? `${BREAK_LABELS[shift.breakMin]} break` : "",
@@ -48,17 +53,18 @@ export function ShiftChip({
     siteLabel ?? "",
   ].filter(Boolean);
   const suffix = timeSuffix !== undefined ? (timeSuffix ? ` ${timeSuffix}` : "") : shift.end > 1440 ? " (+1)" : "";
-  const title = [nameLabel, `${time}${suffix}`, ...sub, status ? statusLabel(status) : ""].filter(Boolean).join(" · ");
+  const title = [nameLabel, `${time}${suffix}`, ...sub, deleted && deletedLabel ? deletedLabel : status ? statusLabel(status) : ""].filter(Boolean).join(" · ");
+  const subCls = statusSub(status?.kind);
   const body = (
     <>
-      <span className="block truncate font-medium text-gray-950">
+      <span className={`block truncate font-medium ${deleted ? "line-through" : ""}`}>
         {nameLabel ? `${nameLabel} · ` : ""}
         {time}
         {suffix}
         {status?.kind === "late" && status.working && <PulseDot />}
       </span>
       {sub.map((line) => (
-        <span key={line} className="block truncate text-gray-600">
+        <span key={line} className={`block truncate ${subCls}`}>
           {line}
         </span>
       ))}

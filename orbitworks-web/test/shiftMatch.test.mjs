@@ -52,6 +52,82 @@ const CASES = [
     const r = m.matchShifts([SE("x", T0 - 5 * H, T0 - 2 * H)], [S("s1", T0, T0 + H)]);
     return [r.byShift.size, r.unmatchedSessionIds];
   }, [0, ["x"]]],
+  ["Dec 2 fix: an open session never covers a shift that hasn't started (nowMs); a started one still is", (m) => {
+    const sessions = [SE("open", T0 - 2 * 24 * H, null)];
+    const shifts = [S("past", T0 - 24 * H, T0 - 16 * H), S("future", T0 + 24 * H, T0 + 32 * H)];
+    const now = T0;
+    const r = m.matchShifts(sessions, shifts, now);
+    const noLimit = m.matchShifts(sessions, shifts);
+    return [[...r.byShift.keys()].sort(), r.unmatchedSessionIds, [...noLimit.byShift.keys()].sort()];
+  }, [["past"], [], ["future", "past"]]],
+  ["Dec 2 fix: a real clock-in up to 60 min early still matches a shift that hasn't started", (m) => {
+    const r = m.matchShifts([SE("early", T0 - 10 * M, null)], [S("s1", T0, T0 + 8 * H)], T0 - 5 * M);
+    return r.byShift.get("s1");
+  }, { sessionId: "early", via: "clockIn" }],
+  ["Dec 2 fix: covered at exactly the start time counts", (m) => {
+    const r = m.matchShifts([SE("x", T0 - H, null)], [S("s1", T0 - 30 * M, T0), S("s2", T0, T0 + H)], T0);
+    return r.byShift.get("s2")?.via ?? null;
+  }, "covered"],
+  // 12/02: same day, however early (Leila: 9:54 AM punch, 11 AM - 5 PM shift).
+  ["12/02: a punch the same day matches however early (dayStartMs); before that day's midnight it doesn't", (m) => {
+    const day0 = T0 - 9 * H; // the shift day's midnight (T0 = 9 AM there)
+    const s = S("s1", T0 + 2 * H, T0 + 8 * H, { dayStartMs: day0 }); // 11 AM - 5 PM
+    const p = (ms) => m.matchClockIn({ employeeId: "e1", siteId: "A", ms }, [s])?.id ?? null;
+    return [p(T0 + 54 * M), p(day0), p(day0 - 1), p(T0 + 8 * H + 1), m.matchWindowStart(s) === day0];
+  }, ["s1", "s1", null, null, true]],
+  ["12/02: an early-morning shift still takes a punch 60 min before it from the day before", (m) => {
+    const day0 = T0 - 9 * H;
+    const s = S("s1", day0 + 15 * M, day0 + 8 * H, { dayStartMs: day0 }); // 12:15 AM shift
+    return m.matchClockIn({ employeeId: "e1", siteId: "A", ms: day0 - 30 * M }, [s])?.id ?? null;
+  }, "s1"],
+  ["12/02: two shifts that day -> the current one, else the nearest upcoming (even at another site)", (m) => {
+    const day0 = T0 - 9 * H;
+    const am = S("am", T0, T0 + 3 * H, { dayStartMs: day0 }); // 9 - 12
+    const pm = S("pm", T0 + 5 * H, T0 + 9 * H, { dayStartMs: day0, siteId: "B" }); // 2 - 6 at B
+    const p = (ms, siteId) => m.matchClockIn({ employeeId: "e1", siteId, ms }, [pm, am])?.id ?? null;
+    return [p(T0 - 2 * H, "B"), p(T0 + H, "B"), p(T0 + 4 * H, "A"), p(T0 + 6 * H, "A")];
+  }, ["am", "am", "pm", "pm"]],
+  ["12/02: overlapping current shifts -> the punch's site, else the earlier start", (m) => {
+    const day0 = T0 - 9 * H;
+    const a = S("a", T0, T0 + 8 * H, { dayStartMs: day0 });
+    const b = S("b", T0 + H, T0 + 5 * H, { dayStartMs: day0, siteId: "B" });
+    return [
+      m.matchClockIn({ employeeId: "e1", siteId: "B", ms: T0 + 2 * H }, [a, b])?.id,
+      m.matchClockIn({ employeeId: "e1", siteId: "Z", ms: T0 + 2 * H }, [b, a])?.id,
+    ];
+  }, ["b", "a"]],
+  ["12/02: early punch matched by clock-in shows on the shift (matchShifts), not as worked-no-shift", (m) => {
+    const day0 = T0 - 9 * H;
+    const r = m.matchShifts([SE("leila", T0 + 54 * M, null)], [S("s1", T0 + 2 * H, T0 + 8 * H, { dayStartMs: day0 })], T0 + 54 * M);
+    return [r.byShift.get("s1"), r.unmatchedSessionIds];
+  }, [{ sessionId: "leila", via: "clockIn" }, []]],
+  ["12/02: a session over before the shift starts never works it (6-7 AM for 9 AM = worked no shift + no clock-in)", (m) => {
+    const day0 = T0 - 9 * H;
+    const r = m.matchShifts([SE("x", day0 + 6 * H, day0 + 7 * H)], [S("s1", T0, T0 + 8 * H, { dayStartMs: day0 })]);
+    const stillIn = m.matchShifts([SE("y", day0 + 6 * H, T0 + H)], [S("s1", T0, T0 + 8 * H, { dayStartMs: day0 })]);
+    return [r.byShift.size, r.unmatchedSessionIds, stillIn.byShift.get("s1")?.via];
+  }, [0, ["x"], "clockIn"]],
+  ["12/02 shiftLastOut: latest out of the sessions overlapping the shift; open wins; outside ones ignored", (m) => {
+    const s = S("s1", T0, T0 + 8 * H);
+    return [
+      m.shiftLastOut(s, [SE("a", T0, T0 + 3 * H), SE("b", T0 + 4 * H, T0 + 6 * H), SE("x", T0 + 9 * H, T0 + 10 * H)]),
+      m.shiftLastOut(s, [SE("a", T0, T0 + 3 * H), SE("b", T0 + 4 * H, null)]),
+      m.shiftLastOut(s, [SE("early", T0 - 3 * H, T0 - H)]),
+      m.shiftLastOut(s, [SE("other", T0, T0 + H, { employeeId: "e2" })]),
+    ];
+  }, [{ outMs: T0 + 6 * H, open: false }, { outMs: null, open: true }, { outMs: null, open: false }, { outMs: null, open: false }]],
+  ["12/02 clockOutShift: only the shift's last clock-out gets it; back-to-back -> the later shift", (m) => {
+    const s1 = S("s1", T0, T0 + 4 * H);
+    const s2 = S("s2", T0 + 4 * H, T0 + 8 * H);
+    const lunch = [SE("a", T0, T0 + 2 * H), SE("b", T0 + 3 * H, T0 + 3.5 * H)];
+    const long = [SE("c", T0, T0 + 6 * H)];
+    return [
+      m.clockOutShift(lunch[0], lunch, [s1])?.id ?? null, // came back -> not the end
+      m.clockOutShift(lunch[1], lunch, [s1])?.id ?? null,
+      m.clockOutShift(long[0], long, [s1, s2])?.id ?? null,
+      m.clockOutShift(SE("open", T0, null), [], [s1])?.id ?? null,
+    ];
+  }, [null, "s1", "s2", null]],
 ];
 
 for (const [name, run, expected] of CASES) {
