@@ -14,4 +14,5 @@ export const EFFECT_LOADERS: Partial<Record<SeasonalThemeId, () => Promise<{ def
   "independence-day": () => import("@/lib/seasonal/effects/themes/independence-day"),
   halloween: () => import("@/lib/seasonal/effects/themes/halloween"),
   "dia-de-los-muertos": () => import("@/lib/seasonal/effects/themes/dia-de-los-muertos"),
+  thanksgiving: () => import("@/lib/seasonal/effects/themes/thanksgiving"),
 };

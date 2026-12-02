@@ -13,8 +13,8 @@
   animation: none !important;
 }
 
-/* Less motion asked for: everything static (bursts and falling leaves rest
-   hidden, so nothing is left half-way). */
+/* Less motion asked for: the strip art stays still (canvas effects aren't
+   even mounted then - components/seasonal/HolidayStrip.tsx). */
 @media (prefers-reduced-motion: reduce) {
   .holiday-art,
   .holiday-art * {
@@ -122,23 +122,6 @@
   }
   to {
     transform: translateY(3px);
-  }
-}
-
-/* Thanksgiving: a few leaves drift down ONCE (hidden at rest). */
-.hol-leaf-fall {
-  opacity: 0;
-  animation: hol-leaf-fall var(--hol-dur, 4.5s) ease-in var(--hol-delay, 2s) 1 both;
-}
-
-@keyframes hol-leaf-fall {
-  0% {
-    opacity: 1;
-    transform: translate(0, 0) rotate(0);
-  }
-  100% {
-    opacity: 0;
-    transform: translate(10px, 22px) rotate(140deg);
   }
 }
 

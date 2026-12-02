@@ -128,6 +128,10 @@ const env = (width = 1200) => ({
   },
 });
 
+test("every built holiday except Christmas has effects", () => {
+  for (const t of SEASONAL_THEMES) assert.equal(Boolean(EFFECT_LOADERS[t.id]), t.id !== "christmas", t.id);
+});
+
 test("a strip asks for effects (theme=...) exactly when its holiday has them", () => {
   for (const t of SEASONAL_THEMES) {
     const dir = new URL(`../components/seasonal/${t.id}/`, import.meta.url);
