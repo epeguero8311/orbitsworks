@@ -7,7 +7,7 @@ import { seasonalPreviewLabel, type SeasonalPreview } from "@/lib/seasonal/previ
 // mistaken for the real thing.
 export function SeasonalPreviewTag({ preview, companyEnabled }: { preview: SeasonalPreview; companyEnabled: boolean }) {
   return (
-    <div className="pointer-events-none fixed bottom-3 left-3 z-50 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-900 shadow-sm print:hidden">
+    <div className="pointer-events-none fixed bottom-3 right-3 z-50 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-900 shadow-sm print:hidden">
       {seasonalPreviewLabel(preview, companyEnabled)}
     </div>
   );
