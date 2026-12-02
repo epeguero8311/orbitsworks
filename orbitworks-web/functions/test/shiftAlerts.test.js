@@ -352,6 +352,13 @@ test("no-show: at No clock-in after (default 15), not a minute before; push name
   assert.equal(pushes[0].body, "Juan: No clock-in for the 9:00 AM - 5:00 PM shift");
 });
 
+test("no-show: a soft-deleted shift never alerts", async () => {
+  const c = await freshCompany();
+  await shift(c, "s", 16, H(9), H(17), { deletedAt: ts(at(16, H(8))), deletedBy: "x", deletedByName: "Admin" });
+  await sweep(c, at(16, H(9, 30)));
+  assert.deepEqual(await ids(c), []);
+});
+
 test("no-show uses the company's No clock-in after", async () => {
   const c = await freshCompany({ extra: { schedulingSettings: { noClockInAfterMin: 60 } } });
   await shift(c, "s", 16, H(9), H(17));

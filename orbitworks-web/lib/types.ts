@@ -90,6 +90,12 @@ export interface Shift {
   updatedBy: string; // uid
   createdAt: Timestamp;
   updatedAt: Timestamp;
+  // Soft delete (Dec 2): the doc is kept, marked with who + when. A deleted
+  // shift still shows on the Schedule (striped) but counts for nothing:
+  // totals, hours, Issues, punch matching, alerts, copy, PDF. No undo.
+  deletedAt?: Timestamp | null;
+  deletedBy?: string | null; // uid
+  deletedByName?: string | null;
 }
 
 // One entry per Overtime rate change on a title. overtimeRate null = the
@@ -485,6 +491,12 @@ export interface ClockEvent {
   // Readers resolve the session's job with lib/sessionJob.ts.
   shiftId?: string | null;
   scheduledJobId?: string | null;
+  // 12/02 (server-written, functions/src/shiftJobMatch.ts ShiftCheck): the
+  // matched shift's times + site for the Approvals attendance flags. On a
+  // clock-out: the shift it ended (its last clock-out), or null.
+  // { kind: "none" } = no shift while the company schedules; null = the
+  // company doesn't schedule then; unset = older clock-in (no flag).
+  shiftCheck?: { kind: "shift"; startMs: number; endMs: number; siteId: string | null } | { kind: "none" } | null;
   subcontractorId?: string | null;
   subcontractorName?: string | null;
   reason?: string;

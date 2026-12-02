@@ -17,6 +17,7 @@ import { shiftConverter } from "@/lib/firebase/converters";
 import { shiftInputSchema, type ShiftInput } from "@/lib/validators/shift";
 import type { Shift } from "@/lib/types";
 import { BATCH_LIMIT, chunk } from "@/lib/scheduleWeek";
+import { isDeletedShift } from "@/lib/scheduleStatus";
 
 // Scheduling V1: the ONE listener on companies/{c}/shifts for a day range
 // (inclusive YYYY-MM-DD, company time zone), plus the writes. Writes go
@@ -39,7 +40,10 @@ function newGroupId(): string {
 export function useShifts(range: { from: string; to: string } | null) {
   const { userData, currentUser } = useAuth();
   const companyId = userData?.companyId ?? null;
+  // `shifts` = live shifts only (everything that counts); `deletedShifts` =
+  // soft-deleted ones, for display on the grid only.
   const [shifts, setShifts] = useState<Shift[]>([]);
+  const [deletedShifts, setDeletedShifts] = useState<Shift[]>([]);
   const [loading, setLoading] = useState(true);
   const from = range?.from ?? null;
   const to = range?.to ?? null;
@@ -54,7 +58,9 @@ export function useShifts(range: { from: string; to: string } | null) {
     return onSnapshot(
       q,
       (snap) => {
-        setShifts(snap.docs.map((d) => d.data()));
+        const all = snap.docs.map((d) => d.data());
+        setShifts(all.filter((s) => !isDeletedShift(s)));
+        setDeletedShifts(all.filter(isDeletedShift));
         setLoading(false);
       },
       (err) => {
@@ -88,7 +94,7 @@ export function useShifts(range: { from: string; to: string } | null) {
           where("day", "<=", toDay)
         )
       );
-      return snap.docs.map((d) => d.data());
+      return snap.docs.map((d) => d.data()).filter((s) => !isDeletedShift(s));
     },
     [col]
   );
@@ -96,7 +102,7 @@ export function useShifts(range: { from: string; to: string } | null) {
   const loadRepeatGroup = useCallback(
     async (repeatGroupId: string): Promise<Shift[]> => {
       const snap = await getDocs(query(col().withConverter(shiftConverter), where("repeatGroupId", "==", repeatGroupId)));
-      return snap.docs.map((d) => d.data());
+      return snap.docs.map((d) => d.data()).filter((s) => !isDeletedShift(s));
     },
     [col]
   );
@@ -170,16 +176,30 @@ export function useShifts(range: { from: string; to: string } | null) {
     [col, uid]
   );
 
+  // Soft delete: the doc stays, marked with who + when (firestore.rules
+  // allow no hard delete). Batches of 500 like the adds.
   const deleteShifts = useCallback(
     async (ids: string[]) => {
-      const batch = writeBatch(db);
-      for (const id of ids) batch.delete(doc(col(), id));
-      await batch.commit();
+      const me = uid();
+      const name = (userData?.name || currentUser?.email || "").slice(0, 200);
+      for (const part of chunk(ids, BATCH_LIMIT)) {
+        const batch = writeBatch(db);
+        for (const id of part) {
+          batch.update(doc(col(), id), {
+            deletedAt: serverTimestamp(),
+            deletedBy: me,
+            deletedByName: name,
+            updatedBy: me,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        await batch.commit();
+      }
     },
-    [col]
+    [col, uid, userData?.name, currentUser?.email]
   );
 
-  return { shifts, loading, addShifts, addShiftInputs, updateShift, updateShifts, deleteShifts, loadEmployeeShifts, loadRepeatGroup };
+  return { shifts, deletedShifts, loading, addShifts, addShiftInputs, updateShift, updateShifts, deleteShifts, loadEmployeeShifts, loadRepeatGroup };
 }
 
 export type ShiftsApi = ReturnType<typeof useShifts>;

@@ -26,6 +26,7 @@ export type ChipInfo = {
   siteLabel: string | null;
   jobLabel: string | null;
   faded: boolean;
+  deletedLabel?: string; // soft-deleted shift: "Deleted by Sam · Dec 2, 3:15 PM"
 };
 
 // Per-shift status (undefined = clock data not loaded yet: plain chip) and
@@ -45,7 +46,7 @@ export function WeekGrid({
   rowCount,
   hideNames,
   onToggleNames,
-  selectedEmployeeId,
+  selectedEmployeeIds,
   onRowClick,
   chipInfo,
   statusOf,
@@ -62,7 +63,7 @@ export function WeekGrid({
   rowCount: number;
   hideNames: boolean;
   onToggleNames: () => void;
-  selectedEmployeeId: string | null;
+  selectedEmployeeIds: string[];
   onRowClick: (employeeId: string) => void;
   chipInfo: (shift: Shift, employee: Employee) => ChipInfo;
   statusOf: StatusOf;
@@ -136,7 +137,7 @@ export function WeekGrid({
             days={days}
             today={today}
             hideNames={hideNames}
-            selectedEmployeeId={selectedEmployeeId}
+            selectedEmployeeIds={selectedEmployeeIds}
             onRowClick={onRowClick}
             chipInfo={chipInfo}
             statusOf={statusOf}
@@ -155,7 +156,7 @@ function GroupRows({
   days,
   today,
   hideNames,
-  selectedEmployeeId,
+  selectedEmployeeIds,
   onRowClick,
   chipInfo,
   statusOf,
@@ -167,7 +168,7 @@ function GroupRows({
   days: string[];
   today: string;
   hideNames: boolean;
-  selectedEmployeeId: string | null;
+  selectedEmployeeIds: string[];
   onRowClick: (employeeId: string) => void;
   chipInfo: (shift: Shift, employee: Employee) => ChipInfo;
   statusOf: StatusOf;
@@ -195,7 +196,7 @@ function GroupRows({
                 workedHours={row.workedHours}
                 overtime={row.overtime}
                 warning={row.warning}
-                selected={selectedEmployeeId === row.employee.id}
+                selected={selectedEmployeeIds.includes(row.employee.id)}
                 onClick={() => onRowClick(row.employee.id)}
               />
             )}
@@ -223,6 +224,7 @@ function GroupRows({
                       jobLabel={info.jobLabel}
                       faded={info.faded}
                       status={statusOf(s)}
+                      deletedLabel={info.deletedLabel}
                       onClick={onChipClick ? () => onChipClick(s) : null}
                     />
                   );

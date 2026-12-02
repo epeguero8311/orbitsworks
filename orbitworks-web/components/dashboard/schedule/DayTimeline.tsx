@@ -34,7 +34,7 @@ export function DayTimeline({
   openAtMin,
   columns,
   emptyText,
-  selectedEmployeeId,
+  selectedEmployeeIds,
   onColumnClick,
   chipInfo,
   statusOf,
@@ -49,7 +49,7 @@ export function DayTimeline({
   openAtMin: number; // "Day view opens at"
   columns: DayCol[];
   emptyText: string;
-  selectedEmployeeId: string | null;
+  selectedEmployeeIds: string[];
   onColumnClick: (employeeId: string) => void;
   chipInfo: (shift: Shift, employee: Employee) => ChipInfo;
   statusOf: StatusOf;
@@ -96,7 +96,7 @@ export function DayTimeline({
               minutes={c.minutes}
               workedMinutes={c.workedMinutes}
               fromLastNight={c.fromLastNight}
-              selected={selectedEmployeeId === c.employee.id}
+              selected={selectedEmployeeIds.includes(c.employee.id)}
               onClick={() => onColumnClick(c.employee.id)}
             />
           </div>
@@ -240,6 +240,7 @@ function ShiftBlock({
       jobLabel={info.jobLabel}
       faded={info.faded}
       status={statusOf(shift)}
+      deletedLabel={info.deletedLabel}
       fill
       timeSuffix={cont ? "(cont.)" : endsNextDay ? "(ends next day)" : ""}
       onClick={onBlockClick ? () => onBlockClick(shift) : null}

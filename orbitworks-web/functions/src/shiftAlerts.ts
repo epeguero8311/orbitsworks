@@ -11,8 +11,8 @@ import * as admin from "firebase-admin";
 import { db, localDateKey } from "./shared";
 import { ALERTS_FEED_ENABLED } from "./flags";
 import { maybeCreateAndPush, shiftAlertId, type ShiftAlertType } from "./alerts";
-import { employeeShiftsQuery, shiftSpan, type ShiftDocData } from "./shiftJobMatch";
-import { matchClockIn, matchShifts, type MatchSession } from "./shiftMatchModel";
+import { employeeShiftsQuery, pairSessions, shiftSpan, type ShiftDocData, type Session } from "./shiftJobMatch";
+import { matchClockIn, matchShifts } from "./shiftMatchModel";
 import { shiftAddDays, zonedDayKey } from "./shiftTimeModel";
 import { DEFAULT_OVERTIME_TIME_ZONE } from "./overtime";
 import { formatMinutesOfDay } from "./employeeShiftAlerts";
@@ -66,42 +66,10 @@ export function shiftAlertSettings(company: Data | undefined): ShiftAlertSetting
   };
 }
 
-type Session = MatchSession & { outId: string | null };
+// pairSessions lives in shiftJobMatch (12/02: the clock-out check uses it too).
+export { pairSessions };
 
 const effMs = (d: Data): number | null => (d.adjustedTimestamp ?? d.timestamp)?.toMillis?.() ?? null;
-
-// Clock events -> sessions. A clock-in with no clock-out before the next
-// clock-in ends at that next clock-in.
-export function pairSessions(events: { id: string; data: Data }[]): Session[] {
-  const list: { id: string; data: Data; ms: number }[] = [];
-  for (const e of events) {
-    const ms = effMs(e.data);
-    if (ms !== null && (e.data.type === "in" || e.data.type === "out")) list.push({ ...e, ms });
-  }
-  // Same moment: a clock-out comes before a clock-in.
-  list.sort((a, b) => a.ms - b.ms || Number(a.data.type === "in") - Number(b.data.type === "in") || (a.id < b.id ? -1 : 1));
-  const out: Session[] = [];
-  let open: Session | null = null;
-  for (const e of list) {
-    if (e.data.type === "in") {
-      if (open) open.outMs = e.ms;
-      open = {
-        id: e.id,
-        employeeId: e.data.employeeId,
-        siteId: typeof e.data.siteId === "string" && e.data.siteId ? e.data.siteId : null,
-        inMs: e.ms,
-        outMs: null,
-        outId: null,
-      };
-      out.push(open);
-    } else if (open) {
-      open.outMs = e.ms;
-      open.outId = e.id;
-      open = null;
-    }
-  }
-  return out;
-}
 
 type Span = NonNullable<ReturnType<typeof shiftSpan>> & { start: number; end: number };
 
@@ -208,7 +176,7 @@ export async function checkShiftPunch(
     }
   }
 
-  const { byShift } = matchShifts(sessions, spans);
+  const { byShift } = matchShifts(sessions, spans, nowMs);
   const own = matchClockIn({ employeeId, siteId: session.siteId, ms: session.inMs }, spans);
   const mine = spans.filter((s) => s.id === own?.id || byShift.get(s.id)?.sessionId === session.id);
   if (mine.length === 0) return false;
@@ -261,9 +229,9 @@ export async function sweepShiftNoShows(companyId: string, company: Data, nowMs:
 
 async function checkNoShow(companyId: string, span: Span, settings: ShiftAlertSettings, nowMs: number): Promise<void> {
   const companyRef = db.collection("companies").doc(companyId);
-  // Cheap first: a clock-in saved on this shift, or already alerted.
-  const matched = await companyRef.collection("clockEvents").where("shiftId", "==", span.id).limit(1).get();
-  if (!matched.empty) return;
+  // Cheap first: already alerted. (A clock-in saved on this shift is not
+  // enough since 12/02: an early same-day punch is saved on it even if that
+  // session ended before the shift started - matchShifts below decides.)
   if ((await companyRef.collection("alerts").doc(shiftAlertId("shiftNoShow", span.id)).get()).exists) return;
   const employee = (await companyRef.collection("employees").doc(span.employeeId).get()).data();
   if (!employee || employee.active === false) return;
@@ -272,7 +240,7 @@ async function checkNoShow(companyId: string, span: Span, settings: ShiftAlertSe
     loadSpans(companyId, span.employeeId, span.startMs, settings.timeZone),
   ]);
   // The shared matcher, incl. a session that covers back-to-back shifts.
-  if (matchShifts(sessions, spans).byShift.has(span.id)) return;
+  if (matchShifts(sessions, spans, nowMs).byShift.has(span.id)) return;
   await sendShiftAlert({
     companyId,
     alertType: "shiftNoShow",

@@ -66,7 +66,8 @@ service cloud.firestore {
     function validShift(companyId) {
       let d = request.resource.data;
       return d.keys().hasOnly(['companyId', 'employeeId', 'siteId', 'jobId', 'day', 'start', 'end',
-            'breakMin', 'repeatGroupId', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt']) &&
+            'breakMin', 'repeatGroupId', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt',
+            'deletedAt', 'deletedBy', 'deletedByName']) &&
         d.keys().hasAll(['companyId', 'employeeId', 'siteId', 'jobId', 'day', 'start', 'end',
             'breakMin', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt']) &&
         d.companyId == companyId &&
@@ -81,6 +82,21 @@ service cloud.firestore {
           (d.repeatGroupId is string && d.repeatGroupId.size() > 0 && d.repeatGroupId.size() <= 200)) &&
         d.updatedBy == request.auth.uid &&
         d.updatedAt == request.time;
+    }
+
+    // Shift soft delete: the doc stays (audit), marked with who + when.
+    // deleted* are only ever set by softDeleteShift(), never on create, and
+    // a deleted shift can't be edited again (no undo).
+    function shiftNotDeleted(data) {
+      return !('deletedAt' in data) || data.deletedAt == null;
+    }
+    function softDeleteShift() {
+      let d = request.resource.data;
+      return d.diff(resource.data).affectedKeys()
+          .hasOnly(['deletedAt', 'deletedBy', 'deletedByName', 'updatedBy', 'updatedAt']) &&
+        d.deletedAt == request.time &&
+        d.deletedBy == request.auth.uid &&
+        d.deletedByName is string && d.deletedByName.size() <= 200;
     }
 
     function validJobOvertimeFields() {
@@ -159,9 +175,10 @@ service cloud.firestore {
         'schedulingSettings' in d &&
         d.schedulingSettings is map &&
         d.schedulingSettings.keys().hasOnly([
-          'noClockInAfterMin', 'dayViewOpensAtMin', 'minRestHours', 'maxDayHours'
+          'noClockInAfterMin', 'earlyClockOutAfterMin', 'dayViewOpensAtMin', 'minRestHours', 'maxDayHours'
         ]) &&
         isIntBetween(d.schedulingSettings.get('noClockInAfterMin', 15), 1, 240) &&
+        isIntBetween(d.schedulingSettings.get('earlyClockOutAfterMin', 15), 0, 240) &&
         isIntBetween(d.schedulingSettings.get('dayViewOpensAtMin', 480), 0, 1410) &&
         d.schedulingSettings.get('dayViewOpensAtMin', 480) % 30 == 0 &&
         isIntBetween(d.schedulingSettings.get('minRestHours', 8), 0, 24) &&
@@ -680,6 +697,9 @@ service cloud.firestore {
           request.auth.token.companyId == companyId &&
           hasPerm('sch') &&
           validShift(companyId) &&
+          !('deletedAt' in request.resource.data) &&
+          !('deletedBy' in request.resource.data) &&
+          !('deletedByName' in request.resource.data) &&
           request.resource.data.createdBy == request.auth.uid &&
           request.resource.data.createdAt == request.time;
         allow update: if request.auth != null &&
@@ -687,14 +707,15 @@ service cloud.firestore {
           request.auth.token.companyId == companyId &&
           hasPerm('sch') &&
           resource.data.companyId == companyId &&
+          shiftNotDeleted(resource.data) &&
           validShift(companyId) &&
           request.resource.data.createdBy == resource.data.createdBy &&
-          request.resource.data.createdAt == resource.data.createdAt;
-        allow delete: if request.auth != null &&
-          isAdminOrOwner() &&
-          request.auth.token.companyId == companyId &&
-          hasPerm('sch') &&
-          resource.data.companyId == companyId;
+          request.resource.data.createdAt == resource.data.createdAt &&
+          (softDeleteShift() ||
+            request.resource.data.diff(resource.data).affectedKeys()
+              .hasAny(['deletedAt', 'deletedBy', 'deletedByName']) == false);
+        // Soft delete only (the update above); a shift is never removed.
+        allow delete: if false;
       }
 
       // Admin/owner of the same company may add, rename and deactivate.
@@ -881,7 +902,8 @@ service cloud.firestore {
           !request.resource.data.keys().hasAny([
             'geofenceStatus', 'distanceFromSiteM', 'locationAddress',
             'siteCorrected', 'siteMismatch', 'siteAutoDetected', 'faceCheck',
-            'photoRemovedAt', 'geofenceRadiusM', 'shiftId', 'scheduledJobId'
+            'photoRemovedAt', 'geofenceRadiusM', 'shiftId', 'scheduledJobId',
+            'shiftCheck'
           ]);
         allow update: if request.auth != null &&
           request.auth.token.companyId == companyId &&
@@ -929,6 +951,9 @@ service cloud.firestore {
               // removed, so a client write that leaves them as they are
               // (a merge without them, a same-value replay) still passes.
               'shiftId', 'scheduledJobId',
+              // 12/02: the matched shift's times + site for the Approvals
+              // attendance flags - server-written only, same file.
+              'shiftCheck',
               // The employee's own words on this punch - set once at
               // creation, never added, changed or removed afterwards by
               // anyone (admins included). A same-payload replay leaves it

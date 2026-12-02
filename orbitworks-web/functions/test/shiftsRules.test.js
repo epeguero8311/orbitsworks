@@ -6,6 +6,7 @@
 // Full, admin with 'sch'); legacy admin can't write (decision 5); other
 // companies, supervisors and employees get nothing; shape + audit checks.
 const test = require("node:test");
+const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { initializeTestEnvironment, assertFails, assertSucceeds } = require("@firebase/rules-unit-testing");
@@ -104,11 +105,40 @@ test("update: scheduler can change times/job; created* stay; no-Scheduling admin
   await assertFails(updateDoc(ref(legacy(), "s1"), { start: 600, updatedBy: "uidLegacy", updatedAt: serverTimestamp() }));
 });
 
-test("delete: Scheduling only", async () => {
+test("hard delete: never, not even Scheduling or the owner (soft delete only)", async () => {
   await assertFails(deleteDoc(ref(noSch(), "s1")));
   await assertFails(deleteDoc(ref(legacy(), "s1")));
   await assertFails(deleteDoc(ref(employee(), "s1")));
-  await assertSucceeds(deleteDoc(ref(scheduler(), "s1")));
+  await assertFails(deleteDoc(ref(scheduler(), "s1")));
+  await assertFails(deleteDoc(ref(owner(), "s1")));
+});
+
+const softDel = (uid, extra = {}) => ({ deletedAt: serverTimestamp(), deletedBy: uid, deletedByName: "Sam", updatedBy: uid, updatedAt: serverTimestamp(), ...extra });
+
+test("soft delete: Scheduling only, stamped with the caller + request time", async () => {
+  await assertFails(updateDoc(ref(noSch(), "s1"), softDel("uidNo")));
+  await assertFails(updateDoc(ref(legacy(), "s1"), softDel("uidLegacy")));
+  await assertFails(updateDoc(ref(employee(), "s1"), softDel("uidEmp")));
+  await assertFails(updateDoc(ref(scheduler(), "s1"), softDel("uidSch", { deletedBy: "uidOwner" })));
+  await assertFails(updateDoc(ref(scheduler(), "s1"), softDel("uidSch", { deletedAt: Timestamp.fromMillis(Date.UTC(2026, 0, 1)) })));
+  await assertFails(updateDoc(ref(scheduler(), "s1"), softDel("uidSch", { deletedByName: 5 })));
+  // No other field may change in the same write.
+  await assertFails(updateDoc(ref(scheduler(), "s1"), softDel("uidSch", { start: 600 })));
+  await assertSucceeds(updateDoc(ref(scheduler(), "s1"), softDel("uidSch")));
+  const after = (await getDoc(ref(scheduler(), "s1"))).data();
+  assert.equal(after.deletedBy, "uidSch");
+  assert.equal(after.start, 540);
+});
+
+test("soft delete: a deleted shift can't be edited, restored or deleted again; create can't be born deleted", async () => {
+  await assertSucceeds(updateDoc(ref(scheduler(), "s1"), softDel("uidSch")));
+  await assertFails(updateDoc(ref(scheduler(), "s1"), { start: 600, updatedBy: "uidSch", updatedAt: serverTimestamp() }));
+  await assertFails(updateDoc(ref(owner(), "s1"), { deletedAt: null, deletedBy: null, deletedByName: null, updatedBy: "uidOwner", updatedAt: serverTimestamp() }));
+  await assertFails(updateDoc(ref(owner(), "s1"), softDel("uidOwner")));
+  await assertFails(setDoc(ref(scheduler(), "born"), newShift("uidSch", { deletedAt: serverTimestamp(), deletedBy: "uidSch", deletedByName: "Sam" })));
+  // A normal edit can't sneak deleted* in either.
+  await assertSucceeds(setDoc(ref(scheduler(), "fresh"), newShift("uidSch")));
+  await assertFails(updateDoc(ref(scheduler(), "fresh"), { deletedBy: "uidSch", updatedBy: "uidSch", updatedAt: serverTimestamp() }));
 });
 
 test("split shift: a second shift for the same person + day is allowed, also after deleting one", async () => {
@@ -116,6 +146,6 @@ test("split shift: a second shift for the same person + day is allowed, also aft
   const at = (start, end) => newShift("uidSch", { day: "2026-12-01", start, end });
   await assertSucceeds(setDoc(ref(db, "lunch"), at(660, 780)));
   await assertSucceeds(setDoc(ref(db, "dinner"), at(960, 1260)));
-  await assertSucceeds(deleteDoc(ref(db, "lunch")));
+  await assertSucceeds(updateDoc(ref(db, "lunch"), softDel("uidSch")));
   await assertSucceeds(setDoc(ref(db, "lunch2"), at(660, 780)));
 });

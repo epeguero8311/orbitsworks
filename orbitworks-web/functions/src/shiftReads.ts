@@ -8,6 +8,7 @@ import { deriveStatus, getAccumulatedWorkedMs, type MinimalClockEvent } from "./
 import { computeOvertime, overtimeDayKey, overtimeWeekKey, type OvertimeShiftInput } from "./overtime";
 import { companyOvertimeSettings, shiftsFromClockEvents } from "./overtimeShifts";
 import { applyAutoBreak } from "./autoBreak";
+import { isDeletedShift } from "./shiftJobMatch";
 
 // Admin Permissions (Task 4, D2-D4, D13): the server read path for admins
 // the rules block from reading shift data directly (an Admin limited to some
@@ -127,7 +128,7 @@ async function scheduleSessionsOf(
   const shiftIds = [...new Set(shiftOfClockIn.values())];
   const shiftSnaps = await getAllDocs(shiftIds.map((id) => shiftsCol.doc(id)));
   const okShifts = new Set(
-    shiftSnaps.filter((snap) => snap.exists && siteOk((snap.data()?.siteId as string | null | undefined) ?? null)).map((snap) => snap.id)
+    shiftSnaps.filter((snap) => snap.exists && !isDeletedShift(snap.data()) && siteOk((snap.data()?.siteId as string | null | undefined) ?? null)).map((snap) => snap.id)
   );
   const sessions = new Set([...shiftOfClockIn].filter(([, shiftId]) => okShifts.has(shiftId)).map(([inId]) => inId));
   if (sessions.size === 0) return [];
