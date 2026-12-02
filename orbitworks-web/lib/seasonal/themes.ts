@@ -10,4 +10,5 @@ export const SEASONAL_THEMES: readonly SeasonalTheme[] = [
     windowFor: (year) => ({ start: `${year}-12-01`, end: `${year}-12-26` }),
   },
   { id: "new-year", label: "New Year's", windowFor: PLANNED_WINDOWS["new-year"] },
+  { id: "lunar-new-year", label: "Lunar New Year", windowFor: PLANNED_WINDOWS["lunar-new-year"] },
 ];

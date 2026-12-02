@@ -48,3 +48,31 @@
     transform: scale(1.1);
   }
 }
+
+/* Lunar New Year: lanterns drift slowly left<->right / right<->left
+   (--hol-dx) with a gentle bob. */
+.hol-drift {
+  animation: hol-drift var(--hol-dur, 9s) ease-in-out var(--hol-delay, 0s) infinite alternate;
+}
+
+@keyframes hol-drift {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(var(--hol-dx, 18px));
+  }
+}
+
+.hol-bob {
+  animation: hol-bob var(--hol-dur, 3s) ease-in-out var(--hol-delay, 0s) infinite alternate;
+}
+
+@keyframes hol-bob {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(2px);
+  }
+}

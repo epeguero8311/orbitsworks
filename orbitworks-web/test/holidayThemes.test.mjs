@@ -40,7 +40,8 @@ test("every animation class used by a theme has its keyframes in the CSS", () =>
   for (const t of SEASONAL_THEMES) {
     const dir = new URL(`../components/seasonal/${t.id}/`, import.meta.url);
     const all = readdirSync(dir).map((f) => readFileSync(new URL(f, dir), "utf8")).join("\n");
-    for (const [, cls] of all.matchAll(/\b(hol-[a-z0-9-]+)\b/g)) {
+    // Class names only (not CSS variables like --hol-dx).
+    for (const [, cls] of all.matchAll(/(?<![-\w])(hol-[a-z0-9-]+)\b/g)) {
       assert.match(css, new RegExp(`\\.${cls}\\b[^{]*\\{[^}]*animation`), `${t.id}: .${cls}`);
     }
   }
