@@ -91,3 +91,17 @@
     transform: scale(1.12);
   }
 }
+
+/* St. Patrick's Day: shamrocks with a light sway. */
+.hol-sway {
+  animation: hol-sway var(--hol-dur, 5s) ease-in-out var(--hol-delay, 0s) infinite alternate;
+}
+
+@keyframes hol-sway {
+  from {
+    transform: rotate(-6deg);
+  }
+  to {
+    transform: rotate(6deg);
+  }
+}

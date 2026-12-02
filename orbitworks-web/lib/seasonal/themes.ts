@@ -12,4 +12,5 @@ export const SEASONAL_THEMES: readonly SeasonalTheme[] = [
   { id: "new-year", label: "New Year's", windowFor: PLANNED_WINDOWS["new-year"] },
   { id: "lunar-new-year", label: "Lunar New Year", windowFor: PLANNED_WINDOWS["lunar-new-year"] },
   { id: "valentines", label: "Valentine's Day", windowFor: PLANNED_WINDOWS["valentines"] },
+  { id: "st-patricks", label: "St. Patrick's Day", windowFor: PLANNED_WINDOWS["st-patricks"] },
 ];
