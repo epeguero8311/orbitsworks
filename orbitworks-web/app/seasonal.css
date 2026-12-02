@@ -49,34 +49,6 @@
   }
 }
 
-/* Lunar New Year: lanterns drift slowly left<->right / right<->left
-   (--hol-dx) with a gentle bob. */
-.hol-drift {
-  animation: hol-drift var(--hol-dur, 9s) ease-in-out var(--hol-delay, 0s) infinite alternate;
-}
-
-@keyframes hol-drift {
-  from {
-    transform: translateX(0);
-  }
-  to {
-    transform: translateX(var(--hol-dx, 18px));
-  }
-}
-
-.hol-bob {
-  animation: hol-bob var(--hol-dur, 3s) ease-in-out var(--hol-delay, 0s) infinite alternate;
-}
-
-@keyframes hol-bob {
-  from {
-    transform: translateY(0);
-  }
-  to {
-    transform: translateY(2px);
-  }
-}
-
 /* Valentine's Day: hearts with a soft pulse. */
 .hol-pulse {
   animation: hol-pulse var(--hol-dur, 4s) ease-in-out var(--hol-delay, 0s) infinite;
@@ -194,5 +166,19 @@
   100% {
     opacity: 0;
     transform: translate(10px, 22px) rotate(140deg);
+  }
+}
+
+/* Lunar New Year: strip lanterns swing gently from the top. */
+.hol-swing {
+  animation: hol-swing var(--hol-dur, 5s) ease-in-out var(--hol-delay, 0s) infinite alternate;
+}
+
+@keyframes hol-swing {
+  from {
+    transform: rotate(-7deg);
+  }
+  to {
+    transform: rotate(7deg);
   }
 }

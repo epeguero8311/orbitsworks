@@ -5,31 +5,30 @@ import { HolidayStrip } from "@/components/seasonal/HolidayStrip";
 import { Lantern } from "@/components/seasonal/lunar-new-year/Lantern";
 import { STRIP_MAX_WIDTH, itemTiming, stripCount } from "@/lib/seasonal/stripLayout";
 
-// Holiday UI, Lunar New Year: red lanterns floating along the strip, each
-// drifting slowly left<->right or right<->left (in turn) with a gentle bob.
+// Holiday UI, Lunar New Year: red lanterns hanging along the strip, each
+// swinging gently on its own time. Gold particles, the lanterns drifting over the
+// screen and the specials: lib/seasonal/effects/themes/lunar-new-year.ts.
 const SPACING = 120;
 
 export function LunarNewYearStrip() {
   return (
-    <HolidayStrip label="holiday decorations">
+    <HolidayStrip label="holiday decorations" theme="lunar-new-year">
       {() => (
         <span className="holiday-art absolute inset-y-0 left-0" style={{ width: STRIP_MAX_WIDTH }}>
           {Array.from({ length: stripCount(SPACING) }, (_, i) => (
             <span
               key={i}
-              className="hol-drift absolute block h-[28px] w-[18px]"
+              className="hol-swing absolute block h-[28px] w-[18px]"
               style={
                 {
                   left: SPACING / 2 + i * SPACING - 9,
                   top: 3,
-                  "--hol-dx": i % 2 === 0 ? "18px" : "-18px",
-                  ...itemTiming(i, 31, 7, 12),
+                  transformOrigin: "50% 0",
+                  ...itemTiming(i, 31, 3.5, 6),
                 } as CSSProperties
               }
             >
-              <span className="hol-bob block h-full w-full" style={itemTiming(i, 41, 2.5, 4) as CSSProperties}>
-                <Lantern />
-              </span>
+              <Lantern />
             </span>
           ))}
         </span>
