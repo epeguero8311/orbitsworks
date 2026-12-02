@@ -638,77 +638,86 @@ test("5d getInviteInfo: expired, used, revoked or wrong token -> inactive, no pr
   await expectInactive(n);
 });
 
-test("5d accept: edited name is saved to the row, the login and the edit stamp", async () => {
+test("name: existing row always keeps the row's name, whatever the phone sends", async () => {
+  // Current app (flag + edited name), old app (no flag), flag false.
+  for (const over of [{ fullName: "Typed Nickname", nameFromPrefill: true }, { fullName: "Typed Nickname" }, { fullName: "Typed Nickname", nameFromPrefill: false }]) {
+    const c = newCompany();
+    const co = await seed(c);
+    const mail = email("rowname");
+    const { token } = await createRow(c, mail);
+    await runAcceptEmployeeInvite(acceptInput(token, mail, { ...over, subcontractorId: "subA" }));
+    const row = (await co.collection("employees").doc("row1").get()).data();
+    assert.equal(row.name, "Pat Row");
+    assert.equal(row.fieldEditedAt, undefined, "no fieldEditedAt.name stamp");
+    assert.equal(row.pin, "4821");
+    assert.equal(row.subcontractorHistory[0].changedByName, "Pat Row");
+    const user = await admin.auth().getUserByEmail(mail);
+    assert.equal(user.displayName, "Pat Row");
+    assert.equal((await db.collection("users").doc(user.uid).get()).get("name"), "Pat Row");
+  }
+});
+
+test("name: existing row renamed after the invite -> the live name is used; a 1-letter name still works", async () => {
+  for (const name of ["Patricia Row", "P"]) {
+    const c = newCompany();
+    const co = await seed(c);
+    const mail = email("live");
+    const { token } = await createRow(c, mail);
+    await co.collection("employees").doc("row1").update({ name });
+    await runAcceptEmployeeInvite(acceptInput(token, mail));
+    assert.equal((await admin.auth().getUserByEmail(mail)).displayName, name);
+    assert.equal((await co.collection("employees").doc("row1").get()).get("name"), name);
+  }
+});
+
+test("name: existing row with no usable name is refused before any login", async () => {
+  for (const name of ["", "   ", "x".repeat(101), 5]) {
+    const c = newCompany();
+    const co = await seed(c);
+    const mail = email("badrow");
+    const { token } = await createRow(c, mail);
+    await co.collection("employees").doc("row1").update({ name });
+    const err = await expectHttpsError(runAcceptEmployeeInvite(acceptInput(token, mail)), "invalid-argument", "invalid");
+    assert.match(err.message, /name on file/);
+    assert.ok(await noAuthUser(mail));
+    assert.equal((await inviteDoc(token)).status, "pending");
+  }
+});
+
+test("name: new person with a name on the invite -> prefilled, and written instead of the typed one", async () => {
   const c = newCompany();
   const co = await seed(c);
-  const mail = email("rename");
-  const { token } = await createRow(c, mail);
-  await runAcceptEmployeeInvite(acceptInput(token, mail, { fullName: "  Patricia Row  ", nameFromPrefill: true }));
-  const row = (await co.collection("employees").doc("row1").get()).data();
-  assert.equal(row.name, "Patricia Row");
-  assert.ok(row.fieldEditedAt && row.fieldEditedAt.name && typeof row.fieldEditedAt.name.toMillis === "function");
-  assert.equal(row.pin, "4821");
+  const mail = email("named");
+  const { token } = await invites.runCreateEmployeeInvite(adminReq(c, { kind: "newPerson", email: mail, fullName: "  Nora Invited ", siteId: "site1" }));
+  assert.equal((await inviteDoc(token)).employeeName, "Nora Invited");
+  assert.equal((await runGetInviteInfo({ token })).prefill.fullName, "Nora Invited");
+  const res = await runAcceptEmployeeInvite(acceptInput(token, mail, { fullName: "Typed Nickname", nameFromPrefill: true }));
+  assert.equal((await co.collection("employees").doc(res.employeeId).get()).get("name"), "Nora Invited");
   const user = await admin.auth().getUserByEmail(mail);
-  assert.equal(user.displayName, "Patricia Row");
-  assert.equal((await db.collection("users").doc(user.uid).get()).get("name"), "Patricia Row");
+  assert.equal(user.displayName, "Nora Invited");
+  assert.equal((await db.collection("users").doc(user.uid).get()).get("name"), "Nora Invited");
 });
 
-test("5d accept: old-app payload (no flag, different name) keeps row name and stamps nothing", async () => {
+test("name: new person invite without a name (sent before) -> the typed name, still checked", async () => {
   const c = newCompany();
   const co = await seed(c);
-  const mail = email("oldapp");
-  const { token } = await createRow(c, mail);
-  const input = acceptInput(token, mail, { fullName: "Typed Nickname", subcontractorId: "subA" });
-  assert.equal("nameFromPrefill" in input, false, "build 20 never sends the flag");
-  await runAcceptEmployeeInvite(input);
-  const row = (await co.collection("employees").doc("row1").get()).data();
-  assert.equal(row.name, "Pat Row");
-  assert.equal(row.fieldEditedAt, undefined, "no fieldEditedAt.name stamp");
-  assert.equal(row.subcontractorHistory[0].changedByName, "Pat Row");
-  const user = await admin.auth().getUserByEmail(mail);
-  assert.equal((await db.collection("users").doc(user.uid).get()).get("name"), "Pat Row");
-  // Flag explicitly false behaves the same.
-  const c2 = newCompany();
-  const co2 = await seed(c2);
-  const mail2 = email("oldapp2");
-  const t2 = (await createRow(c2, mail2)).token;
-  await runAcceptEmployeeInvite(acceptInput(t2, mail2, { fullName: "Typed Nickname", nameFromPrefill: false }));
-  const row2 = (await co2.collection("employees").doc("row1").get()).data();
-  assert.equal(row2.name, "Pat Row");
-  assert.equal(row2.fieldEditedAt, undefined);
-});
-
-test("5d accept: flag on but same name -> no write, no stamp", async () => {
-  const c = newCompany();
-  const co = await seed(c);
-  const mail = email("samename");
-  const { token } = await createRow(c, mail);
-  await runAcceptEmployeeInvite(acceptInput(token, mail, { fullName: " Pat Row ", nameFromPrefill: true }));
-  const row = (await co.collection("employees").doc("row1").get()).data();
-  assert.equal(row.name, "Pat Row");
-  assert.equal(row.fieldEditedAt, undefined);
-});
-
-test("5d accept: flag on, new person -> name is just the typed name (no row to rename)", async () => {
-  const c = newCompany();
-  const co = await seed(c);
-  const mail = email("newflag");
+  const mail = email("noname");
   const { token } = await createNew(c, mail);
-  const res = await runAcceptEmployeeInvite(acceptInput(token, mail, { fullName: "Nina Flag", nameFromPrefill: true }));
-  assert.equal((await co.collection("employees").doc(res.employeeId).get()).get("name"), "Nina Flag");
-});
-
-test("5d accept: an invalid edited name is refused before any login; row name unchanged", async () => {
-  const c = newCompany();
-  const co = await seed(c);
-  const mail = email("badname");
-  const { token } = await createRow(c, mail);
+  assert.equal((await inviteDoc(token)).employeeName, null);
   for (const fullName of ["A", "   ", "x".repeat(101)]) {
-    await expectHttpsError(runAcceptEmployeeInvite(acceptInput(token, mail, { fullName, nameFromPrefill: true })), "invalid-argument", "invalid");
+    await expectHttpsError(runAcceptEmployeeInvite(acceptInput(token, mail, { fullName })), "invalid-argument", "invalid");
   }
   assert.ok(await noAuthUser(mail));
-  assert.equal((await co.collection("employees").doc("row1").get()).get("name"), "Pat Row");
-  assert.equal((await inviteDoc(token)).status, "pending");
+  const res = await runAcceptEmployeeInvite(acceptInput(token, mail, { fullName: "Nina Typed" }));
+  assert.equal((await co.collection("employees").doc(res.employeeId).get()).get("name"), "Nina Typed");
+});
+
+test("name: create refuses a bad invite name", async () => {
+  const c = newCompany();
+  await seed(c);
+  for (const fullName of ["", "A", "   ", "x".repeat(101), 5, null]) {
+    await expectHttpsError(invites.runCreateEmployeeInvite(adminReq(c, { kind: "newPerson", email: email("bn"), fullName, siteId: null })), "invalid-argument");
+  }
 });
 
 test("5d accept: locked email still enforced server-side (prefill can't be bypassed)", async () => {
@@ -721,7 +730,7 @@ test("5d accept: locked email still enforced server-side (prefill can't be bypas
 });
 
 for (const step of ["transaction", "photoUrl"]) {
-  test(`5d accept rollback after ${step}: edited name is put back exactly`, async () => {
+  test(`5d accept rollback after ${step}: row (and its other edit stamps) put back exactly`, async () => {
     const c = newCompany();
     const co = await seed(c);
     await co.collection("employees").doc("row1").update({ "fieldEditedAt.pin": admin.firestore.Timestamp.fromMillis(1000) });

@@ -1,5 +1,6 @@
 import type { EmployeeInviteDoc, InvitePrefill } from "../employeeInviteTypes";
 import { invitePrefillSchema } from "../employeeInviteValidators";
+import { inviteName } from "./inviteName";
 
 // ---- Phase 5d: invite autofill ----
 //
@@ -9,9 +10,9 @@ import { invitePrefillSchema } from "../employeeInviteValidators";
 // Cleaned by invitePrefillSchema: bad email -> null (empty form), any other
 // bad field -> null for that field. Never throws.
 //
-// Fields (see InvitePrefill): email always; name, birthday and
-// subcontractor only from an existing row. A newPerson invite stores no
-// name, so its name box stays empty. Phone, PIN, rate, sites, photo are
+// Fields (see InvitePrefill): email always; name from the existing row, or
+// from a newPerson invite (lib/inviteName.ts; null on invites sent before
+// they stored one); birthday and subcontractor only from an existing row. Phone, PIN, rate, sites, photo are
 // never sent - the sign-up form has no box for them.
 
 export interface PrefillRow {
@@ -21,7 +22,7 @@ export interface PrefillRow {
 }
 
 export function buildInvitePrefill(args: {
-  invite: Pick<EmployeeInviteDoc, "email" | "kind">;
+  invite: Pick<EmployeeInviteDoc, "email" | "kind"> & { employeeName?: string | null };
   row?: PrefillRow | undefined;
   // The active list sent with the same answer: the row's subcontractor is
   // only prefilled if the person can actually pick it.
@@ -33,7 +34,7 @@ export function buildInvitePrefill(args: {
     const subId = row && typeof row.subcontractorId === "string" && subcontractorIds.includes(row.subcontractorId) ? row.subcontractorId : null;
     const parsed = invitePrefillSchema.safeParse({
       email: invite.email,
-      fullName: row && typeof row.name === "string" ? row.name : null,
+      fullName: inviteName(invite, row),
       birthday: row && typeof row.dob === "string" ? row.dob : null,
       subcontractorId: subId,
     });

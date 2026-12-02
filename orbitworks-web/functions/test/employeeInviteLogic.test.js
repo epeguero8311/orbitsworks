@@ -128,7 +128,13 @@ test("5d buildInvitePrefill: existing row -> email, name, dob, listed subcontrac
   assert.deepEqual(p, { email: "pat@example.com", fullName: "Pat Row", birthday: "1990-01-31", subcontractorId: "subA" });
 });
 
-test("5d buildInvitePrefill: newPerson -> email only, even if a row is passed", () => {
+test("buildInvitePrefill: newPerson -> the invite's name if it has a good one", () => {
+  const build = (employeeName) => buildInvitePrefill({ invite: { kind: "newPerson", email: "new@example.com", employeeName }, subcontractorIds: [] }).fullName;
+  assert.equal(build(" Nora Invited "), "Nora Invited");
+  for (const bad of [null, undefined, "", "A", "x".repeat(101), 5]) assert.equal(build(bad), null, String(bad));
+});
+
+test("5d buildInvitePrefill: newPerson without a name -> email only, even if a row is passed", () => {
   const p = buildInvitePrefill({ invite: { kind: "newPerson", email: "new@example.com" }, row: { name: "Someone", dob: "1990-01-31" }, subcontractorIds: [] });
   assert.deepEqual(p, { email: "new@example.com", fullName: null, birthday: null, subcontractorId: null });
 });

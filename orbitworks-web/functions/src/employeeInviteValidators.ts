@@ -17,9 +17,12 @@ export const inviteTokenField = joinTokenField;
 //   existingEmployee - "Invite to app" on an employee row. The row's own
 //                      sites are kept, so there is no siteId.
 //   newPerson        - "Invite new person". siteId null = no site yet.
+//                      fullName is required on the website form; optional
+//                      here only so a page opened before the name box
+//                      existed still works (the person then types it).
 export const createEmployeeInviteSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("existingEmployee"), employeeId: idField, email: emailField }),
-  z.object({ kind: z.literal("newPerson"), email: emailField, siteId: idField.nullable() }),
+  z.object({ kind: z.literal("newPerson"), email: emailField, fullName: employeeNameField.optional(), siteId: idField.nullable() }),
 ]);
 export type CreateEmployeeInviteInput = z.infer<typeof createEmployeeInviteSchema>;
 
@@ -34,11 +37,11 @@ export const getInviteInfoSchema = z.object({ token: inviteTokenField });
 // email, password, consent, birthday, subcontractor and selfie rules); only
 // the token means an invite instead of a crew code.
 //
-// nameFromPrefill (Phase 5d): the app sets it to true only when the name
-// box was filled in from the invite (the person saw the employee's current
-// name). Only then may accept save a changed name to an existing row.
-// Missing = false: app builds before 5d (build 20) never send it, so their
-// sign-ups keep the row's name exactly as before. Boolean only.
+// fullName is only used for a newPerson invite that has no name saved (sent
+// before the name box existed). Otherwise the server writes the name from
+// the employee row / invite and ignores this one (lib/inviteName.ts).
+// nameFromPrefill (Phase 5d): app builds up to 1.1.6 may still send it.
+// Accepted, never used. Boolean only.
 export const acceptEmployeeInviteSchema = joinCompanySchema.extend({
   token: inviteTokenField,
   nameFromPrefill: z.boolean().optional().default(false),

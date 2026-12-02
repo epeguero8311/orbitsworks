@@ -13,7 +13,9 @@ import { joinStyles as s } from "./joinStyles";
 // address the invite was sent to; the server checks it).
 // emailLocked (Phase 5d): the invite filled in the email - it is shown
 // read-only, since the invite only works for that address.
-export default function JoinAccountStep({ info, form, update, privacyChecked, biometricChecked, onToggleConsent, notice, emailError, onContinue, emailHint = null, emailLocked = false }) {
+// nameLocked: same for the name the admin entered (the server writes that
+// one, whatever the form sends).
+export default function JoinAccountStep({ info, form, update, privacyChecked, biometricChecked, onToggleConsent, notice, emailError, onContinue, emailHint = null, emailLocked = false, nameLocked = false }) {
   const [errors, setErrors] = useState({});
   const emailRef = useRef(null);
   const passwordRef = useRef(null);
@@ -45,9 +47,14 @@ export default function JoinAccountStep({ info, form, update, privacyChecked, bi
 
       <Text style={s.label}>Full name</Text>
       <TextInput
-        style={[s.input, errors.fullName && s.inputError]}
+        style={[s.input, nameLocked && s.inputLocked, errors.fullName && s.inputError]}
         value={form.fullName}
-        onChangeText={(t) => update({ fullName: t })}
+        onChangeText={(t) => {
+          if (!nameLocked) update({ fullName: t });
+        }}
+        editable={!nameLocked}
+        accessibilityState={{ disabled: nameLocked }}
+        accessibilityHint={nameLocked ? "Set by your invite. Can't be changed." : undefined}
         placeholder="First and last name"
         placeholderTextColor="#9ca3af"
         autoCapitalize="words"
@@ -57,7 +64,11 @@ export default function JoinAccountStep({ info, form, update, privacyChecked, bi
         returnKeyType="next"
         onSubmitEditing={() => (emailLocked ? passwordRef : emailRef).current?.focus()}
       />
-      {errors.fullName ? <Text style={s.fieldError}>{errors.fullName}</Text> : null}
+      {errors.fullName ? (
+        <Text style={s.fieldError}>{errors.fullName}</Text>
+      ) : nameLocked ? (
+        <Text style={s.hint}>Your admin entered this name. Ask them if it needs a fix.</Text>
+      ) : null}
 
       <Text style={s.label}>Email</Text>
       <TextInput

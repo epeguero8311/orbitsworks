@@ -29,6 +29,7 @@ type StatusKey = "pending" | "accepted" | "expired" | "revoked";
 
 type Row = {
   key: string;
+  name: string;
   email: string;
   tags: EmployeeRoleTagKind[];
   companyId: string; // subcontractor id, "" = none
@@ -96,6 +97,7 @@ export function InvitesSection({
       const siteIds = emp ? emp.assignedSiteIds ?? [] : invite.siteId ? [invite.siteId] : [];
       return {
         key: `app-${invite.id}`,
+        name: emp?.name ?? invite.employeeName ?? "",
         email: invite.email,
         tags: tags.length ? tags : ["employee"],
         companyId: emp?.subcontractorId ?? "",
@@ -117,6 +119,7 @@ export function InvitesSection({
       const badge = staffEmailBadge(invite);
       return {
         key: `staff-${invite.id}`,
+        name: "",
         email: invite.email,
         tags: tags.length ? tags : [invite.role],
         companyId: tags.includes("admin") ? "" : emp?.subcontractorId ?? "",
@@ -211,7 +214,10 @@ export function InvitesSection({
                 <tbody>
                   {shown.map((r) => (
                     <tr key={r.key} className="border-b border-gray-200 last:border-0">
-                      <td className="px-6 py-4 text-gray-950">{r.email}</td>
+                      <td className="px-6 py-4 text-gray-950">
+                        {r.name && <span className="block font-medium">{r.name}</span>}
+                        {r.email}
+                      </td>
                       <td className="px-6 py-4">
                         <span className="flex flex-wrap gap-1">
                           {r.tags.map((t) => (

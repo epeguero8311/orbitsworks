@@ -30,10 +30,9 @@ import { joinStyles as s } from "./join/joinStyles";
 // must be the invited one (checked server-side).
 //
 // Invite autofill (Phase 5d): getInviteInfo also sends what the invite
-// knows (useJoinPrefill): the invited email (shown read-only), and for
-// "Invite to app" the employee's name (editable - a new name is saved to
-// the employee at sign-up), birthday and subcontractor. If it isn't there
-// the form is empty, as before.
+// knows (useJoinPrefill): the invited email and the name the admin entered
+// (both shown read-only), and for "Invite to app" the birthday and
+// subcontractor. If it isn't there the form is empty, as before.
 //
 // One screen runs every step in its own state - no nav params - so the
 // password, birthday, selfie and PIN never land in navigation state or
@@ -86,7 +85,7 @@ export default function JoinStartScreen({ navigation }) {
   const { sending, submit } = useJoinSubmit(kind);
   const [step, setStep] = useState("account");
   const [form, setForm] = useState(() => emptyForm(kind));
-  const { emailLocked, nameFromPrefill } = useJoinPrefill({ token, kind, info, setForm });
+  const { emailLocked, nameLocked } = useJoinPrefill({ token, kind, info, setForm });
   const [notice, setNotice] = useState(null);
   const [emailError, setEmailError] = useState(null);
   const [submitError, setSubmitError] = useState(null);
@@ -241,9 +240,6 @@ export default function JoinStartScreen({ navigation }) {
       birthday,
       subcontractorId,
       selfieBase64: form.selfie.base64,
-      // 5d: only when the name box was filled in from the invite - lets the
-      // server save an edited name to the employee. Never sent otherwise.
-      ...(kind === "invite" && nameFromPrefill ? { nameFromPrefill: true } : {}),
     });
     if (res.ok) {
       // Settings shows this PIN right away after sign-in (lib/savedPinStore.js).
@@ -345,6 +341,7 @@ export default function JoinStartScreen({ navigation }) {
             emailError={emailError}
             emailHint={kind === "invite" ? (emailLocked ? INVITE_EMAIL_LOCKED_HINT : INVITE_EMAIL_HINT) : null}
             emailLocked={emailLocked}
+            nameLocked={nameLocked}
             onContinue={() => {
               setNotice(null);
               setStep("details");
