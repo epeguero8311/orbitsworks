@@ -273,6 +273,60 @@ test("12/02 rows: Status filter = someone with a shift (or worked item) of a pic
   assert.equal(W.itemMatches({ siteId: null }, { siteIds: ["A"], statuses: [] }, null), false);
 });
 
+test("Working on (weekdays): A Mon-Sun, B Mon + Fri, C Mon/Tue/Thu; deleted shifts never count", () => {
+  // Week Mon Nov 30 - Sun Dec 6, 2026. Weekdays: 0 = Sun ... 3 = Wed, 4 = Thu, 5 = Fri.
+  const WEEK = ["2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-05", "2026-12-06"];
+  const [MON, TUE, , THU, FRI] = WEEK;
+  const emps = [E("A"), E("B"), E("C")];
+  const shifts = [
+    ...WEEK.map((d) => WS("A", d)),
+    WS("B", MON), WS("B", FRI),
+    WS("C", MON), WS("C", TUE), WS("C", THU),
+  ];
+  const ids = (weekdays, list = shifts, over = {}) =>
+    W.visibleEmployees(emps, list, { ...W.EMPTY_ROW_FILTERS, weekdays, ...over }, titleOf).map((e) => e.id);
+  assert.deepEqual(ids([3]), ["A"]); // Wed
+  assert.deepEqual(ids([4]), ["A", "C"]); // Thu
+  assert.deepEqual(ids([5]), ["A", "B"]); // Fri
+  assert.deepEqual(ids([4, 5]), ["A", "B", "C"]); // Thu + Fri (OR)
+  assert.deepEqual(ids([]), ["A", "B", "C"]); // nothing picked = off
+  // Wed + a DELETED shift for B on Wed -> still A only.
+  const withDeleted = [...shifts, WS("B", "2026-12-02", { deletedAt: { toMillis: () => 1 }, deletedBy: "admin" })];
+  assert.deepEqual(ids([3], withDeleted), ["A"]);
+  // ...unless the Status filter asks for Deleted.
+  const deletedStatus = (x) => (x.deletedBy ? "deleted" : "scheduled");
+  assert.deepEqual(
+    W.visibleEmployees(emps, withDeleted, { ...W.EMPTY_ROW_FILTERS, weekdays: [3], statuses: ["deleted"] }, titleOf, deletedStatus).map((e) => e.id),
+    ["B"]
+  );
+  // AND with the site filter: the shift on that day must be at the site.
+  const atB = [...shifts.filter((x) => !(x.employeeId === "C" && x.day === THU)), WS("C", THU, { siteId: "B" })];
+  assert.deepEqual(ids([4], atB, { siteIds: ["B"] }), ["C"]);
+  assert.deepEqual(ids([4], atB, { siteIds: ["A"] }), ["A"]);
+  // AND with role.
+  assert.deepEqual(ids([4, 5], shifts, { groups: ["Other"] }), ["A", "B", "C"]);
+  // Per-day counts: only the picked days count.
+  const counts = W.dayShiftCounts(WEEK, shifts, new Set(["A", "B", "C"]), { ...W.EMPTY_ROW_FILTERS, weekdays: [4, 5] });
+  assert.deepEqual(Object.values(counts), [0, 0, 0, 2, 2, 0, 0]);
+  // Non-picked days fade (itemMatches false), picked ones don't.
+  assert.equal(W.itemMatches(WS("A", MON), { siteIds: [], statuses: [], weekdays: [4] }), false);
+  assert.equal(W.itemMatches(WS("A", THU), { siteIds: [], statuses: [], weekdays: [4] }), true);
+  // Weekdays, not dates: the same pick works the next week.
+  assert.deepEqual(W.visibleEmployees(emps, [WS("B", "2026-12-11")], { ...W.EMPTY_ROW_FILTERS, weekdays: [5] }, titleOf).map((e) => e.id), ["B"]);
+  assert.equal(W.weekdayLabel(4), "Thu");
+});
+
+test("Working on: Week view only - Day view ignores it, its count and Clear filters keep it", () => {
+  const f = { ...W.EMPTY_ROW_FILTERS, siteIds: ["A"], weekdays: [4, 5] };
+  assert.deepEqual(W.filtersForView(f, "day").weekdays, []);
+  assert.equal(W.filtersForView(f, "week"), f);
+  assert.equal(W.activeFilterCount(f, "week"), 3);
+  assert.equal(W.activeFilterCount(f, "day"), 1);
+  assert.deepEqual(W.clearPanelFilters(f, "week").weekdays, []);
+  assert.deepEqual(W.clearPanelFilters(f, "day").weekdays, [4, 5]);
+  assert.deepEqual(W.clearAllFilters(f, "week"), W.EMPTY_ROW_FILTERS);
+});
+
 test("rows: role group + search on name or title", () => {
   const emps = [E("1", { name: "Ana Reyes", jobId: "j1" }), E("2", { name: "Luis Cook", jobId: "j2" }), E("3", { name: "Bo" })];
   const ids = (f) => W.visibleEmployees(emps, [], { ...W.EMPTY_ROW_FILTERS, ...f }, titleOf).map((e) => e.id);
@@ -704,7 +758,7 @@ test("badge counts actionable only; site-limited: an other-site session matched 
 });
 
 test("Filters panel: one count per picked value; clears and lists like the other filters", () => {
-  const all = { siteIds: ["A", "B"], groups: ["Cook"], statuses: ["late"], search: "ana", onlyWithShifts: true, onlyEmployeeIds: ["e1"] };
+  const all = { siteIds: ["A", "B"], groups: ["Cook"], statuses: ["late"], weekdays: [], search: "ana", onlyWithShifts: true, onlyEmployeeIds: ["e1"] };
   assert.equal(W.activeFilterCount(W.EMPTY_ROW_FILTERS, "week"), 0);
   assert.equal(W.activeFilterCount({ ...W.EMPTY_ROW_FILTERS, siteIds: ["A"] }, "week"), 1);
   assert.equal(W.activeFilterCount({ ...W.EMPTY_ROW_FILTERS, siteIds: ["A"] }, "day"), 1);

@@ -7,6 +7,7 @@ import { useScheduleClockData } from "@/lib/hooks/useScheduleClockData";
 import {
   addDays,
   formatMinutes,
+  weekdayOf,
   nowInZone,
   scheduledMinutes,
   weekDays,
@@ -37,6 +38,7 @@ import {
   activeFilterCount,
   clearAllFilters,
   clearPanelFilters,
+  filtersForView,
   compareGroups,
   copyConfirmText,
   copyResultText,
@@ -53,6 +55,7 @@ import {
   siteFilterOptions,
   toggleValue,
   visibleEmployees,
+  weekdayLabel,
   weekRangeLabel,
   type CopyPlan,
   type RowFilters,
@@ -182,6 +185,9 @@ export function ScheduleView({
 
   const [filters, setFilters] = useState<RowFilters>(EMPTY_ROW_FILTERS);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  // "Working on" counts in Week view only (Day view is one day already);
+  // the picked weekdays are kept for when Week view comes back.
+  const vf = useMemo(() => filtersForView(filters, view), [filters, view]);
   const [hideNames, setHideNames] = useState(false);
   const [issuesOpen, setIssuesOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -259,13 +265,13 @@ export function ScheduleView({
 
   // Rows: shifts, plus anyone who worked with no shift this week (answer 4).
   const rows = useMemo(
-    () => visibleEmployees<Employee, Shift | WorkedItem>(employees, [...weekShifts, ...weekDeleted, ...weekWorked], filters, titleOf, statusKeyOf),
-    [employees, weekShifts, weekDeleted, weekWorked, filters, titleOf, statusKeyOf],
+    () => visibleEmployees<Employee, Shift | WorkedItem>(employees, [...weekShifts, ...weekDeleted, ...weekWorked], vf, titleOf, statusKeyOf),
+    [employees, weekShifts, weekDeleted, weekWorked, vf, titleOf, statusKeyOf],
   );
   const rowIds = useMemo(() => new Set(rows.map((e) => e.id)), [rows]);
   const dayCounts = useMemo(
-    () => dayShiftCounts(days, weekShifts, rowIds, filters, statusKeyOf),
-    [days, weekShifts, rowIds, filters, statusKeyOf],
+    () => dayShiftCounts(days, weekShifts, rowIds, vf, statusKeyOf),
+    [days, weekShifts, rowIds, vf, statusKeyOf],
   );
 
   // Day view: whoever just lost a shift on this day keeps their column, so a
@@ -277,12 +283,12 @@ export function ScheduleView({
     () =>
       view !== "day"
         ? []
-        : dayColumns<Employee, Shift | WorkedItem>(employees, [...api.shifts, ...api.deletedShifts, ...worked], day, filters, titleOf, keepIds, statusKeyOf).map((c) => ({
+        : dayColumns<Employee, Shift | WorkedItem>(employees, [...api.shifts, ...api.deletedShifts, ...worked], day, vf, titleOf, keepIds, statusKeyOf).map((c) => ({
             ...c,
             role: titleOf(c.employee) ?? noJobLabel(c.employee.hourlyRate),
             workedMinutes: showWorked ? workedMinutesIn(workedDay, c.employee.id, [day]) : null,
           })),
-    [view, employees, api.shifts, api.deletedShifts, worked, day, filters, titleOf, keepIds, statusKeyOf, showWorked, workedDay],
+    [view, employees, api.shifts, api.deletedShifts, worked, day, vf, titleOf, keepIds, statusKeyOf, showWorked, workedDay],
   );
   // Everyone scheduled that day at the filtered site, before role/search -
   // tells "no one scheduled" apart from "no one matches these filters".
@@ -394,28 +400,28 @@ export function ScheduleView({
   const chipInfo = useCallback(
     (s: Shift, e: Employee): ChipInfo => {
       // Not matching the Job site / Status filters = faded (still shown).
-      const faded = hasItemFilter(filters) && !itemMatches(s, filters, filters.statuses.length ? statusKeyOf(s) : null);
+      const faded = hasItemFilter(vf) && !itemMatches(s, vf, vf.statuses.length ? statusKeyOf(s) : null);
       return {
         nameLabel: hideNames && view === "week" ? shortName(e.name) : null,
-        siteLabel: filters.siteIds.length !== 1 || faded ? (siteById.get(s.siteId)?.name ?? "Unknown site") : null,
+        siteLabel: vf.siteIds.length !== 1 || faded ? (siteById.get(s.siteId)?.name ?? "Unknown site") : null,
         jobLabel: otherJobLabel(s, e, jobName),
         faded,
         deletedLabel: isDeletedShift(s) ? deletedText(s, settings.timeZone) : undefined,
       };
     },
-    [filters, statusKeyOf, hideNames, view, siteById, jobName, settings.timeZone],
+    [vf, statusKeyOf, hideNames, view, siteById, jobName, settings.timeZone],
   );
 
   const workedInfo: WorkedInfo = useCallback(
     (w: WorkedItem, e: Employee) => {
-      const faded = hasItemFilter(filters) && !itemMatches(w, filters, "worked");
+      const faded = hasItemFilter(vf) && !itemMatches(w, vf, "worked");
       return {
         nameLabel: hideNames && view === "week" ? shortName(e.name) : null,
-        siteLabel: filters.siteIds.length !== 1 || faded ? w.session.siteName || siteById.get(w.siteId)?.name || "No job site" : null,
+        siteLabel: vf.siteIds.length !== 1 || faded ? w.session.siteName || siteById.get(w.siteId)?.name || "No job site" : null,
         faded,
       };
     },
-    [filters, hideNames, view, siteById],
+    [vf, hideNames, view, siteById],
   );
 
   // Edit shift modal line: the matched punch, or why there is none.
@@ -541,6 +547,17 @@ export function ScheduleView({
       swatch: STATUS_FILTER_BY_KEY.get(k)?.swatch,
       onRemove: () => setFilters((f) => ({ ...f, statuses: f.statuses.filter((x) => x !== k) })),
     })),
+    // Working on: week order, Week view only.
+    ...(view === "week"
+      ? days
+          .map((d) => weekdayOf(d))
+          .filter((w) => filters.weekdays.includes(w))
+          .map((w) => ({
+            key: `day:${w}`,
+            label: weekdayLabel(w),
+            onRemove: () => setFilters((f) => ({ ...f, weekdays: f.weekdays.filter((x) => x !== w) })),
+          }))
+      : []),
     ...(filters.onlyWithShifts && view === "week"
       ? [
           {
@@ -603,6 +620,9 @@ export function ScheduleView({
             onGroupsChange={(groups) => setFilters((f) => ({ ...f, groups }))}
             statuses={filters.statuses}
             onStatusesChange={(statuses) => setFilters((f) => ({ ...f, statuses }))}
+            weekdayOptions={days.map((d) => ({ weekday: weekdayOf(d), label: weekdayLabel(weekdayOf(d)) }))}
+            weekdays={filters.weekdays}
+            onWeekdaysChange={(weekdays) => setFilters((f) => ({ ...f, weekdays }))}
             onlyWithShifts={filters.onlyWithShifts}
             onOnlyWithShiftsChange={(onlyWithShifts) => setFilters((f) => ({ ...f, onlyWithShifts }))}
             showOnlyWithShifts={view === "week"}

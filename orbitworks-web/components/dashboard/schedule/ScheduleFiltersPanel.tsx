@@ -6,9 +6,10 @@ import { MultiSelectFilter } from "./MultiSelectFilter";
 import { STATUS_FILTER_OPTIONS } from "./statusFilterOptions";
 
 // Schedule -> Filters: Job site + Role (main job title group) + Status
-// (legend colors) - each a multi-select (12/02: inside one = OR, across =
-// AND, nothing picked = all) - + "Only people with shifts" (week view only
-// - hidden in Day view, where everyone shown is scheduled). Same look as
+// (legend colors) + Working on (weekdays, Week view only) - each a
+// multi-select (12/02: inside one = OR, across = AND, nothing picked =
+// all) - + "Only people with shifts" (week view only - hidden in Day view,
+// where everyone shown is scheduled). Same look as
 // the Employees / Timesheet Approvals filter panels.
 export function ScheduleFiltersPanel({
   sites,
@@ -19,6 +20,9 @@ export function ScheduleFiltersPanel({
   onGroupsChange,
   statuses,
   onStatusesChange,
+  weekdayOptions,
+  weekdays,
+  onWeekdaysChange,
   onlyWithShifts,
   onOnlyWithShiftsChange,
   showOnlyWithShifts,
@@ -32,6 +36,9 @@ export function ScheduleFiltersPanel({
   onGroupsChange: (g: string[]) => void;
   statuses: StatusFilterKey[];
   onStatusesChange: (s: StatusFilterKey[]) => void;
+  weekdayOptions: { weekday: number; label: string }[]; // the week on screen, in order
+  weekdays: number[];
+  onWeekdaysChange: (w: number[]) => void;
   onlyWithShifts: boolean;
   onOnlyWithShiftsChange: (v: boolean) => void;
   showOnlyWithShifts: boolean;
@@ -61,6 +68,15 @@ export function ScheduleFiltersPanel({
           selected={statuses}
           onChange={(next) => onStatusesChange(next as StatusFilterKey[])}
         />
+        {showOnlyWithShifts && (
+          <MultiSelectFilter
+            label="Working on"
+            allLabel="Any day"
+            options={weekdayOptions.map((o) => ({ value: String(o.weekday), label: o.label }))}
+            selected={weekdays.map(String)}
+            onChange={(next) => onWeekdaysChange(next.map(Number))}
+          />
+        )}
         {showOnlyWithShifts && (
           <label className="flex items-center gap-2 pb-1.5 text-sm text-gray-950">
             <input
