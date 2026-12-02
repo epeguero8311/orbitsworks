@@ -76,3 +76,18 @@
     transform: translateY(2px);
   }
 }
+
+/* Valentine's Day: hearts with a soft pulse. */
+.hol-pulse {
+  animation: hol-pulse var(--hol-dur, 4s) ease-in-out var(--hol-delay, 0s) infinite;
+}
+
+@keyframes hol-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.12);
+  }
+}
