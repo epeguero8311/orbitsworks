@@ -13,6 +13,7 @@ import { AlertsCard } from "@/components/dashboard/settings/AlertsCard";
 import { AppSettingsCard } from "@/components/dashboard/settings/AppSettingsCard";
 import { DevicesCard } from "@/components/dashboard/settings/DevicesCard";
 import { KioskExitKeysCard } from "@/components/dashboard/settings/KioskExitKeysCard";
+import { ExtrasCard } from "@/components/dashboard/settings/ExtrasCard";
 import { KIOSK_ENABLED } from "@/lib/kiosk";
 import { SettingsTabBar } from "@/components/dashboard/settings/SettingsTabBar";
 import { SettingsSearchBar } from "@/components/dashboard/settings/SettingsSearchBar";
@@ -75,6 +76,11 @@ function SettingsPageContent() {
                 onGracePeriodMinutesChange={(v) =>
                   s.setAttendanceRules((prev) => ({ ...prev, gracePeriodMinutes: v }))
                 }
+              />
+
+              <ExtrasCard
+                holidayUiEnabled={s.holidayUiEnabled}
+                onHolidayUiEnabledChange={s.setHolidayUiEnabled}
               />
             </>
           )}

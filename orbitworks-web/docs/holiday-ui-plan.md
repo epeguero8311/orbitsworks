@@ -52,11 +52,15 @@ Then propose: the data field name, the theme registry structure (so new holidays
 
 Scope: ONLY the web admin dashboard (app/dashboard layout). Nothing on login/signup/join pages, the employee app, supervisor app, kiosk, emails, PDFs or Excel exports. No functions changes.
 
+## Change 2026-12-01 (Emilio): no Appearance tab
+
+The toggle lives in the existing General tab, in a new section at the bottom called "Extras" (ExtrasCard). Extras is for future optional add-ons (not only UI), built as a normal section more toggles can be added to. One toggle for now: "Holiday UI" with a one-line helper text. It uses General's save, unsaved dot and the settings search. Spec item 1 and decision 6 ("Settings permission changes the toggle") are unchanged. Steps 3, 4 and 5 run back to back, a commit after each (no push), stopping when the decorations are ready to look at on localhost.
+
 ## Build steps
 
 1. Theme types, registry (date windows) and show/hide decision, with tests. Nothing visible.
 2. holidayUiEnabled: zod validator, rules bool check + rules tests (emulator only, no deploy), CompanySettings field + default.
-3. Settings -> Appearance tab: card, toggle, save, unsaved dot, search entry.
+3. Settings -> General -> Extras section (no Appearance tab): card, Holiday UI toggle, General's save, unsaved dot, search entry.
 4. Remote Config client + useSeasonalTheme hook, with tests. Publish the 2 values on dev once.
 5. Christmas decorations A + B, mounted in the dashboard layout. Localhost review before the commit.
 6. Final check: mobile, collapsed sidebar, no logo, past-due banner, reduced motion, print, toggle OFF, failed fetch; tsc, lint, all tests; dev rules deploy; prod checklist.

@@ -26,6 +26,7 @@ import { overtimeSettingsSchema } from "@/lib/validators/overtimeSettings";
 import { tipsEnabledSchema } from "@/lib/validators/shiftTip";
 import { schedulingValuesError } from "@/lib/validators/schedulingSettings";
 import { shiftAlertsError } from "@/lib/validators/shiftAlerts";
+import { holidayUiEnabledSchema } from "@/lib/validators/seasonal";
 import { computeDirtyTabs, type SettingsSnapshot } from "@/lib/settingsDirtyTabs";
 import {
   DEFAULT_SCHEDULING_SETTINGS,
@@ -73,6 +74,7 @@ export function useSettingsPage() {
   const [schedulingSettings, setSchedulingSettings] = useState<SchedulingSettings>(
     DEFAULT_SCHEDULING_SETTINGS
   );
+  const [holidayUiEnabled, setHolidayUiEnabled] = useState(false);
 
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState("");
@@ -129,6 +131,7 @@ export function useSettingsPage() {
               ...(data.autoClockOut ?? {}),
             },
             schedulingSettings: resolveSchedulingSettings(data.schedulingSettings),
+            holidayUiEnabled: data.holidayUiEnabled === true,
           };
 
           setCompanyName(resolved.companyName);
@@ -148,6 +151,7 @@ export function useSettingsPage() {
           setFaceVerification(resolved.faceVerification);
           setAutoClockOut(resolved.autoClockOut);
           setSchedulingSettings(resolved.schedulingSettings);
+          setHolidayUiEnabled(resolved.holidayUiEnabled);
 
           setOriginalSnapshot(resolved);
         }
@@ -207,6 +211,11 @@ export function useSettingsPage() {
       setError(alertsError);
       return;
     }
+    const holidayUiParsed = holidayUiEnabledSchema.safeParse(holidayUiEnabled);
+    if (!holidayUiParsed.success) {
+      setError("Check the Holiday UI setting.");
+      return;
+    }
 
     setIsSaving(true);
 
@@ -255,6 +264,11 @@ export function useSettingsPage() {
         // Only the Scheduling fields changed on this page, one by one, so
         // this save never overwrites what the Schedule gear saved.
         ...(originalSnapshot ? schedulingPatch(schedulingSettings, originalSnapshot.schedulingSettings) : {}),
+        // Holiday UI: written only when changed, so a company that never
+        // touches it never gets the field.
+        ...(originalSnapshot && holidayUiParsed.data !== originalSnapshot.holidayUiEnabled
+          ? { holidayUiEnabled: holidayUiParsed.data }
+          : {}),
       });
 
       setLogoUrl(newLogoUrl);
@@ -279,6 +293,7 @@ export function useSettingsPage() {
         faceVerification,
         autoClockOut,
         schedulingSettings,
+        holidayUiEnabled,
       });
     } catch (err) {
       console.error("Save company error:", err);
@@ -305,6 +320,7 @@ export function useSettingsPage() {
       faceVerification,
       autoClockOut,
       schedulingSettings,
+      holidayUiEnabled,
     },
     originalSnapshot,
     logoFile !== null
@@ -347,6 +363,8 @@ export function useSettingsPage() {
     setAutoClockOut,
     schedulingSettings,
     setSchedulingSettings,
+    holidayUiEnabled,
+    setHolidayUiEnabled,
     isSaving,
     error,
     success,
