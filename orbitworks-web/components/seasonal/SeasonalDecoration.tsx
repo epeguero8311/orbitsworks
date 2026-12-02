@@ -20,6 +20,7 @@ import { HalloweenStrip } from "@/components/seasonal/halloween/Strip";
 import { HalloweenAccent } from "@/components/seasonal/halloween/Accent";
 import { DiaDeLosMuertosStrip } from "@/components/seasonal/dia-de-los-muertos/Strip";
 import { DiaDeLosMuertosAccent } from "@/components/seasonal/dia-de-los-muertos/Accent";
+import { ThanksgivingStrip } from "@/components/seasonal/thanksgiving/Strip";
 
 // Holiday UI: each theme fills the dashboard's decoration slots. A new
 // holiday = a lib/seasonal/themes.ts entry + one line here (a slot left out
@@ -41,6 +42,7 @@ const DECORATIONS: Record<SeasonalThemeId, Partial<Record<SeasonalSlot, Componen
   "independence-day": { belowTopBar: IndependenceDayStrip },
   halloween: { belowTopBar: HalloweenStrip, brand: HalloweenAccent },
   "dia-de-los-muertos": { belowTopBar: DiaDeLosMuertosStrip, brand: DiaDeLosMuertosAccent },
+  thanksgiving: { belowTopBar: ThanksgivingStrip },
 };
 
 export function SeasonalDecoration({ theme, slot }: { theme: SeasonalThemeId | null; slot: SeasonalSlot }) {
