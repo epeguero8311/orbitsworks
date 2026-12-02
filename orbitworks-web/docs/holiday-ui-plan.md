@@ -25,7 +25,7 @@ We're adding an optional Holiday UI feature to OrbitsWorks (web admin = orbitwor
    seasonal_theme: "christmas"
    Customers never pick a holiday. They only turn Holiday UI on or off. Decorations show only when the company toggle is ON, seasonal_enabled is true, and the theme is one we support.
 3. Holiday calendar (later themes, NOT this task, but design the system so adding one is easy):
-   New Year's 3d, Lunar New Year 3d, Valentine's 3d, St. Patrick's 3d, Easter weekend, Cinco de Mayo 1d, Independence Day 3d, Halloween 3d, Dia de los Muertos 2d, Diwali 3d, Thanksgiving 3d, Christmas Dec 1-26. Moving holidays get calculated each year.
+   New Year's 3d, Lunar New Year 3d, Valentine's 3d, St. Patrick's 3d, Easter weekend, Cinco de Mayo 1d, Independence Day 3d, Halloween 3d, Dia de los Muertos 2d, Thanksgiving 3d, Christmas Dec 1-26. Moving holidays get calculated each year.
 4. Christmas theme: subtle and tasteful. Must not block clicks, hurt readability, or slow the page.
 
 ## STEP 0 (no code yet): explore and report back
@@ -68,3 +68,38 @@ The toggle lives in the existing General tab, in a new section at the bottom cal
 4. Remote Config client + useSeasonalTheme hook, with tests. Publish the 2 values on dev once.
 5. Christmas decorations A + B, mounted in the dashboard layout. Localhost review before the commit.
 6. Final check: mobile, collapsed sidebar, no logo, past-due banner, reduced motion, print, toggle OFF, failed fetch; tsc, lint, all tests; dev rules deploy; prod checklist.
+
+## Holiday preview (localhost only, added 2026-12-02)
+
+On `npm run dev` only, a dashboard URL with `?holiday=<id>&date=YYYY-MM-DD` fakes the theme and today's date in place of Remote Config (no date = today). The Holiday UI toggle still applies (OFF = nothing). A date outside the holiday's window shows nothing. A small amber tag in the bottom-left corner reads "Preview: <holiday> on <date>", plus "- not shown (...)" with the reason when nothing shows. The preview stays until a full page reload without the parameters.
+
+Code: lib/seasonal/preview.ts, lib/hooks/useSeasonalTheme.ts, components/seasonal/SeasonalPreviewTag.tsx. Every use sits behind `process.env.NODE_ENV === "development"`, a build-time constant, so production builds drop it.
+
+Proof:
+- test/seasonalPreview.test.mjs: any NODE_ENV other than development = no preview; the source guards are in place.
+- Production build output (npm run build, 2026-12-02, BUILD_ID MrZ4nio3xHm7zahugBMzU): 0 runnable files (static + server, .map source maps excluded) contain "Preview: ", "outside its dates", "no such holiday", "Holiday UI is off", "parseSeasonalPreview", "seasonalPreview" or "holiday=". The lights ARE there ("Turn holiday lights off" in 2 files), so the check really looks at the dashboard code. Re-check before prod with:
+  `grep -rlF --exclude=*.map "Preview: " .next/static .next/server` (expect no output). Only the Tailwind CSS for the tag's amber colors stays, as plain unused CSS.
+
+## Holiday date windows (for review; NOT in the registry)
+
+Only Christmas is built. The windows below live in lib/seasonal/plannedWindows.ts (not lib/seasonal/themes.ts), so nothing else can show. When a theme gets built, its registry entry uses its planned window, and test/holidayWindows.test.mjs already checks every window, every year 2027-2035 (lengths), the exact 2027 dates, Easter + Thanksgiving per year, and that a built theme matches its planned window. Moving holidays: Easter + Thanksgiving are calculated per year (lib/seasonal/holidayDates.ts); Lunar New Year comes from a fixed date table for 2027-2035 (a year missing from the table = no window that year, never an error). Windows are inclusive, in the browser's local date.
+
+| Proposed id | Holiday | Length | Rule | 2027 | 2028 |
+|---|---|---|---|---|---|
+| new-year | New Year's | 3d | Dec 31 - Jan 2 (eve, day, day after) | 2027-12-31 to 2028-01-02 | 2028-12-31 to 2029-01-02 |
+| lunar-new-year | Lunar New Year | 3d | days 1-3 of the new year, from a date table (2027-2035) | 2027-02-06 to 2027-02-08 | 2028-01-26 to 2028-01-28 |
+| valentines | Valentine's Day | 3d | Feb 13-15 | 2027-02-13 to 2027-02-15 | 2028-02-13 to 2028-02-15 |
+| st-patricks | St. Patrick's Day | 3d | Mar 16-18 | 2027-03-16 to 2027-03-18 | 2028-03-16 to 2028-03-18 |
+| easter | Easter weekend | 3d | Good Friday - Easter Sunday, calculated per year | 2027-03-26 to 2027-03-28 | 2028-04-14 to 2028-04-16 |
+| cinco-de-mayo | Cinco de Mayo | 1d | May 5 | 2027-05-05 to 2027-05-05 | 2028-05-05 to 2028-05-05 |
+| independence-day | Independence Day | 3d | Jul 3-5 | 2027-07-03 to 2027-07-05 | 2028-07-03 to 2028-07-05 |
+| halloween | Halloween | 3d | Oct 29-31 (ends before Dia de los Muertos) | 2027-10-29 to 2027-10-31 | 2028-10-29 to 2028-10-31 |
+| dia-de-los-muertos | Dia de los Muertos | 2d | Nov 1-2 | 2027-11-01 to 2027-11-02 | 2028-11-01 to 2028-11-02 |
+| thanksgiving | Thanksgiving | 3d | Thu - Sat, 4th Thursday of Nov, calculated per year | 2027-11-25 to 2027-11-27 | 2028-11-23 to 2028-11-25 |
+| christmas | Christmas (BUILT) | Dec 1-26 | Dec 1-26 | 2027-12-01 to 2027-12-26 | 2028-12-01 to 2028-12-26 |
+
+Decided (Emilio, 2026-12-02): Diwali removed completely; Easter weekend = Good Friday to Easter Sunday; Halloween = Oct 29-31 (ends before Dia de los Muertos, Nov 1-2).
+- Lunar New Year = the first 3 days.
+- Lunar New Year table (day 1): 2027-02-06, 2028-01-26, 2029-02-13, 2030-02-03, 2031-01-23, 2032-02-11, 2033-01-31, 2034-02-19, 2035-02-08. CHECKED against multiple calendar sources (Emilio, 2026-12-01); the code matched, nothing changed.
+- Windows may overlap in the future; that's fine: Remote Config names one theme at a time.
+- The ids are proposals; they become the Remote Config seasonal_theme values.

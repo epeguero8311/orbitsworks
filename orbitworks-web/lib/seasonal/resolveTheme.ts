@@ -14,8 +14,8 @@ export function isInWindow(theme: SeasonalTheme, now: Date): boolean {
   const year = now.getFullYear();
   // Last year's window too: it may run into January.
   return [year - 1, year].some((y) => {
-    const { start, end } = theme.windowFor(y);
-    return today >= start && today <= end;
+    const w = theme.windowFor(y);
+    return w !== null && today >= w.start && today <= w.end;
   });
 }
 

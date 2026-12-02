@@ -34,6 +34,7 @@ import { TERMS_VERSION } from "@/components/legal/TermsContent";
 import { useAdminAccess } from "@/lib/hooks/useAdminAccess";
 import { useSeasonalTheme } from "@/lib/hooks/useSeasonalTheme";
 import { SeasonalDecoration } from "@/components/seasonal/SeasonalDecoration";
+import { SeasonalPreviewTag } from "@/components/seasonal/SeasonalPreviewTag";
 
 const NAV_ITEMS = [
   { href: "/dashboard", label: "Overview", icon: LayoutGrid },
@@ -68,7 +69,7 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
   // Holiday UI (docs/holiday-ui-plan.md): the company's toggle, from the
   // company listener below; the hook adds Remote Config + the date window.
   const [holidayUiEnabled, setHolidayUiEnabled] = useState(false);
-  const seasonalTheme = useSeasonalTheme(holidayUiEnabled);
+  const { theme: seasonalTheme, preview: seasonalPreview } = useSeasonalTheme(holidayUiEnabled);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     if (typeof window === "undefined") return false;
@@ -300,6 +301,10 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
           )}
         </div>
         <PermissionToastHost />
+        {/* Localhost only: dropped from production builds. */}
+        {process.env.NODE_ENV === "development" && seasonalPreview && (
+          <SeasonalPreviewTag preview={seasonalPreview} companyEnabled={holidayUiEnabled} />
+        )}
       </main>
 
       {userData?.role === "owner" &&
