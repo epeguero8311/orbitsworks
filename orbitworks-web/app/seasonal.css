@@ -21,3 +21,30 @@
     animation: none !important;
   }
 }
+
+/* New Year's (+ Independence Day): firework bursts now and then; hidden
+   at rest (components/seasonal/shared/Bursts.tsx). */
+.hol-burst {
+  opacity: 0;
+  animation: hol-burst var(--hol-dur, 10s) ease-out var(--hol-delay, 0s) infinite;
+}
+
+@keyframes hol-burst {
+  0%,
+  84% {
+    opacity: 0;
+    transform: scale(0.3);
+  }
+  88% {
+    opacity: 1;
+    transform: scale(0.75);
+  }
+  95% {
+    opacity: 0.7;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.1);
+  }
+}

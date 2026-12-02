@@ -1,4 +1,5 @@
 import type { SeasonalTheme } from "@/lib/types";
+import { PLANNED_WINDOWS } from "@/lib/seasonal/plannedWindows";
 
 // Holiday UI theme registry (docs/holiday-ui-plan.md): every theme we
 // support. Pure (no React, no Firebase), so tests run it under plain Node.
@@ -8,4 +9,5 @@ export const SEASONAL_THEMES: readonly SeasonalTheme[] = [
     label: "Christmas",
     windowFor: (year) => ({ start: `${year}-12-01`, end: `${year}-12-26` }),
   },
+  { id: "new-year", label: "New Year's", windowFor: PLANNED_WINDOWS["new-year"] },
 ];
