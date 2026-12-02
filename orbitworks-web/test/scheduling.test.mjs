@@ -166,7 +166,7 @@ test("Day view: someone whose last shift was just deleted keeps an (empty, last)
   const shifts = [{ ...S("2026-12-01", 540, 600), id: "x", employeeId: "b", jobId: null }];
   const cols = (keep, f = {}) => D.dayColumns(emps, shifts, "2026-12-01", { ...W.EMPTY_ROW_FILTERS, ...f }, () => null, keep);
   assert.deepEqual(cols().map((c) => c.employee.id), ["b"]);
-  const kept = cols(new Set(["a"]), { siteId: "A" });
+  const kept = cols(new Set(["a"]), { siteIds: ["A"] });
   assert.deepEqual(kept.map((c) => [c.employee.id, c.segments.length, c.fromLastNight]), [["b", 1, false], ["a", 0, false]]);
 });
 
@@ -241,20 +241,44 @@ test("rows: active + anyone with a shift; site filter = assigned there or shift 
   const shifts = [WS("offShift", "2026-12-01", { siteId: "B" }), WS("bShiftA", "2026-12-02")];
   const ids = (f) => W.visibleEmployees(emps, shifts, { ...W.EMPTY_ROW_FILTERS, ...f }, titleOf).map((e) => e.id);
   assert.deepEqual(ids({}), ["act", "offShift", "b", "bShiftA"]);
-  assert.deepEqual(ids({ siteId: "A" }), ["act", "bShiftA"]);
-  assert.deepEqual(ids({ siteId: "B" }), ["offShift", "b", "bShiftA"]);
-  // Only people with shifts: at the filtered site when one is on.
+  assert.deepEqual(ids({ siteIds: ["A"] }), ["act", "bShiftA"]);
+  assert.deepEqual(ids({ siteIds: ["B"] }), ["offShift", "b", "bShiftA"]);
+  // 12/02 multi-select: two sites = either one (OR).
+  assert.deepEqual(ids({ siteIds: ["A", "B"] }), ["act", "offShift", "b", "bShiftA"]);
+  // Only people with shifts: at the filtered site(s) when one is on.
   assert.deepEqual(ids({ onlyWithShifts: true }), ["offShift", "bShiftA"]);
-  assert.deepEqual(ids({ siteId: "B", onlyWithShifts: true }), ["offShift"]);
-  // Show only one person overrides everything.
-  assert.deepEqual(ids({ siteId: "B", onlyEmployeeId: "act" }), ["act"]);
+  assert.deepEqual(ids({ siteIds: ["B"], onlyWithShifts: true }), ["offShift"]);
+  // Show only overrides everything; several people = all of them.
+  assert.deepEqual(ids({ siteIds: ["B"], onlyEmployeeIds: ["act"] }), ["act"]);
+  assert.deepEqual(ids({ onlyEmployeeIds: ["b", "act"] }), ["act", "b"]);
+});
+
+test("12/02 rows: Status filter = someone with a shift (or worked item) of a picked status; AND with site", () => {
+  const emps = [E("late"), E("done"), E("lateAtB"), E("worker"), E("none")];
+  const items = [
+    WS("late", "2026-12-01"),
+    WS("done", "2026-12-01"),
+    WS("lateAtB", "2026-12-01", { siteId: "B" }),
+    { ...WS("worker", "2026-12-01"), worked: true },
+  ];
+  const status = (i) => ("worked" in i ? "worked" : i.employeeId === "done" ? "done" : "late");
+  const ids = (f) => W.visibleEmployees(emps, items, { ...W.EMPTY_ROW_FILTERS, ...f }, titleOf, status).map((e) => e.id);
+  assert.deepEqual(ids({ statuses: ["late"] }), ["late", "lateAtB"]);
+  assert.deepEqual(ids({ statuses: ["late", "worked"] }), ["late", "lateAtB", "worker"]);
+  assert.deepEqual(ids({ statuses: ["late"], siteIds: ["B"] }), ["lateAtB"]); // a late shift AT B
+  assert.deepEqual(ids({ statuses: ["deleted"] }), []);
+  // Status not known (clock data still loading) -> no match.
+  assert.deepEqual(W.visibleEmployees(emps, items, { ...W.EMPTY_ROW_FILTERS, statuses: ["late"] }, titleOf).map((e) => e.id), []);
+  assert.equal(W.itemMatches({ siteId: "A" }, { siteIds: [], statuses: [] }, null), true);
+  assert.equal(W.itemMatches({ siteId: null }, { siteIds: ["A"], statuses: [] }, null), false);
 });
 
 test("rows: role group + search on name or title", () => {
   const emps = [E("1", { name: "Ana Reyes", jobId: "j1" }), E("2", { name: "Luis Cook", jobId: "j2" }), E("3", { name: "Bo" })];
   const ids = (f) => W.visibleEmployees(emps, [], { ...W.EMPTY_ROW_FILTERS, ...f }, titleOf).map((e) => e.id);
-  assert.deepEqual(ids({ group: "Server" }), ["1"]);
-  assert.deepEqual(ids({ group: "Other" }), ["3"]);
+  assert.deepEqual(ids({ groups: ["Server"] }), ["1"]);
+  assert.deepEqual(ids({ groups: ["Other"] }), ["3"]);
+  assert.deepEqual(ids({ groups: ["Server", "Other"] }), ["1", "3"]); // OR inside one filter
   assert.deepEqual(ids({ search: "cook" }), ["2"]);
   assert.deepEqual(ids({ search: "  SERV " }), ["1"]);
 });
@@ -262,8 +286,14 @@ test("rows: role group + search on name or title", () => {
 test("day header count: shown rows only, only the filtered site", () => {
   const days = ["2026-12-01", "2026-12-02"];
   const shifts = [WS("a", "2026-12-01"), WS("a", "2026-12-01", { siteId: "B" }), WS("hidden", "2026-12-01"), WS("a", "2026-12-09")];
-  assert.deepEqual(W.dayShiftCounts(days, shifts, new Set(["a"]), null), { "2026-12-01": 2, "2026-12-02": 0 });
-  assert.deepEqual(W.dayShiftCounts(days, shifts, new Set(["a"]), "B"), { "2026-12-01": 1, "2026-12-02": 0 });
+  const F = (f) => ({ ...W.EMPTY_ROW_FILTERS, ...f });
+  assert.deepEqual(W.dayShiftCounts(days, shifts, new Set(["a"]), F({})), { "2026-12-01": 2, "2026-12-02": 0 });
+  assert.deepEqual(W.dayShiftCounts(days, shifts, new Set(["a"]), F({ siteIds: ["B"] })), { "2026-12-01": 1, "2026-12-02": 0 });
+  assert.deepEqual(W.dayShiftCounts(days, shifts, new Set(["a"]), F({ siteIds: ["A", "B"] })), { "2026-12-01": 2, "2026-12-02": 0 });
+  // 12/02 Status filter: only shifts with a picked status count.
+  const st = (s) => (s.siteId === "B" ? "late" : "done");
+  assert.deepEqual(W.dayShiftCounts(days, shifts, new Set(["a"]), F({ statuses: ["late"] }), st), { "2026-12-01": 1, "2026-12-02": 0 });
+  assert.deepEqual(W.dayShiftCounts(days, shifts, new Set(["a"]), F({ siteIds: ["A"], statuses: ["late"] }), st), { "2026-12-01": 0, "2026-12-02": 0 });
 });
 
 test("most common times: highest count, tie -> earlier start; none -> fallback", () => {
@@ -292,7 +322,7 @@ test("business hours fallback, short name, compact time", () => {
 const copyArgs = (shifts, over = {}) => ({
   weekStart: "2026-11-30",
   shifts,
-  siteId: null,
+  siteIds: [],
   today: "2026-12-02",
   isActiveEmployee: (id) => id !== "gone",
   isActiveSite: (id) => id !== "closed",
@@ -326,7 +356,7 @@ test("copy last week: respects the site filter; same time at another site is not
   const all = W.planCopyLastWeek(copyArgs(shifts));
   assert.deepEqual(all.toCopy.map((s) => s.siteId), ["A"]);
   assert.equal(all.already, 1);
-  const onlyA = W.planCopyLastWeek(copyArgs(shifts, { siteId: "A" }));
+  const onlyA = W.planCopyLastWeek(copyArgs(shifts, { siteIds: ["A"] }));
   assert.deepEqual([onlyA.toCopy.length, onlyA.skipped], [1, 0]);
   assert.equal(W.copyConfirmText(onlyA), "Copy 1 shift from last week?");
 });
@@ -392,13 +422,22 @@ test("day columns: site filter = a shift that day there; role, search, show only
   ];
   const t = (e) => e.jobTitle || null;
   const names = (f) => D.dayColumns(emps, shifts, "2026-12-01", { ...W.EMPTY_ROW_FILTERS, ...f }, t).map((c) => c.employee.name);
-  assert.deepEqual(names({ siteId: "B" }), ["Bea", "Cal"]);
-  assert.deepEqual(names({ group: "Cook" }), ["Ana", "Cal"]);
+  assert.deepEqual(names({ siteIds: ["B"] }), ["Bea", "Cal"]);
+  assert.deepEqual(names({ groups: ["Cook"] }), ["Ana", "Cal"]);
+  assert.deepEqual(names({ groups: ["Cook", "Server"] }), ["Ana", "Bea", "Cal"]);
+  assert.deepEqual(names({ siteIds: ["B"], groups: ["Cook"] }), ["Cal"]); // AND across filters
   assert.deepEqual(names({ search: "serv" }), ["Bea"]);
-  assert.deepEqual(names({ onlyEmployeeId: "a", siteId: "B" }), ["Ana"]); // show only overrides
+  assert.deepEqual(names({ onlyEmployeeIds: ["a"], siteIds: ["B"] }), ["Ana"]); // show only overrides
+  assert.deepEqual(names({ onlyEmployeeIds: ["a", "c"] }), ["Ana", "Cal"]);
   assert.deepEqual(names({ onlyWithShifts: true }), ["Ana", "Bea", "Cal"]); // no effect in Day view
   // Cal keeps both blocks (other-site one gets faded in the UI).
-  assert.equal(D.dayColumns(emps, shifts, "2026-12-01", { ...W.EMPTY_ROW_FILTERS, siteId: "B" }, t)[1].segments.length, 2);
+  assert.equal(D.dayColumns(emps, shifts, "2026-12-01", { ...W.EMPTY_ROW_FILTERS, siteIds: ["B"] }, t)[1].segments.length, 2);
+  // 12/02 Status filter: a block that day with a picked status.
+  const st = (sh) => (sh.employeeId === "b" ? "notCompleted" : "done");
+  const byStatus = (f) => D.dayColumns(emps, shifts, "2026-12-01", { ...W.EMPTY_ROW_FILTERS, ...f }, t, undefined, st).map((c) => c.employee.name);
+  assert.deepEqual(byStatus({ statuses: ["notCompleted"] }), ["Bea"]);
+  assert.deepEqual(byStatus({ statuses: ["notCompleted", "done"] }), ["Ana", "Bea", "Cal"]);
+  assert.deepEqual(byStatus({ statuses: ["done"], siteIds: ["B"] }), ["Cal"]); // Cal's (cont.) block at B is done
 });
 
 test("lanes: overlaps side by side, touching = same lane, clusters separate", () => {
@@ -487,6 +526,44 @@ test("sessions: breaks + live Automatic Break, approved = frozen settings, open 
   assert.equal(St.workedMinutesIn(byDay, "e1", ["2026-11-30", d]), 435);
 });
 
+test("Dec 2: a future shift is only ever Scheduled - an open session from earlier in the week doesn't make it Working now", () => {
+  const sess = { id: "open", employeeId: "e1", siteId: "A", siteName: "", inMs: at("2026-11-30", 540), outMs: null, workedMs: 0, day: "2026-11-30" };
+  const spans = [
+    { id: "mon", employeeId: "e1", siteId: "A", startMs: at("2026-11-30", 540), endMs: at("2026-11-30", 1020) },
+    { id: "wed", employeeId: "e1", siteId: "A", startMs: at("2026-12-02", 540), endMs: at("2026-12-02", 1020) },
+    { id: "fri", employeeId: "e1", siteId: "A", startMs: at("2026-12-04", 540), endMs: at("2026-12-04", 1020) },
+  ];
+  const now = at("2026-12-01", 600); // Tuesday
+  const r = St.scheduleStatuses({ spans, sessions: [sess], nowMs: now, graceMin: 5, noClockInMin: 15, siteVisible: () => true });
+  assert.equal(r.byShift.get("mon").kind, "working");
+  assert.equal(r.byShift.get("wed").kind, "scheduled");
+  assert.equal(r.byShift.get("fri").kind, "scheduled");
+  // Never Late / No clock-in before the start either, at any grace.
+  for (const id of ["wed", "fri"]) assert.ok(!["working", "late", "noClockIn"].includes(r.byShift.get(id).kind));
+  // shiftStatus guard: a covered match before the start is ignored.
+  const span = spans[1];
+  assert.equal(St.shiftStatus(span, { session: sess, via: "covered" }, now, 5, 15).kind, "scheduled");
+  // A real early clock-in (within 60 min) does show Working now.
+  const early = { ...sess, id: "early", inMs: span.startMs - 10 * MIN };
+  assert.equal(St.shiftStatus(span, { session: early, via: "clockIn" }, span.startMs - 5 * MIN, 5, 15).kind, "working");
+});
+
+test("Dec 2 soft delete: isDeletedShift, label, deleted shifts add no Day view minutes", () => {
+  assert.equal(St.isDeletedShift({}), false);
+  assert.equal(St.isDeletedShift({ deletedAt: null, deletedBy: null }), false);
+  assert.equal(St.isDeletedShift({ deletedAt: ts(1) }), true);
+  assert.equal(St.isDeletedShift({ deletedAt: null, deletedBy: "uid1" }), true); // pending server time
+  assert.equal(St.statusLabel(St.DELETED_STATUS), "Deleted");
+  assert.equal(St.deletedText({ deletedAt: ts(Date.UTC(2026, 11, 2, 21, 15)), deletedByName: "Sam" }, TZ), "Deleted by Sam · Dec 2, 3:15 PM");
+  assert.equal(St.deletedText({ deletedAt: null, deletedByName: "" }, TZ), "Deleted");
+  const emps = [{ id: "e1", name: "Ana", active: true, assignedSiteIds: ["A"] }];
+  const live = { id: "a", employeeId: "e1", siteId: "A", jobId: null, day: "2026-12-01", start: 540, end: 600, breakMin: 0 };
+  const gone = { ...live, id: "b", start: 700, end: 900, deletedAt: ts(1), deletedBy: "u" };
+  const [col] = D.dayColumns(emps, [live, gone], "2026-12-01", W.EMPTY_ROW_FILTERS, () => null);
+  assert.equal(col.segments.length, 2); // both shown
+  assert.equal(col.minutes, 60); // only the live one counts
+});
+
 test("status: grace edge, 15-min no clock-in edge, covered never late, late stays late", () => {
   const span = { startMs: at("2026-12-01", 540), endMs: at("2026-12-01", 1020) };
   const sess = (inMin, outMin) => ({ id: "x", employeeId: "e1", siteId: "A", siteName: "", inMs: at("2026-12-01", inMin), outMs: outMin === null ? null : at("2026-12-01", outMin), workedMs: 0, day: "2026-12-01" });
@@ -502,6 +579,43 @@ test("status: grace edge, 15-min no clock-in edge, covered never late, late stay
   assert.equal(St.shiftStatus(span, null, at("2026-12-01", 554), 5, 15).kind, "scheduled");
   assert.equal(St.shiftStatus(span, null, at("2026-12-01", 555), 5, 15).kind, "noClockIn");
   assert.equal(St.statusLabel(St.HIDDEN_STATUS), "Status not shown (other site)");
+});
+
+test("12/02 Not completed: out more than Early clock-out after before the end; edge = Done; beats Late", () => {
+  const span = { startMs: at("2026-12-01", 540), endMs: at("2026-12-01", 1020) }; // 9 - 5
+  const sess = (inMin, outMin) => ({ id: "x", employeeId: "e1", siteId: "A", siteName: "", inMs: at("2026-12-01", inMin), outMs: outMin === null ? null : at("2026-12-01", outMin), workedMs: 0, day: "2026-12-01" });
+  const after = at("2026-12-01", 1100);
+  const st = (inMin, outMin, earlyOutMin = 15) =>
+    St.shiftStatus(span, { session: sess(inMin, outMin), via: "clockIn" }, after, 5, 15, { earlyOutMin });
+  assert.equal(st(540, 1005).kind, "done"); // exactly 15 before = Done
+  const nc = st(540, 1004);
+  assert.deepEqual([nc.kind, nc.earlyOutMin, nc.lateMin, nc.working], ["notCompleted", 16, null, false]);
+  assert.equal(St.statusLabel(nc), "Not completed · left 16 min early");
+  // 3:40 PM out of a 5 PM shift, 20 min late too -> Not completed (purple), late kept in the label.
+  const both = st(560, 940);
+  assert.deepEqual([both.kind, both.lateMin, both.earlyOutMin], ["notCompleted", 20, 80]);
+  assert.equal(St.statusLabel(both), "Not completed · left 1 h 20 min early · late 20 min");
+  // Late but stayed to the end -> still Late.
+  assert.equal(st(560, 1020).kind, "late");
+  // Setting 0 = any minute early.
+  assert.equal(st(540, 1019, 0).kind, "notCompleted");
+  assert.equal(st(540, 1020, 0).kind, "done");
+  // Without the setting (old callers): never Not completed.
+  assert.equal(St.shiftStatus(span, { session: sess(540, 900), via: "clockIn" }, after, 5, 15).kind, "done");
+});
+
+test("12/02 Not completed uses the shift's LAST clock-out: lunch out + back in = working, then Done", () => {
+  const d = "2026-12-01";
+  const shifts = [{ id: "s1", employeeId: "e1", siteId: "A", jobId: null, day: d, start: 540, end: 1020, breakMin: 0 }];
+  const se = (id, i, o) => ({ id, employeeId: "e1", siteId: "A", siteName: "", inMs: at(d, i), outMs: o === null ? null : at(d, o), workedMs: 0, day: d });
+  const run = (sessions, now) =>
+    St.scheduleStatuses({ spans: St.shiftSpans(shifts, TZ), sessions, nowMs: at(d, now), graceMin: 5, noClockInMin: 15, earlyOutMin: 15, siteVisible: () => true }).byShift.get("s1");
+  assert.equal(run([se("a", 540, 720)], 730).kind, "notCompleted"); // out at noon, not back (yet)
+  assert.equal(run([se("a", 540, 720), se("b", 750, null)], 800).kind, "working"); // back from lunch
+  assert.equal(run([se("a", 540, 720), se("b", 750, 1020)], 1100).kind, "done");
+  assert.equal(run([se("a", 540, 720), se("b", 750, 900)], 1100).earlyOutMin, 120);
+  // Deleted still wins over everything (the grid checks it first).
+  assert.equal(St.DELETED_STATUS.kind, "deleted");
 });
 
 test("statuses: other-site shifts hidden for site-limited; worked with no shift -> dashed item", () => {
@@ -524,7 +638,7 @@ test("statuses: other-site shifts hidden for site-limited; worked with no shift 
   assert.deepEqual(D.daySegments(items, "2026-12-02").map((g) => [g.top, g.bottom, g.cont]), [[0, 120, true]]);
 });
 
-test("issues: per type, site filter, one per kind/person/day, warning tag kinds only", () => {
+test("issues: per type, site filter, one per kind/person/day, warning tag kinds only; attendance never in Issues (12/02)", () => {
   const sh = (id, emp, day, start, end, siteId = "A") => ({ id, employeeId: emp, siteId, jobId: null, day, start, end, breakMin: 0 });
   const shifts = [
     sh("a1", "a", "2026-12-01", 540, 1020),
@@ -556,12 +670,16 @@ test("issues: per type, site filter, one per kind/person/day, warning tag kinds 
     rangeLabel: () => "9-5",
   });
   const kinds = (list) => [...new Set(list.map((i) => `${i.kind}:${i.employeeId}`))].sort();
+  // late (a1), no clock-in (b1) and worked-no-shift (z) are passed in but
+  // stay out: they are shift colors + Approvals flags, not Issues.
   assert.deepEqual(kinds(all), [
-    "doubleBooked:a", "inactive:d", "late:a", "noClockIn:b", "otherSite:b", "overDayMax:d", "overtime:o", "shortRest:c", "workedNoShift:z",
+    "doubleBooked:a", "inactive:d", "otherSite:b", "overDayMax:d", "overtime:o", "shortRest:c",
   ]);
-  const onlyB = St.visibleIssues(all, "B");
-  assert.deepEqual(kinds(onlyB), ["inactive:d", "noClockIn:b", "otherSite:b", "overtime:o"]);
-  assert.equal(St.visibleIssues(all, null).filter((i) => i.kind === "doubleBooked").length, 1); // both shifts -> one item
+  for (const k of ["late", "noClockIn", "workedNoShift", "early", "wrongSite"]) assert.ok(!St.ISSUE_ORDER.includes(k), k);
+  const onlyB = St.visibleIssues(all, ["B"]);
+  assert.deepEqual(kinds(onlyB), ["inactive:d", "otherSite:b", "overtime:o"]);
+  assert.equal(St.visibleIssues(all, []).filter((i) => i.kind === "doubleBooked").length, 1); // both shifts -> one item
+  assert.deepEqual(kinds(St.visibleIssues(all, ["A", "B"])), kinds(St.visibleIssues(all, [])));
   assert.equal(St.hasWarningTag(all, "a"), true); // double-booked
   assert.equal(St.hasWarningTag(all, "b"), false); // other site + no clock-in = no tag
   assert.equal(St.hasWarningTag(all, "o"), false); // overtime has its own OT tag
@@ -570,7 +688,7 @@ test("issues: per type, site filter, one per kind/person/day, warning tag kinds 
 
 test("badge counts actionable only; site-limited: an other-site session matched to their shift (Step 6) is not No clock-in", () => {
   const I = (kind) => ({ kind, employeeId: "e", day: null, siteId: null, text: "" });
-  assert.equal(St.actionableCount([I("late"), I("workedNoShift"), I("otherSite"), I("overtime")]), 2);
+  assert.equal(St.actionableCount([I("doubleBooked"), I("otherSite"), I("overtime")]), 2);
   const d = "2026-12-01";
   const spans = St.shiftSpans([{ id: "s1", employeeId: "e1", siteId: "A", jobId: null, day: d, start: 540, end: 1020, breakMin: 0 }], TZ);
   const args = { spans, sessions: [], nowMs: at(d, 600), graceMin: 5, noClockInMin: 15, siteVisible: () => true };
@@ -585,24 +703,28 @@ test("badge counts actionable only; site-limited: an other-site session matched 
   assert.deepEqual(r.unmatched, []);
 });
 
-test("Filters panel: Job site counts, clears and lists like the other filters", () => {
-  const all = { siteId: "A", group: "Cook", search: "ana", onlyWithShifts: true, onlyEmployeeId: "e1" };
+test("Filters panel: one count per picked value; clears and lists like the other filters", () => {
+  const all = { siteIds: ["A", "B"], groups: ["Cook"], statuses: ["late"], search: "ana", onlyWithShifts: true, onlyEmployeeIds: ["e1"] };
   assert.equal(W.activeFilterCount(W.EMPTY_ROW_FILTERS, "week"), 0);
-  assert.equal(W.activeFilterCount({ ...W.EMPTY_ROW_FILTERS, siteId: "A" }, "week"), 1);
-  assert.equal(W.activeFilterCount({ ...W.EMPTY_ROW_FILTERS, siteId: "A" }, "day"), 1);
-  assert.equal(W.activeFilterCount(all, "week"), 3);
-  assert.equal(W.activeFilterCount(all, "day"), 2); // "Only people with shifts" has no effect in Day view
-  // Clear filters: the panel's three; search and Show only stay. Day view keeps "Only people with shifts".
-  assert.deepEqual(W.clearPanelFilters(all, "week"), { ...W.EMPTY_ROW_FILTERS, search: "ana", onlyEmployeeId: "e1" });
-  assert.deepEqual(W.clearPanelFilters(all, "day"), { ...W.EMPTY_ROW_FILTERS, search: "ana", onlyEmployeeId: "e1", onlyWithShifts: true });
+  assert.equal(W.activeFilterCount({ ...W.EMPTY_ROW_FILTERS, siteIds: ["A"] }, "week"), 1);
+  assert.equal(W.activeFilterCount({ ...W.EMPTY_ROW_FILTERS, siteIds: ["A"] }, "day"), 1);
+  assert.equal(W.activeFilterCount(all, "week"), 5);
+  assert.equal(W.activeFilterCount(all, "day"), 4); // "Only people with shifts" has no effect in Day view
+  // Clear filters: the panel's; search and Show only stay. Day view keeps "Only people with shifts".
+  assert.deepEqual(W.clearPanelFilters(all, "week"), { ...W.EMPTY_ROW_FILTERS, search: "ana", onlyEmployeeIds: ["e1"] });
+  assert.deepEqual(W.clearPanelFilters(all, "day"), { ...W.EMPTY_ROW_FILTERS, search: "ana", onlyEmployeeIds: ["e1"], onlyWithShifts: true });
+  // Clear all (chips): Show only too; search keeps its box.
+  assert.deepEqual(W.clearAllFilters(all, "week"), { ...W.EMPTY_ROW_FILTERS, search: "ana" });
+  assert.deepEqual(W.toggleValue(["a"], "b"), ["a", "b"]);
+  assert.deepEqual(W.toggleValue(["a", "b"], "a"), ["b"]);
   // Options: active A-Z, plus the filtered one if it went inactive.
   const sites = [
     { id: "B", name: "Beta", active: true },
     { id: "X", name: "Closed", active: false },
     { id: "A", name: "Alpha", active: true },
   ];
-  const names = (id) => W.siteFilterOptions(sites, id).map((s) => s.name);
-  assert.deepEqual(names(null), ["Alpha", "Beta"]);
-  assert.deepEqual(names("X"), ["Alpha", "Beta", "Closed"]);
+  const names = (ids) => W.siteFilterOptions(sites, ids).map((s) => s.name);
+  assert.deepEqual(names([]), ["Alpha", "Beta"]);
+  assert.deepEqual(names(["X", "A"]), ["Alpha", "Beta", "Closed"]);
   assert.deepEqual(sites.map((s) => s.id), ["B", "X", "A"]); // not sorted in place
 });

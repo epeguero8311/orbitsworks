@@ -13,7 +13,8 @@ import { pairReportShifts } from "@/lib/reportOvertime";
 import { applyAutoBreak } from "@/lib/autoBreak";
 import { accumulateWorkedMs } from "@/lib/clockStatus";
 import { overtimeDayKey } from "@/lib/overtime";
-import { matchShifts, type MatchShift, type ShiftMatch } from "@/lib/shiftMatch";
+import { matchShifts, shiftLastOut, type MatchShift, type ShiftMatch } from "@/lib/shiftMatch";
+import { formatDurationMin } from "@/lib/durationText";
 
 const MIN_MS = 60_000;
 
@@ -34,6 +35,7 @@ export function shiftSpans(shifts: (ShiftLike & { id: string })[], timeZone: str
     siteId: s.siteId,
     startMs: zonedMs(s.day, s.start, timeZone),
     endMs: zonedMs(s.day, s.end, timeZone),
+    dayStartMs: zonedMs(s.day, 0, timeZone),
   }));
 }
 
@@ -116,11 +118,35 @@ export function buildWorkSessions(
 
 // ---- status ----
 
-export type ShiftStatusKind = "scheduled" | "working" | "late" | "noClockIn" | "done" | "hidden";
+export type ShiftStatusKind = "scheduled" | "working" | "late" | "noClockIn" | "notCompleted" | "done" | "hidden" | "deleted";
+
+// Soft delete (Dec 2): a shift with deletedAt set. Shown on the grid
+// (striped), counts for nothing else.
+// deletedBy too: right after a delete, the local snapshot shows the
+// pending server deletedAt as null.
+export function isDeletedShift(s: object | null | undefined): boolean {
+  if (!s) return false;
+  const { deletedAt, deletedBy } = s as { deletedAt?: unknown; deletedBy?: unknown };
+  return (deletedAt !== undefined && deletedAt !== null) || (typeof deletedBy === "string" && deletedBy !== "");
+}
+
+// "Deleted by Sam · Dec 2, 3:15 PM" (company time zone); a just-written
+// delete has no server time yet.
+export function deletedText(
+  s: { deletedAt?: { toMillis(): number } | null; deletedByName?: string | null },
+  timeZone: string
+): string {
+  const by = s.deletedByName ? ` by ${s.deletedByName}` : "";
+  const ms = s.deletedAt?.toMillis?.();
+  if (typeof ms !== "number") return `Deleted${by}`;
+  const when = new Intl.DateTimeFormat("en-US", { timeZone, month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(ms);
+  return `Deleted${by} · ${when}`;
+}
 
 export type ShiftStatus = {
   kind: ShiftStatusKind;
-  lateMin: number | null; // late only
+  lateMin: number | null; // late only (also kept on Not completed when it was late)
+  earlyOutMin: number | null; // notCompleted only: clocked out this many min before the end
   working: boolean; // its session is clocked in now
   session: WorkSession | null;
 };
@@ -129,26 +155,39 @@ export type ShiftStatus = {
 // the start (a session already running at the start is never late); late
 // stays late while working and after. No clock-in = none by
 // `noClockInMin` (the "No clock-in after" setting) after the start.
+// A shift that hasn't started can only be Scheduled - unless a real
+// clock-in already matched it (same day, however early = Working now).
+// 12/02 Not completed: clocked out (the shift's LAST clock-out - see
+// shiftLastOut - when `end` is given) more than `end.earlyOutMin` (the
+// "Early clock-out after" setting) before the shift's end. Beats Late.
 export function shiftStatus(
   span: { startMs: number; endMs: number },
   match: { session: WorkSession; via: ShiftMatch["via"] } | null,
   nowMs: number,
   graceMin: number,
-  noClockInMin: number
+  noClockInMin: number,
+  end?: { earlyOutMin: number; lastOut?: { outMs: number | null; open: boolean } }
 ): ShiftStatus {
+  if (match && match.via === "covered" && nowMs < span.startMs) match = null;
   if (match) {
-    const working = match.session.outMs === null;
+    const working = end?.lastOut ? end.lastOut.open : match.session.outMs === null;
     const lateBy = match.via === "clockIn" ? match.session.inMs - span.startMs : 0;
-    if (lateBy > graceMin * MIN_MS) {
-      return { kind: "late", lateMin: Math.floor(lateBy / MIN_MS), working, session: match.session };
+    const lateMin = lateBy > graceMin * MIN_MS ? Math.floor(lateBy / MIN_MS) : null;
+    const outMs = end?.lastOut ? end.lastOut.outMs : match.session.outMs;
+    if (!working && end && outMs !== null && outMs < span.endMs - end.earlyOutMin * MIN_MS) {
+      const earlyOutMin = Math.floor((span.endMs - outMs) / MIN_MS);
+      return { kind: "notCompleted", lateMin, earlyOutMin, working: false, session: match.session };
     }
-    return { kind: working ? "working" : "done", lateMin: null, working, session: match.session };
+    if (lateMin !== null) return { kind: "late", lateMin, earlyOutMin: null, working, session: match.session };
+    return { kind: working ? "working" : "done", lateMin: null, earlyOutMin: null, working, session: match.session };
   }
-  if (nowMs < span.startMs + noClockInMin * MIN_MS) return { kind: "scheduled", lateMin: null, working: false, session: null };
-  return { kind: "noClockIn", lateMin: null, working: false, session: null };
+  if (nowMs < span.startMs + noClockInMin * MIN_MS) return { kind: "scheduled", lateMin: null, earlyOutMin: null, working: false, session: null };
+  return { kind: "noClockIn", lateMin: null, earlyOutMin: null, working: false, session: null };
 }
 
-export const HIDDEN_STATUS: ShiftStatus = { kind: "hidden", lateMin: null, working: false, session: null };
+export const HIDDEN_STATUS: ShiftStatus = { kind: "hidden", lateMin: null, earlyOutMin: null, working: false, session: null };
+export const DELETED_STATUS: ShiftStatus = { kind: "deleted", lateMin: null, earlyOutMin: null, working: false, session: null };
+
 
 export function statusLabel(s: ShiftStatus): string {
   switch (s.kind) {
@@ -157,13 +196,17 @@ export function statusLabel(s: ShiftStatus): string {
     case "working":
       return "Working now";
     case "late":
-      return `Late ${s.lateMin} min · ${s.working ? "working now" : "done"}`;
+      return `Late ${formatDurationMin(s.lateMin ?? 0)} · ${s.working ? "working now" : "done"}`;
     case "noClockIn":
       return "No clock-in";
+    case "notCompleted":
+      return `Not completed · left ${formatDurationMin(s.earlyOutMin ?? 0)} early${s.lateMin !== null ? ` · late ${formatDurationMin(s.lateMin)}` : ""}`;
     case "done":
       return "Done";
     case "hidden":
       return "Status not shown (other site)";
+    case "deleted":
+      return "Deleted";
   }
 }
 
@@ -180,9 +223,11 @@ export function scheduleStatuses(args: {
   nowMs: number;
   graceMin: number;
   noClockInMin: number;
+  // "Early clock-out after" (12/02). Absent = no Not completed.
+  earlyOutMin?: number;
   siteVisible: (siteId: string | null) => boolean;
 }): { byShift: Map<string, ShiftStatus>; unmatched: WorkSession[] } {
-  const { byShift: matches, unmatchedSessionIds } = matchShifts(args.sessions, args.spans);
+  const { byShift: matches, unmatchedSessionIds } = matchShifts(args.sessions, args.spans, args.nowMs);
   const sessionById = new Map(args.sessions.map((s) => [s.id, s]));
   const byShift = new Map<string, ShiftStatus>();
   for (const span of args.spans) {
@@ -192,7 +237,8 @@ export function scheduleStatuses(args: {
     }
     const m = matches.get(span.id);
     const session = m ? sessionById.get(m.sessionId) : undefined;
-    const st = shiftStatus(span, m && session ? { session, via: m.via } : null, args.nowMs, args.graceMin, args.noClockInMin);
+    const end = typeof args.earlyOutMin === "number" ? { earlyOutMin: args.earlyOutMin, lastOut: shiftLastOut(span, args.sessions) } : undefined;
+    const st = shiftStatus(span, m && session ? { session, via: m.via } : null, args.nowMs, args.graceMin, args.noClockInMin, end);
     byShift.set(span.id, st);
   }
   const unmatched = unmatchedSessionIds
@@ -255,42 +301,37 @@ export function workedItems(sessions: WorkSession[], timeZone: string, nowMs: nu
 
 // ---- issues ----
 
+// 12/02: Issues = scheduling problems only (overlaps, hours limits,
+// overtime, rest gaps, inactive people still scheduled). Attendance (late,
+// early, wrong site, no clock-in, worked with no shift) is the shift's
+// color here and a flag in Approvals (lib/sessionWarnings.ts).
 export type IssueKind =
-  | "noClockIn"
-  | "late"
   | "doubleBooked"
   | "otherSite"
   | "shortRest"
   | "overDayMax"
   | "overtime"
-  | "inactive"
-  | "workedNoShift";
+  | "inactive";
 
 export const ISSUE_ORDER: IssueKind[] = [
-  "noClockIn",
-  "late",
   "doubleBooked",
   "shortRest",
   "overDayMax",
   "overtime",
   "inactive",
-  "workedNoShift",
   "otherSite",
 ];
 
 export const ISSUE_TITLES: Record<IssueKind, string> = {
-  noClockIn: "No clock-in",
-  late: "Late",
   doubleBooked: "Double-booked same site",
   shortRest: "Short rest",
   overDayMax: "Over max hours in a day",
   overtime: "Overtime",
   inactive: "Inactive employee still scheduled",
-  workedNoShift: "Worked, no shift",
   otherSite: "At two locations at once (allowed)",
 };
 
-// Answer 3: the row's warning tag. Late / no clock-in are colors only.
+// Answer 3: the row's warning tag.
 export const TAG_KINDS: ReadonlySet<IssueKind> = new Set<IssueKind>(["doubleBooked", "shortRest", "overDayMax", "inactive"]);
 
 export type Issue = {
@@ -311,15 +352,11 @@ export function weekIssues(args: {
   employeeIds: string[];
   employee: (id: string) => { active: boolean; assignedSiteIds?: string[] } | null;
   shifts: IssueShift[]; // everything loaded (previous week too: short rest)
-  statuses: Map<string, ShiftStatus>;
-  unmatched: WorkSession[];
   siteName: (siteId: string) => string;
   weeklyOvertimeHours: number;
   weekStartsOn: number;
   minRestHours: number;
   maxDayHours: number;
-  timeLabel: (ms: number) => string;
-  rangeLabel: (s: { start: number; end: number }) => string;
 }): Issue[] {
   const weekEnd = addDays(args.weekStart, 6);
   const inWeek = (d: string) => d >= args.weekStart && d <= weekEnd;
@@ -354,23 +391,6 @@ export function weekIssues(args: {
           out.push({ kind: "inactive", employeeId: id, day: null, siteId: null, text: "Inactive but still scheduled this week." });
         }
       }
-      const st = args.statuses.get(c.id);
-      if (st?.kind === "late") {
-        out.push({ kind: "late", employeeId: id, day: c.day, siteId: c.siteId, text: `${args.rangeLabel(c)} · clocked in ${st.lateMin} min late.` });
-      } else if (st?.kind === "noClockIn") {
-        out.push({ kind: "noClockIn", employeeId: id, day: c.day, siteId: c.siteId, text: `${args.rangeLabel(c)} · no clock-in.` });
-      }
-    }
-    for (const s of args.unmatched) {
-      if (s.employeeId !== id || !inWeek(s.day)) continue;
-      const until = s.outMs === null ? "now" : args.timeLabel(s.outMs);
-      out.push({
-        kind: "workedNoShift",
-        employeeId: id,
-        day: s.day,
-        siteId: s.siteId,
-        text: `Worked ${args.timeLabel(s.inMs)} - ${until}${s.siteName ? ` at ${s.siteName}` : ""} with no shift.`,
-      });
     }
   }
   return out;
@@ -378,12 +398,12 @@ export function weekIssues(args: {
 
 // The Issues panel / badge: narrowed by the Job site filter (site-bound
 // items only at that site), one item per kind + person + day.
-export function visibleIssues(issues: Issue[], siteId: string | null): Issue[] {
+export function visibleIssues(issues: Issue[], siteIds: string[]): Issue[] {
   const seen = new Set<string>();
   const out: Issue[] = [];
   for (const i of issues) {
-    if (siteId && i.siteId !== null && i.siteId !== siteId) continue;
-    const k = `${i.kind}|${i.employeeId}|${i.day ?? ""}|${i.kind === "workedNoShift" || i.kind === "late" || i.kind === "noClockIn" ? i.text : ""}`;
+    if (siteIds.length > 0 && i.siteId !== null && !siteIds.includes(i.siteId)) continue;
+    const k = `${i.kind}|${i.employeeId}|${i.day ?? ""}`;
     if (seen.has(k)) continue;
     seen.add(k);
     out.push(i);
@@ -392,7 +412,7 @@ export function visibleIssues(issues: Issue[], siteId: string | null): Issue[] {
 }
 
 // Not counted in the Issues badge (still listed, at the bottom, collapsed).
-export const INFO_KINDS: ReadonlySet<IssueKind> = new Set<IssueKind>(["workedNoShift", "otherSite"]);
+export const INFO_KINDS: ReadonlySet<IssueKind> = new Set<IssueKind>(["otherSite"]);
 
 export function actionableCount(issues: Issue[]): number {
   return issues.filter((i) => !INFO_KINDS.has(i.kind)).length;

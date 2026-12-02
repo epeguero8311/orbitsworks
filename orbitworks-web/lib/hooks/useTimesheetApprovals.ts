@@ -448,6 +448,8 @@ export function useTimesheetApprovals(startDate: string, endDate: string = start
                 isPro,
                 siteExits: exitsByClockIn.get(pendingIn.id) ?? [],
                 sessionEvents,
+                siteNameOf: (id) => siteNameById.get(id),
+                earlyClockOutAfterMin: settings.schedulingSettings.earlyClockOutAfterMin,
                 ...(otInfo
                   ? {
                       overtimeOn: {

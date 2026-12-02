@@ -98,6 +98,16 @@ test("update: changing, adding or removing them is refused for every client role
   await assertFails(setDoc(ev(sup(), "matched"), { ...payload("matched"), shiftId: "other" }, { merge: true }));
   await assertFails(setDoc(ev(sup(), "matched"), { scheduledJobId: "driver" }, { merge: true }));
   await assertFails(updateDoc(ev(emp(), "matched"), { shiftId: "other" }));
+  // 12/02: shiftCheck (the Approvals attendance flags' source) - server only too.
+  await assertFails(updateDoc(ev(adm(), "adminIn"), { shiftCheck: null }));
+  await assertFails(updateDoc(ev(own(), "adminIn"), { shiftCheck: { kind: "none" } }));
+  await assertFails(setDoc(ev(sup(), "matched"), { shiftCheck: { kind: "shift", startMs: 1, endMs: 2, siteId: "x" } }, { merge: true }));
+});
+
+test("12/02 create: no client role may set shiftCheck", async () => {
+  await assertFails(setDoc(ev(sup(), "c1"), { ...payload("c1"), shiftCheck: null }, { merge: true }));
+  await assertFails(setDoc(ev(adm(), "c2"), { ...payload("c2", "admin-uid"), shiftCheck: { kind: "none" } }));
+  await assertFails(setDoc(ev(emp(), "c3"), { ...payload("c3", "emp-uid"), shiftCheck: { kind: "none" } }));
 });
 
 test("update: a write that leaves them unchanged still passes (supervisor replay + photo merge, admin edit)", async () => {

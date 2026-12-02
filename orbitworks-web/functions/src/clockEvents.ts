@@ -20,7 +20,7 @@ import { checkFaceMatch, REKOGNITION_ACCESS_KEY_ID, REKOGNITION_SECRET_ACCESS_KE
 import { correctClockEventSchema, CORRECTION_FUTURE_SLACK_MS, findCorrectionConflict, correctionConflictMessage } from "./clockCorrectionValidators";
 import { reassignClockSessionSchema, collectSessionEvents, findOverlap, overlapMessage, type SessionEvent } from "./sessionReassignValidators";
 import { loadAdminCaller, requirePermission, requireEventShiftSite, requireShiftSite, requireSite } from "./adminAccess";
-import { rematchClockInSafe } from "./shiftJobMatch";
+import { rematchClockInSafe, stampClockOutsForEventSafe } from "./shiftJobMatch";
 
 // Duplicated from lib/stripe/tiers.ts's isProPlan - see geocoding.ts for
 // why this can't just be imported.
@@ -793,6 +793,9 @@ export const onClockEventCreated = onDocumentCreated(
     if (data.type === "out") {
       const outMs = (data.adjustedTimestamp ?? data.timestamp)?.toMillis?.() ?? Date.now();
       await closeOpenSiteExits(companyId, employeeId, outMs, data.source === "autoClockOut" ? "autoClockOut" : "clockOut");
+      // 12/02: the shift this clock-out ended (Approvals "Clocked out
+      // early" flag). Never throws.
+      await stampClockOutsForEventSafe(companyId, event.params.eventId);
     }
 
     // Phone sync always wins (Auto Clock-Out) - fully isolated from
@@ -1070,7 +1073,9 @@ export const correctClockEvent = onCall(async (request) => {
 
   // Scheduling V1 Step 6 (decision 11): a moved clock-in may now match
   // another shift (pending only - the approved check above already ran).
+  // 12/02: a moved clock-out -> its clock-out check again.
   if (event.type === "in") await rematchClockInSafe(callerCompanyId, eventId);
+  else await stampClockOutsForEventSafe(callerCompanyId, eventId);
 
   return { success: true };
 });
@@ -1195,6 +1200,7 @@ export const reassignClockEvent = onCall({ secrets: [REKOGNITION_ACCESS_KEY_ID, 
 
   // Scheduling V1 Step 6: a clock-in on another employee = their shifts.
   if (event.type === "in") await rematchClockInSafe(callerCompanyId, eventId);
+  else await stampClockOutsForEventSafe(callerCompanyId, eventId);
 
   return { success: true };
 });

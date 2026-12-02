@@ -127,17 +127,52 @@ test("back-to-back shifts -> the clock-in matches the first; nothing extra is wr
   assert.equal("shiftId" in (await ev(c, "out1")), false);
 });
 
-test("60 min early matches, 61 min early does not; after the shift end does not", async () => {
+test("12/02: same day matches however early (61 min, 6 AM); the day before and after the end do not", async () => {
   const c = await freshCompany();
   await shift(c, "sh", 16, H(10), H(14), { jobId: "foreman" });
   await punch(c, "m60", "in", at(16, H(9)));
   await punch(c, "m61", "in", at(16, H(8, 59)), { employeeId: "e1" });
+  await punch(c, "six", "in", at(16, H(6)));
+  await punch(c, "prevDay", "in", at(15, H(23)));
   await punch(c, "end", "in", at(16, H(14)));
   await punch(c, "after", "in", at(16, H(14, 1)));
   assert.deepEqual(await match(c, "m60"), ["sh", "foreman"]);
-  assert.equal("shiftId" in (await ev(c, "m61")), false);
+  assert.deepEqual(await match(c, "m61"), ["sh", "foreman"]);
+  assert.deepEqual(await match(c, "six"), ["sh", "foreman"]);
+  assert.equal((await ev(c, "prevDay")).shiftId ?? null, null);
   assert.deepEqual(await match(c, "end"), ["sh", "foreman"]);
-  assert.equal("shiftId" in (await ev(c, "after")), false);
+  assert.equal((await ev(c, "after")).shiftId, null);
+});
+
+test("12/02 Leila: 9:54 AM punch for an 11 AM - 5 PM shift -> matched, shiftCheck has the shift's times + site", async () => {
+  const c = await freshCompany();
+  await shift(c, "leila", 16, H(11), H(17), { siteId: "siteB" });
+  await punch(c, "in1", "in", at(16, H(9, 54)), { siteId: "siteB", siteName: "siteB" });
+  const d = await ev(c, "in1");
+  assert.equal(d.shiftId, "leila");
+  assert.deepEqual(d.shiftCheck, { kind: "shift", startMs: at(16, H(11)), endMs: at(16, H(17)), siteId: "siteB" });
+});
+
+test("12/02 shiftCheck: no shift while the company schedules -> {kind:none}; a company with no shifts -> nothing written", async () => {
+  const c = await freshCompany();
+  await shift(c, "other", 18, H(8), H(16), { employeeId: "e2" }); // someone else, 2 days later
+  await punch(c, "in1", "in", at(16, H(8)));
+  const d = await ev(c, "in1");
+  assert.equal(d.shiftId, null);
+  assert.deepEqual(d.shiftCheck, { kind: "none" });
+  assert.equal(await sjm.rematchClockIn(c, "in1"), "unchanged");
+  const c2 = await freshCompany();
+  await punch(c2, "in1", "in", at(16, H(8)));
+  assert.equal("shiftCheck" in (await ev(c2, "in1")), false);
+  // A shift added afterwards -> the clock-in gets it (onShiftWritten).
+  await shift(c2, "sh", 16, H(12), H(16), { siteId: "siteA" });
+  assert.equal((await ev(c2, "in1")).shiftCheck.kind, "shift");
+  // Soft-deleted -> back to "none" (the deleted shift doesn't count as scheduling either way,
+  // but there are no other shifts -> null = no flag).
+  await writeShift(c2, "sh", { deletedAt: ts(at(16, H(9))), deletedBy: "admin" });
+  const after = await ev(c2, "in1");
+  assert.equal(after.shiftId, null);
+  assert.equal(after.shiftCheck, null);
 });
 
 test("overnight shift (day = start day, company time zone) + 60 min early across midnight", async () => {
@@ -171,10 +206,11 @@ test("shift job changed while pending -> scheduledJobId follows; shift moved/del
   // Break-only edit: the trigger does nothing.
   await writeShift(c, "sh", { breakMin: 30 });
   assert.deepEqual(await match(c, "in1"), ["sh", "driver"]);
-  // Moved to the afternoon: the 8 AM clock-in no longer matches.
-  await writeShift(c, "sh", { start: H(13), end: H(17) });
+  // Moved to the next day: the 8 AM clock-in no longer matches (12/02: a
+  // same-day afternoon shift still would - however early).
+  await writeShift(c, "sh", { day: "2026-11-17" });
   assert.deepEqual(await match(c, "in1"), [null, null]);
-  await writeShift(c, "sh", { start: H(8), end: H(16) });
+  await writeShift(c, "sh", { day: "2026-11-16" });
   assert.deepEqual(await match(c, "in1"), ["sh", "driver"]);
   await writeShift(c, "sh", null);
   assert.deepEqual(await match(c, "in1"), [null, null]);
@@ -183,13 +219,63 @@ test("shift job changed while pending -> scheduledJobId follows; shift moved/del
   assert.deepEqual(await match(c, "in1"), ["sh2", "foreman"]);
 });
 
+test("12/02 clock-out check: out at 3:40 PM of an 11-5 shift -> shiftCheck on the clock-out; lunch out then back in -> only the last out", async () => {
+  const c = await freshCompany();
+  await shift(c, "sh", 16, H(11), H(17), { siteId: "siteB" });
+  await punch(c, "in1", "in", at(16, H(10, 50)), { siteId: "siteB", siteName: "siteB" });
+  await punch(c, "out1", "out", at(16, H(15, 40)));
+  assert.deepEqual((await ev(c, "out1")).shiftCheck, { kind: "shift", startMs: at(16, H(11)), endMs: at(16, H(17)), siteId: "siteB" });
+  // Back after a break: out1 is no longer the end -> cleared; the new last out gets it.
+  await punch(c, "in2", "in", at(16, H(16)));
+  assert.equal((await ev(c, "out1")).shiftCheck, null);
+  await punch(c, "out2", "out", at(16, H(16, 30)));
+  assert.equal((await ev(c, "out2")).shiftCheck.kind, "shift");
+  assert.equal((await ev(c, "out1")).shiftCheck, null);
+});
+
+test("12/02 clock-out check: no shift -> nothing written; shift added later / moved -> follows; approved -> frozen", async () => {
+  const c = await freshCompany();
+  await punch(c, "in1", "in", at(16, H(8)));
+  await punch(c, "out1", "out", at(16, H(12)));
+  assert.equal("shiftCheck" in (await ev(c, "out1")), false);
+  await shift(c, "sh", 16, H(8), H(16));
+  assert.equal((await ev(c, "out1")).shiftCheck.endMs, at(16, H(16)));
+  await writeShift(c, "sh", { end: H(18) });
+  assert.equal((await ev(c, "out1")).shiftCheck.endMs, at(16, H(18)));
+  await co(c).collection("timesheetApprovals").doc("in1").set({ status: "approved" }, { merge: true });
+  await writeShift(c, "sh", { end: H(17) });
+  assert.equal((await ev(c, "out1")).shiftCheck.endMs, at(16, H(18)));
+  // A session over before the shift starts ends no shift.
+  const c2 = await freshCompany();
+  await shift(c2, "sh", 16, H(9), H(17));
+  await punch(c2, "in1", "in", at(16, H(6)));
+  await punch(c2, "out1", "out", at(16, H(7)));
+  assert.equal("shiftCheck" in (await ev(c2, "out1")), false);
+});
+
+test("soft delete: the clock-in is un-matched, the shift no longer matches new punches; helpers treat it as a delete", async () => {
+  const c = await freshCompany();
+  await shift(c, "sh", 16, H(8), H(16), { jobId: "foreman" });
+  await punch(c, "in1", "in", at(16, H(8)));
+  assert.deepEqual(await match(c, "in1"), ["sh", "foreman"]);
+  await writeShift(c, "sh", { deletedAt: ts(at(16, H(9))), deletedBy: `admin-${c}`, deletedByName: "Admin" });
+  assert.deepEqual(await match(c, "in1"), [null, null]);
+  await punch(c, "in2", "in", at(16, H(12)));
+  assert.deepEqual(await match(c, "in2"), [null, null]);
+  const live = { employeeId: "e1", day: "2026-11-16", start: H(8), end: H(16) };
+  assert.equal(sjm.shiftSpan("x", { ...live, deletedAt: ts(1) }, "America/Chicago"), null);
+  assert.notEqual(sjm.shiftSpan("x", { ...live, deletedAt: null }, "America/Chicago"), null);
+  assert.equal(sjm.shiftMatchFieldsChanged(live, { ...live, deletedAt: ts(1) }), true);
+  assert.equal(sjm.shiftMatchFieldsChanged(live, { ...live }), false);
+});
+
 test("shift moved to another employee -> old clock-in cleared, the new employee's clock-in matched", async () => {
   const c = await freshCompany();
   await shift(c, "sh", 16, H(8), H(16), { jobId: "foreman" });
   await punch(c, "juanIn", "in", at(16, H(8)));
   await punch(c, "anaIn", "in", at(16, H(8, 15)), { employeeId: "e2", employeeName: "Ana" });
   assert.deepEqual(await match(c, "juanIn"), ["sh", "foreman"]);
-  assert.equal("shiftId" in (await ev(c, "anaIn")), false);
+  assert.equal((await ev(c, "anaIn")).shiftId ?? null, null);
   await writeShift(c, "sh", { employeeId: "e2" });
   assert.deepEqual(await match(c, "juanIn"), [null, null]);
   assert.deepEqual(await match(c, "anaIn"), ["sh", "foreman"]);
