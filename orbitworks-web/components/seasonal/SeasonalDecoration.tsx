@@ -12,6 +12,8 @@ import { ValentinesStrip } from "@/components/seasonal/valentines/Strip";
 import { ValentinesAccent } from "@/components/seasonal/valentines/Accent";
 import { StPatricksStrip } from "@/components/seasonal/st-patricks/Strip";
 import { StPatricksAccent } from "@/components/seasonal/st-patricks/Accent";
+import { EasterStrip } from "@/components/seasonal/easter/Strip";
+import { EasterAccent } from "@/components/seasonal/easter/Accent";
 
 // Holiday UI: each theme fills the dashboard's decoration slots. A new
 // holiday = a lib/seasonal/themes.ts entry + one line here (a slot left out
@@ -28,6 +30,7 @@ const DECORATIONS: Record<SeasonalThemeId, Partial<Record<SeasonalSlot, Componen
   "lunar-new-year": { belowTopBar: LunarNewYearStrip, brand: LunarNewYearAccent },
   valentines: { belowTopBar: ValentinesStrip, brand: ValentinesAccent },
   "st-patricks": { belowTopBar: StPatricksStrip, brand: StPatricksAccent },
+  easter: { belowTopBar: EasterStrip, brand: EasterAccent },
 };
 
 export function SeasonalDecoration({ theme, slot }: { theme: SeasonalThemeId | null; slot: SeasonalSlot }) {

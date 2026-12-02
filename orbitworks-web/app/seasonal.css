@@ -105,3 +105,28 @@
     transform: rotate(6deg);
   }
 }
+
+/* Easter: now and then an egg wiggles. */
+.hol-wiggle {
+  animation: hol-wiggle var(--hol-dur, 8s) ease-in-out var(--hol-delay, 0s) infinite;
+}
+
+@keyframes hol-wiggle {
+  0%,
+  84%,
+  100% {
+    transform: rotate(0);
+  }
+  87% {
+    transform: rotate(9deg);
+  }
+  90% {
+    transform: rotate(-8deg);
+  }
+  93% {
+    transform: rotate(5deg);
+  }
+  96% {
+    transform: rotate(-3deg);
+  }
+}
