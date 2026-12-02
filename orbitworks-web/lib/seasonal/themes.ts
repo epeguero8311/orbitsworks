@@ -16,4 +16,5 @@ export const SEASONAL_THEMES: readonly SeasonalTheme[] = [
   { id: "easter", label: "Easter", windowFor: PLANNED_WINDOWS["easter"] },
   { id: "cinco-de-mayo", label: "Cinco de Mayo", windowFor: PLANNED_WINDOWS["cinco-de-mayo"] },
   { id: "independence-day", label: "Independence Day", windowFor: PLANNED_WINDOWS["independence-day"] },
+  { id: "halloween", label: "Halloween", windowFor: PLANNED_WINDOWS["halloween"] },
 ];

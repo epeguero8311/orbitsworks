@@ -145,3 +145,37 @@
     transform: rotate(2.5deg) skewX(3deg);
   }
 }
+
+/* Halloween: lights flicker now and then; bats bob. */
+.hol-flicker-light {
+  animation: hol-flicker-light var(--hol-dur, 6s) linear var(--hol-delay, 0s) infinite;
+}
+
+@keyframes hol-flicker-light {
+  0%,
+  62%,
+  66%,
+  72%,
+  100% {
+    opacity: 1;
+  }
+  64% {
+    opacity: 0.35;
+  }
+  69% {
+    opacity: 0.5;
+  }
+}
+
+.hol-bat {
+  animation: hol-bat var(--hol-dur, 3s) ease-in-out var(--hol-delay, 0s) infinite alternate;
+}
+
+@keyframes hol-bat {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(3px);
+  }
+}
