@@ -1,13 +1,14 @@
 // Scheduling V1 Step 7 (docs/scheduling-v1-plan.md): the Schedule settings.
 // Pure (no React, no Firebase), so tests run it under plain Node.
 //
-// The four new values live in one map on the company doc,
+// The new values live in one map on the company doc,
 // `schedulingSettings`. The other two in the same UI are EXISTING fields:
 // Late after = attendanceRules.gracePeriodMinutes, Overtime after =
 // weeklyOvertimeThreshold (never copied).
 
 export type SchedulingSettings = {
   noClockInAfterMin: number; // a shift with no clock-in turns red
+  earlyClockOutAfterMin: number; // clocked out more than this before the end = Not completed (12/02)
   dayViewOpensAtMin: number; // minutes from midnight
   minRestHours: number; // between shifts on DIFFERENT days; 0 = off
   maxDayHours: number; // scheduled hours in one day
@@ -16,6 +17,7 @@ export type SchedulingSettings = {
 // The only place the defaults live: a missing or bad value falls back here.
 export const DEFAULT_SCHEDULING_SETTINGS: SchedulingSettings = {
   noClockInAfterMin: 15,
+  earlyClockOutAfterMin: 15,
   dayViewOpensAtMin: 8 * 60,
   minRestHours: 8,
   maxDayHours: 12,
@@ -28,6 +30,7 @@ export const SCHEDULING_SETTING_KEYS = Object.keys(DEFAULT_SCHEDULING_SETTINGS) 
 // this by hand.
 export const SCHEDULING_RANGES: Record<SchedulingSettingKey, { min: number; max: number; step: number }> = {
   noClockInAfterMin: { min: 1, max: 240, step: 1 },
+  earlyClockOutAfterMin: { min: 0, max: 240, step: 1 },
   dayViewOpensAtMin: { min: 0, max: 1410, step: 30 },
   minRestHours: { min: 0, max: 24, step: 1 },
   maxDayHours: { min: 1, max: 24, step: 1 },

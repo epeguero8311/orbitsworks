@@ -21,6 +21,7 @@ const OPENS_AT_MSG = "Day view opens at must be a half-hour time.";
 
 export const schedulingSettingsSchema = z.strictObject({
   noClockInAfterMin: whole("No clock-in after", R.noClockInAfterMin.min, R.noClockInAfterMin.max),
+  earlyClockOutAfterMin: whole("Early clock-out after", R.earlyClockOutAfterMin.min, R.earlyClockOutAfterMin.max),
   dayViewOpensAtMin: z
     .number({ error: OPENS_AT_MSG })
     .int(OPENS_AT_MSG)

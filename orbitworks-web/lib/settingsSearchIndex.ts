@@ -129,6 +129,12 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     keywords: ["no clock-in", "missed", "no show", "schedule", "shift", "minutes"],
   },
   {
+    id: "scheduling-early-clock-out-after",
+    label: "Early clock-out after",
+    tab: "scheduling",
+    keywords: ["early", "clock-out", "left early", "not completed", "schedule", "shift", "minutes"],
+  },
+  {
     id: "scheduling-overtime-after",
     label: "Overtime after",
     tab: "scheduling",

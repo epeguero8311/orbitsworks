@@ -117,6 +117,7 @@ test("Scheduling only: nothing else on the company doc, alone or next to the map
 test("types, ranges, unknown keys, deleting the map - refused for everyone, even the owner", async () => {
   const bad = [
     { noClockInAfterMin: 0 }, { noClockInAfterMin: 241 }, { noClockInAfterMin: 1.5 }, { noClockInAfterMin: "15" }, { noClockInAfterMin: null },
+    { earlyClockOutAfterMin: -1 }, { earlyClockOutAfterMin: 241 }, { earlyClockOutAfterMin: 2.5 }, { earlyClockOutAfterMin: "15" },
     { dayViewOpensAtMin: -30 }, { dayViewOpensAtMin: 1440 }, { dayViewOpensAtMin: 495 }, { dayViewOpensAtMin: "480" },
     { minRestHours: -1 }, { minRestHours: 25 }, { minRestHours: 8.5 }, { minRestHours: true },
     { maxDayHours: 0 }, { maxDayHours: 25 }, { maxDayHours: [12] },
@@ -134,6 +135,7 @@ test("types, ranges, unknown keys, deleting the map - refused for everyone, even
 test("range edges pass; a partial map is fine", async () => {
   for (const good of [
     { noClockInAfterMin: 1 }, { noClockInAfterMin: 240 }, { dayViewOpensAtMin: 0 }, { dayViewOpensAtMin: 1410 },
+    { earlyClockOutAfterMin: 0 }, { earlyClockOutAfterMin: 240 },
     { minRestHours: 0 }, { minRestHours: 24 }, { maxDayHours: 1 }, { maxDayHours: 24 }, {},
   ]) {
     await assertSucceeds(updateDoc(ref(schOnly()), { schedulingSettings: good }));
