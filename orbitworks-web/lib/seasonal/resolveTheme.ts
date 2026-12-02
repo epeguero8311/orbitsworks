@@ -19,7 +19,18 @@ export function isInWindow(theme: SeasonalTheme, now: Date): boolean {
   });
 }
 
+// Remote Config seasonal_theme = "auto": the holiday whose window has today.
+export const AUTO_THEME = "auto";
+
+// The holiday on the calendar today: first match in registry order (see
+// lib/seasonal/themes.ts), or null.
+export function themeOnDate(now: Date): SeasonalTheme | null {
+  return SEASONAL_THEMES.find((t) => isInWindow(t, now)) ?? null;
+}
+
 // The one show/hide decision. Anything missing or unknown = no decorations.
+// theme "auto" = today's holiday; a holiday id = that holiday, still only
+// inside its window.
 export function resolveSeasonalTheme(input: {
   companyEnabled: boolean;
   remote: SeasonalRemoteConfig;
@@ -27,6 +38,7 @@ export function resolveSeasonalTheme(input: {
 }): SeasonalThemeId | null {
   const { companyEnabled, remote, now } = input;
   if (companyEnabled !== true || remote.enabled !== true) return null;
+  if (remote.theme === AUTO_THEME) return themeOnDate(now)?.id ?? null;
   const theme = SEASONAL_THEMES.find((t) => t.id === remote.theme);
   return theme && isInWindow(theme, now) ? theme.id : null;
 }

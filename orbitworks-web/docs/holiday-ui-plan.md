@@ -115,3 +115,19 @@ New rules (replace "CSS only, no timers"): ONE shared effects engine for all hol
 Fireworks: adapted from animate-ui's FireworksBackground (lib/seasonal/effects/fireworks.ts). License: MIT + Commons Clause, Copyright (c) 2025 Elliot Sutton - use, modify and ship it as part of an application allowed (commercial too); NOT allowed: selling or redistributing the component itself in its original form. Notice kept in the file header and lib/seasonal/effects/fireworks.LICENSE.md (em dash written as "-" for ASCII only).
 
 Checked 2026-12-02 on localhost (Chrome, 180 Hz screen, New Year's with &fx=now so specials ran back to back): 10 s of frames = 1801 frames, median 5.6 ms, worst 6.1 ms, 0 frames over 1.5x the median (no dropped frames). Hidden tab (visibilitychange): 0 engine frames in 5 s, back to full rate when visible. Lunar lanterns: canvas pointer-events none, clicks reach the page under them.
+
+## seasonal_theme = "auto" (Emilio, 2026-12-02)
+
+"auto" = the code shows the holiday whose date window has today (none = nothing). seasonal_enabled = false still turns everything off; a holiday id still forces that holiday (still only inside its window). Overlap rule: first match in registry order (lib/seasonal/themes.ts). The only overlap 2026-2035 is Lunar New Year / Valentine's Day (2029 Feb 13-15, 2032 Feb 13): Valentine's is listed first, so it wins shared days. Tests: test/seasonalAuto.test.mjs. Preview: ?holiday=auto&date=YYYY-MM-DD.
+The value we publish on dev and prod from now on: seasonal_enabled = true, seasonal_theme = "auto". (Dev Remote Config still holds "christmas" from step 4 - switch it to "auto" at the dev deploy; nothing published in this step.)
+
+## How to control holidays
+
+1. Remote Config (Firebase console > Remote Config, separately in orbitworks-dev-ew and orbitworks-7ef59) - global, for every company:
+   - seasonal_enabled: true / false. false = no decorations anywhere.
+   - seasonal_theme: "auto" (normal: today's holiday from the calendar) or one id to force a holiday: christmas, new-year, valentines, lunar-new-year, st-patricks, easter, cinco-de-mayo, independence-day, halloween, dia-de-los-muertos, thanksgiving. Anything else or empty = nothing.
+2. Company toggle: Settings > General > Extras > Holiday UI (needs the Settings permission). Default OFF. Applies to everyone in that company's dashboard, right away.
+3. Each user: clicking the decoration strip turns it off/on in that browser (one setting for all holidays; off also stops all animations). With the OS "reduce motion" setting, the strip stays static and no animations load.
+4. Calendar backup: a holiday only ever shows inside its date window (table above), whatever Remote Config says. Lunar New Year dates are in a table up to 2035 - extend it before then.
+5. Delay: a browser re-checks Remote Config about every hour while the dashboard is open (results cached 1 hour), so a change reaches everyone within about 1 hour (up to ~2 hours for a tab left open the whole time; a reload after an hour always picks it up). The company toggle and the strip click are instant.
+6. Testing on localhost only: ?holiday=<id or auto>&date=YYYY-MM-DD (+ &fx=now for the special effects); never in production builds.

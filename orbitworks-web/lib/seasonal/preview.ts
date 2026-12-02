@@ -1,10 +1,10 @@
 import type { SeasonalTheme } from "@/lib/types";
 import { SEASONAL_THEMES } from "@/lib/seasonal/themes";
-import { isInWindow, localDateKey } from "@/lib/seasonal/resolveTheme";
+import { AUTO_THEME, isInWindow, localDateKey, themeOnDate } from "@/lib/seasonal/resolveTheme";
 
 // Holiday UI PREVIEW - localhost (`next dev`) only. A dashboard URL with
 // ?holiday=<id>&date=YYYY-MM-DD fakes the theme and today's date, in place
-// of Remote Config. The Holiday UI toggle still applies. Every caller guards
+// of Remote Config (holiday=auto works too: today's holiday). The Holiday UI toggle still applies. Every caller guards
 // with process.env.NODE_ENV === "development", so production builds drop it
 // (test/seasonalPreview.test.mjs + the build output check in the plan doc).
 
@@ -14,7 +14,7 @@ export interface SeasonalPreview {
   dateKey: string; // "YYYY-MM-DD"
 }
 
-export type SeasonalPreviewStatus = "shown" | "toggle-off" | "unknown-holiday" | "outside-window";
+export type SeasonalPreviewStatus = "shown" | "toggle-off" | "unknown-holiday" | "outside-window" | "no-holiday";
 
 const THEME_ID = /^[a-z0-9-]{1,40}$/;
 const DATE_KEY = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -44,6 +44,7 @@ function themeById(id: string): SeasonalTheme | undefined {
 
 export function seasonalPreviewStatus(preview: SeasonalPreview, companyEnabled: boolean): SeasonalPreviewStatus {
   if (companyEnabled !== true) return "toggle-off";
+  if (preview.theme === AUTO_THEME) return themeOnDate(preview.date) ? "shown" : "no-holiday";
   const theme = themeById(preview.theme);
   if (!theme) return "unknown-holiday";
   return isInWindow(theme, preview.date) ? "shown" : "outside-window";
@@ -52,11 +53,15 @@ export function seasonalPreviewStatus(preview: SeasonalPreview, companyEnabled: 
 const NOT_SHOWN: Record<Exclude<SeasonalPreviewStatus, "shown">, string> = {
   "toggle-off": "Holiday UI is off",
   "unknown-holiday": "no such holiday",
+  "no-holiday": "no holiday that day",
   "outside-window": "outside its dates",
 };
 
 export function seasonalPreviewLabel(preview: SeasonalPreview, companyEnabled: boolean): string {
-  const name = themeById(preview.theme)?.label ?? preview.theme;
+  const name =
+    preview.theme === AUTO_THEME
+      ? `auto${themeOnDate(preview.date) ? ` (${themeOnDate(preview.date)!.label})` : ""}`
+      : (themeById(preview.theme)?.label ?? preview.theme);
   const status = seasonalPreviewStatus(preview, companyEnabled);
   const base = `Preview: ${name} on ${preview.dateKey}`;
   return status === "shown" ? base : `${base} - not shown (${NOT_SHOWN[status]})`;
