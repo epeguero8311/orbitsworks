@@ -130,3 +130,18 @@
     transform: rotate(-3deg);
   }
 }
+
+/* Cinco de Mayo (+ Dia de los Muertos): papel picado flutter
+   (components/seasonal/shared/PapelPicado.tsx). */
+.hol-flutter {
+  animation: hol-flutter var(--hol-dur, 3s) ease-in-out var(--hol-delay, 0s) infinite alternate;
+}
+
+@keyframes hol-flutter {
+  from {
+    transform: rotate(-2deg) skewX(-2deg);
+  }
+  to {
+    transform: rotate(2.5deg) skewX(3deg);
+  }
+}
