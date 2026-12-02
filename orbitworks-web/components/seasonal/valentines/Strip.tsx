@@ -10,7 +10,7 @@ const COLORS = ["#f43f5e", "#f9a8d4", "#e11d48", "#fb7185"];
 
 export function ValentinesStrip() {
   return (
-    <HolidayStrip label="holiday decorations">
+    <HolidayStrip label="holiday decorations" theme="valentines">
       {() => (
         <HangingString
           spacing={40}

@@ -7,4 +7,5 @@ import type { ThemeFx } from "@/lib/seasonal/effects/types";
 export const EFFECT_LOADERS: Partial<Record<SeasonalThemeId, () => Promise<{ default: ThemeFx }>>> = {
   "new-year": () => import("@/lib/seasonal/effects/themes/new-year"),
   "lunar-new-year": () => import("@/lib/seasonal/effects/themes/lunar-new-year"),
+  valentines: () => import("@/lib/seasonal/effects/themes/valentines"),
 };
