@@ -4,7 +4,6 @@ import { useEffect, useRef } from "react";
 import type { SeasonalThemeId } from "@/lib/types";
 import { EFFECT_LOADERS } from "@/lib/seasonal/effects/registry";
 import { runEffects } from "@/lib/seasonal/effects/engine";
-import { previewForcesFx } from "@/lib/seasonal/preview";
 
 // Holiday UI effects layer. HolidayStrip loads this file lazily and mounts it
 // only while a holiday shows, the strip is switched on and the OS doesn't ask
@@ -12,6 +11,17 @@ import { previewForcesFx } from "@/lib/seasonal/preview";
 // clicks, hidden from screen readers and print:
 // - banner: over the strip and 100px into the page (falling things fade there)
 // - screen: full-screen, only drawn by themes that use it (Lunar New Year)
+//
+// Localhost preview only (needs ?holiday=...): &fx=now starts a special right
+// away, then each special in turn (lib/seasonal/effects/scheduler.ts). Kept
+// in this file and called only behind the NODE_ENV check below, so production
+// builds drop it - importing it from lib/seasonal/preview.ts made the bundler
+// ship that whole file (Step 6 check, 2026-12-02).
+function devPreviewForcesFx(search: string): boolean {
+  const params = new URLSearchParams(search);
+  return params.has("holiday") && params.get("fx") === "now";
+}
+
 export function HolidayEffects({ theme }: { theme: SeasonalThemeId }) {
   const bannerRef = useRef<HTMLCanvasElement>(null);
   const screenRef = useRef<HTMLCanvasElement>(null);
@@ -21,8 +31,7 @@ export function HolidayEffects({ theme }: { theme: SeasonalThemeId }) {
     if (!load) return;
     let stop: (() => void) | null = null;
     let cancelled = false;
-    const forced =
-      process.env.NODE_ENV === "development" && previewForcesFx(window.location.search, process.env.NODE_ENV);
+    const forced = process.env.NODE_ENV === "development" && devPreviewForcesFx(window.location.search);
     void load()
       .then((mod) => {
         if (cancelled || !bannerRef.current) return;

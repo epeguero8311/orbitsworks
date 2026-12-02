@@ -6,7 +6,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 const S = await import("../lib/seasonal/effects/scheduler.ts");
-const P = await import("../lib/seasonal/preview.ts");
 const { EFFECT_LOADERS } = await import("../lib/seasonal/effects/registry.ts");
 const { SEASONAL_THEMES } = await import("../lib/seasonal/themes.ts");
 
@@ -61,11 +60,19 @@ test("pickSpecial never repeats the last one", () => {
   assert.equal(S.pickSpecial(1, 0, Math.random, false), 0);
 });
 
-test("&fx=now is localhost-preview only", () => {
-  assert.equal(P.previewForcesFx("?holiday=easter&fx=now", "development"), true);
-  assert.equal(P.previewForcesFx("?holiday=easter&fx=now", "production"), false);
-  assert.equal(P.previewForcesFx("?fx=now", "development"), false);
-  assert.equal(P.previewForcesFx("?holiday=easter&fx=later", "development"), false);
+test("&fx=now is localhost-preview only, behind the build-time check", () => {
+  const src = read("components/seasonal/HolidayEffects.tsx");
+  assert.match(src, /const forced = process\.env\.NODE_ENV === "development" && devPreviewForcesFx\(window\.location\.search\);/);
+  assert.equal(src.match(/devPreviewForcesFx\(/g).length, 2); // defined once, called once
+  assert.match(src, /return params\.has\("holiday"\) && params\.get\("fx"\) === "now";/);
+});
+
+test("preview code is imported only by the dev-guarded hook and the preview tag (else production builds ship it)", () => {
+  const importers = [...all, ["app/dashboard/layout.tsx", read("app/dashboard/layout.tsx")], ["lib/hooks/useSeasonalTheme.ts", read("lib/hooks/useSeasonalTheme.ts")]]
+    .filter(([, src]) => /from "@\/lib\/seasonal\/preview"/.test(src))
+    .map(([name]) => name)
+    .sort();
+  assert.deepEqual(importers, ["components/seasonal/SeasonalPreviewTag.tsx", "lib/hooks/useSeasonalTheme.ts"]);
 });
 
 // ---- rules ----
