@@ -10,7 +10,7 @@ const GREENS = ["#16a34a", "#22c55e", "#15803d"];
 
 export function StPatricksStrip() {
   return (
-    <HolidayStrip label="holiday decorations">
+    <HolidayStrip label="holiday decorations" theme="st-patricks">
       {() => (
         <HangingString
           spacing={38}

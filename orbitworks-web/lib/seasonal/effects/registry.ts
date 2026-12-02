@@ -8,4 +8,5 @@ export const EFFECT_LOADERS: Partial<Record<SeasonalThemeId, () => Promise<{ def
   "new-year": () => import("@/lib/seasonal/effects/themes/new-year"),
   "lunar-new-year": () => import("@/lib/seasonal/effects/themes/lunar-new-year"),
   valentines: () => import("@/lib/seasonal/effects/themes/valentines"),
+  "st-patricks": () => import("@/lib/seasonal/effects/themes/st-patricks"),
 };
