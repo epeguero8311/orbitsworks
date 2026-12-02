@@ -131,3 +131,29 @@ The value we publish on dev and prod from now on: seasonal_enabled = true, seaso
 4. Calendar backup: a holiday only ever shows inside its date window (table above), whatever Remote Config says. Lunar New Year dates are in a table up to 2035 - extend it before then.
 5. Delay: a browser re-checks Remote Config about every hour while the dashboard is open (results cached 1 hour), so a change reaches everyone within about 1 hour (up to ~2 hours for a tab left open the whole time; a reload after an hour always picks it up). The company toggle and the strip click are instant.
 6. Testing on localhost only: ?holiday=<id or auto>&date=YYYY-MM-DD (+ &fx=now for the special effects); never in production builds.
+
+## Status 2026-12-02: Holiday UI done on DEV (orbitworks-dev-ew)
+
+Code: holiday-ui merged into scheduling-v1 (46e5fba); main merged in twice (4acc35f = invite sign-up name 9fb863b, fe7bc54 = test fix cddd1bf). Nothing pushed.
+Checks on scheduling-v1: functions build, type check, web build + prod-build dead-code check (no preview code), web tests 448/448, rules + invite tests 328/328.
+Dev vs prod compared read-only: only expected differences (Scheduling V1: checkShiftNoShows, onShiftWritten, one shifts index; Holiday UI: rules check, Remote Config) plus the prod items listed below.
+On dev:
+- Firestore rules (incl. validCompanyHolidayUi) + indexes deployed; all 91 functions deployed (2 scheduled ones needed a second deploy after a Cloud Scheduler HTTP 400 - fine on the retry).
+- App Hosting backend runtime set to nodejs22 (was "nodejs"), same as prod.
+- Remote Config version 2: seasonal_enabled = true, seasonal_theme = "auto".
+- Dev website deployed: rollout build-2026-12-02-001 SUCCEEDED.
+- Holiday UI stays OFF for every company until someone turns it on (Settings > General > Extras); the schedule test week is not affected.
+Open on dev: Emilio signs in as a dev test admin, turns Holiday UI ON for Crescent Krewe and checks the Christmas lights (auto, Dec 1-26).
+
+## Prod checklist (only after "go prod")
+
+1. Order: Holiday UI ships with/after Scheduling V1 (it sits on scheduling-v1); follow the Scheduling V1 prod runbook first.
+2. Push main's test fix cddd1bf (main is 1 ahead of origin) before merging scheduling-v1 into main.
+3. Prod build dead-code check before release: npm run build, then grep -rlF --exclude=*.map for "Preview: ", "outside its dates", "__holidayFxFrames", 'get("fx")' in .next/static + .next/server - expect no output.
+4. Deploy Firestore rules to prod (adds validCompanyHolidayUi; rules only type-check the field, saving works without it but deploy anyway).
+5. Remote Config on prod (currently empty): check the template first, then publish seasonal_enabled = true, seasonal_theme = "auto" (Firebase console or the REST PUT with the template's etag).
+6. Remote Config API + browser key on prod: confirm firebaseremoteconfig + firebaseinstallations APIs are enabled and allowed for the prod browser API key (both were fine on dev; never checked on prod).
+7. Confirm the prod App Hosting runtime is still nodejs22 (dev now matches it).
+8. Prod KIOSK_ENABLED: 69 prod functions still carry the old false (none of them read it; every function that does read it is true). The next full prod functions deploy fixes the label - no separate action.
+9. Remove the unused ANTHROPIC_API_KEY secret on prod (nothing uses it since the chatbot was removed) - only after checking apphosting.yaml and the live backend don't reference it (see the 11/26 outage note: never delete a secret a live build still uses).
+10. After release: Holiday UI stays OFF for every company until they turn it on; owner smoke check = turn it on for a test company, see today's holiday (or nothing outside the windows).
