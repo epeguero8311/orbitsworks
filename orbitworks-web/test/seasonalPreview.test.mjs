@@ -42,7 +42,7 @@ test("status: shown in the window, else why not", () => {
   assert.equal(P.seasonalPreviewStatus(at("2026-11-30"), true), "outside-window");
   assert.equal(P.seasonalPreviewStatus(at("2026-12-27"), true), "outside-window");
   assert.equal(P.seasonalPreviewStatus(at("2026-12-10"), false), "toggle-off");
-  assert.equal(P.seasonalPreviewStatus(parse("?holiday=halloween&date=2026-10-31"), true), "unknown-holiday");
+  assert.equal(P.seasonalPreviewStatus(parse("?holiday=groundhog-day&date=2027-02-02"), true), "unknown-holiday");
 });
 
 test("tag text", () => {

@@ -1,0 +1,23 @@
+/* Holiday UI themes other than Christmas (Christmas is in globals.css).
+   Components: components/seasonal/<theme>/. Every moving item gets its own
+   --hol-dur / --hol-delay (lib/seasonal/stripLayout.ts itemTiming), so no two
+   move together. Only transform + opacity animate. */
+
+/* Strip switched off: grey and still. */
+.holiday-strip[data-on="false"] .holiday-art {
+  filter: grayscale(1);
+  opacity: 0.45;
+}
+
+.holiday-strip[data-on="false"] .holiday-art * {
+  animation: none !important;
+}
+
+/* Less motion asked for: everything static (bursts and falling leaves rest
+   hidden, so nothing is left half-way). */
+@media (prefers-reduced-motion: reduce) {
+  .holiday-art,
+  .holiday-art * {
+    animation: none !important;
+  }
+}

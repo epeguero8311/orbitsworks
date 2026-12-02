@@ -1,13 +1,14 @@
 "use client";
 
-import { useState, type CSSProperties } from "react";
-import { LIGHT_COUNT, LIGHT_SPACING, lightBulbs, readLightsOn, wirePath, writeLightsOn } from "@/lib/seasonal/lights";
+import type { CSSProperties } from "react";
+import { LIGHT_COUNT, LIGHT_SPACING, lightBulbs, wirePath } from "@/lib/seasonal/lights";
+import { HolidayStrip } from "@/components/seasonal/HolidayStrip";
 
 // Holiday UI, Christmas, option A: a string of lights in its own row right
 // under the dashboard top bar (the row only exists while the lights show, so
-// it never overlaps the page). The whole strand is one button = light switch,
-// remembered per browser. Twinkle is CSS only (app/globals.css .holiday-*),
-// static with reduced motion. Hidden when printing.
+// it never overlaps the page). The strand is the shared HolidayStrip switch.
+// Twinkle is CSS only (app/globals.css .holiday-*), static with reduced
+// motion. Off = unlit glass, no glow.
 
 const BULBS = lightBulbs();
 const WIRE = wirePath();
@@ -15,29 +16,10 @@ const WIDTH = LIGHT_SPACING * (LIGHT_COUNT + 1);
 const UNLIT_GLASS = "#e5e7eb";
 
 export function ChristmasLights() {
-  const [lit, setLit] = useState(() => readLightsOn(typeof window === "undefined" ? undefined : window.localStorage));
-  // Bumped on every click: remounts the bulbs so the flicker replays.
-  const [flicks, setFlicks] = useState(0);
-
-  function toggle() {
-    const next = !lit;
-    setLit(next);
-    setFlicks((n) => n + 1);
-    writeLightsOn(window.localStorage, next);
-  }
-
-  const label = lit ? "Turn holiday lights off" : "Turn holiday lights on";
   return (
-    <div className="shrink-0 print:hidden">
-      <button
-        type="button"
-        onClick={toggle}
-        aria-label={label}
-        title={label}
-        data-lit={lit}
-        className="holiday-lights relative block h-9 w-full cursor-pointer overflow-hidden focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
-      >
-        <span aria-hidden="true" key={flicks} className={`absolute inset-y-0 left-0 ${flicks > 0 ? "holiday-flicker" : ""}`} style={{ width: WIDTH }}>
+    <HolidayStrip label="holiday lights">
+      {(lit) => (
+        <span className="absolute inset-y-0 left-0" style={{ width: WIDTH }}>
           <svg className="absolute left-0 top-0 h-4" width={WIDTH} focusable="false">
             <path d={WIRE} fill="none" stroke="#d1d5db" strokeWidth="2.6" strokeLinecap="round" />
             <path d={WIRE} fill="none" stroke="#ffffff" strokeWidth="1.4" strokeLinecap="round" />
@@ -74,7 +56,7 @@ export function ChristmasLights() {
             </span>
           ))}
         </span>
-      </button>
-    </div>
+      )}
+    </HolidayStrip>
   );
 }

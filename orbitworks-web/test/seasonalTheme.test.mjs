@@ -12,19 +12,20 @@ const ON = { enabled: true, theme: "christmas" };
 const show = (over = {}) =>
   R.resolveSeasonalTheme({ companyEnabled: true, remote: ON, now: at(2026, 12, 10), ...over });
 
-test("registry: unique ids, valid windows, only Christmas is in it", () => {
+test("registry: unique ids, valid windows, Christmas in it", () => {
   const ids = SEASONAL_THEMES.map((t) => t.id);
   assert.equal(new Set(ids).size, ids.length);
   for (const t of SEASONAL_THEMES) {
     for (let y = 2024; y <= 2040; y++) {
       const w = t.windowFor(y);
+      if (w === null) continue; // a lunar table year it can't tell
       assert.match(w.start, /^\d{4}-\d{2}-\d{2}$/);
       assert.match(w.end, /^\d{4}-\d{2}-\d{2}$/);
       assert.ok(w.start <= w.end);
       assert.equal(w.start.slice(0, 4), String(y));
     }
   }
-  assert.deepEqual(ids, ["christmas"]);
+  assert.ok(ids.includes("christmas"));
 });
 
 test("localDateKey uses the local date", () => {

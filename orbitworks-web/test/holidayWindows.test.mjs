@@ -90,8 +90,8 @@ test("a lunar table that ran out = no window, never an error", () => {
   assert.equal(R.isInWindow(newYear, new Date(2028, 0, 3, 0, 0)), false);
 });
 
-test("built themes use their planned window (registry = Christmas only for now)", () => {
-  assert.deepEqual(SEASONAL_THEMES.map((t) => t.id), ["christmas"]);
+test("built themes use their planned window", () => {
+  assert.ok(SEASONAL_THEMES.length >= 1);
   for (const t of SEASONAL_THEMES) {
     for (let y = 2026; y <= 2040; y++) assert.deepEqual(t.windowFor(y), PLANNED_WINDOWS[t.id](y), `${t.id} ${y}`);
   }

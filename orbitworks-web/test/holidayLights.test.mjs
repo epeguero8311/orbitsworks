@@ -59,12 +59,14 @@ test("light switch: missing or broken storage never throws, defaults ON", () => 
 });
 
 test("strand is a real button with an off/on label; the art is hidden from screen readers; no JS timers", () => {
+  const strip = readFileSync(new URL("../components/seasonal/HolidayStrip.tsx", import.meta.url), "utf8");
+  assert.match(strip, /<button\s+type="button"/);
+  assert.match(strip, /\`Turn \$\{label\} \$\{on \? "off" : "on"\}\`/);
+  assert.match(strip, /aria-hidden="true"/);
+  assert.match(strip, /print:hidden/);
   const src = readFileSync(new URL("../components/seasonal/christmas/ChristmasLights.tsx", import.meta.url), "utf8");
-  assert.match(src, /<button\s+type="button"/);
-  assert.match(src, /"Turn holiday lights off" : "Turn holiday lights on"/);
-  assert.match(src, /aria-hidden="true"/);
-  assert.match(src, /print:hidden/);
-  assert.doesNotMatch(src, /setInterval|setTimeout|requestAnimationFrame/);
+  assert.match(src, /<HolidayStrip label="holiday lights">/); // "Turn holiday lights off" / "... on"
+  for (const s of [strip, src]) assert.doesNotMatch(s, /setInterval|setTimeout|requestAnimationFrame/);
   const css = readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)\s*\{[^}]*\.holiday-glow/);
 });

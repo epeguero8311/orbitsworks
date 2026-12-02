@@ -1,5 +1,7 @@
-// Holiday UI, Christmas string lights: bulb layout + the per-browser light
-// switch. Pure (no React), so tests run it under plain Node.
+// Holiday UI, Christmas string lights: bulb layout + the per-browser
+// off/on switch every holiday strip shares. Pure (no React), so tests run it
+// under plain Node.
+import { pseudoRandom, round1, wirePath as stringWire } from "@/lib/seasonal/stripLayout";
 
 export const LIGHT_SPACING = 46; // px between bulbs; the wire waves once per 2 bulbs
 export const LIGHT_COUNT = 56; // enough for a 2560px-wide screen; the rest is clipped
@@ -16,15 +18,6 @@ export interface LightBulb {
   durationS: number; // one twinkle cycle
   delayS: number; // negative = already part-way through at load
 }
-
-// Same input, same "random" number in [0, 1): stable across renders and the
-// server, but uneven enough that no two bulbs move together.
-function pseudoRandom(i: number, salt: number): number {
-  const v = Math.sin(i * 12.9898 + salt * 78.233) * 43758.5453;
-  return v - Math.floor(v);
-}
-
-const round1 = (n: number) => Math.round(n * 10) / 10;
 
 export function lightBulbs(count = LIGHT_COUNT): LightBulb[] {
   return Array.from({ length: count }, (_, i) => {
@@ -43,17 +36,12 @@ export function lightBulbs(count = LIGHT_COUNT): LightBulb[] {
 
 // The wire: one smooth wave through every bulb's socket.
 export function wirePath(count = LIGHT_COUNT): string {
-  let d = `M0 ${WIRE_HIGH}`;
-  for (let i = 0; i <= count; i++) {
-    const x = LIGHT_SPACING / 2 + i * LIGHT_SPACING;
-    const y = i % 2 === 0 ? WIRE_LOW : WIRE_HIGH;
-    d += ` S${x - LIGHT_SPACING / 2} ${y} ${x} ${y}`;
-  }
-  return d;
+  return stringWire(count, LIGHT_SPACING, WIRE_LOW, WIRE_HIGH);
 }
 
-// Light switch, remembered per browser. Default ON; storage that is missing,
-// blocked or full never breaks anything.
+// The strip's off/on switch, remembered per browser: ONE value for every
+// holiday (components/seasonal/HolidayStrip.tsx). Default ON; storage that is
+// missing, blocked or full never breaks anything.
 export const LIGHTS_STORAGE_KEY = "orbitsworks.holidayLightsOn";
 
 type StorageLike = Pick<Storage, "getItem" | "setItem">;
