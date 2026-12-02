@@ -65,6 +65,6 @@ test("respectful imagery: no sombreros, sugar skulls or religious symbols", () =
     .join("\n")
     .toLowerCase();
   for (const word of ["sombrero", "skull", "calavera", "cross", "crucifix", "church", "angel", "star of david", "menorah"]) {
-    assert.equal(new RegExp(`\b${word}`).test(all), false, word);
+    assert.equal(new RegExp(`\\b${word}`).test(all), false, word);
   }
 });
