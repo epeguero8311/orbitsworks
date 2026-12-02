@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./seasonal.css";
 
 :root {
   --background: #ffffff;
@@ -46,4 +47,91 @@ body {
 .settings-highlight {
   animation: settings-highlight-pulse 1.6s ease-out;
   border-radius: 0.5rem;
+}
+
+/* Holiday UI (components/seasonal/christmas/ChristmasLights.tsx). CSS only:
+   each bulb gets its own --holiday-dur / --holiday-delay (lib/seasonal/lights.ts), so
+   they brighten at random-looking times and never in step. Only opacity and
+   transform animate. Off (data-on=false) = unlit glass, no glow. Reduced
+   motion = static bulbs, no twinkle, no flicker. */
+@keyframes holiday-glow {
+  0%,
+  42%,
+  100% {
+    opacity: 0.5;
+    transform: translate(-50%, -50%) scale(0.85);
+  }
+  56% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.25);
+  }
+  74% {
+    opacity: 0.5;
+    transform: translate(-50%, -50%) scale(0.85);
+  }
+}
+
+@keyframes holiday-glass {
+  0%,
+  42%,
+  74%,
+  100% {
+    opacity: 0.85;
+  }
+  56% {
+    opacity: 1;
+  }
+}
+
+@keyframes holiday-flicker {
+  0% {
+    opacity: 1;
+  }
+  20% {
+    opacity: 0.25;
+  }
+  40% {
+    opacity: 1;
+  }
+  60% {
+    opacity: 0.5;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+.holiday-glow {
+  opacity: 0.5;
+  transform: translate(-50%, -50%) scale(0.85);
+  animation: holiday-glow var(--holiday-dur, 9s) ease-in-out var(--holiday-delay, 0s) infinite;
+}
+
+.holiday-glass {
+  opacity: 0.85;
+  animation: holiday-glass var(--holiday-dur, 9s) ease-in-out var(--holiday-delay, 0s) infinite;
+}
+
+.holiday-flicker {
+  animation: holiday-flicker 0.45s linear 1;
+}
+
+.holiday-strip[data-on="false"] .holiday-glow {
+  display: none;
+}
+
+.holiday-strip[data-on="false"] .holiday-glass {
+  animation: none;
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .holiday-glow,
+  .holiday-glass,
+  .holiday-flicker {
+    animation: none;
+  }
+  .holiday-glow {
+    opacity: 0.5;
+  }
 }

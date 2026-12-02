@@ -42,6 +42,13 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     keywords: ["late", "grace", "minutes", "clock-in"],
     helperText: "Minutes after the scheduled start time before a clock-in counts as late.",
   },
+  {
+    id: "holiday-ui",
+    label: "Holiday UI",
+    tab: "general",
+    keywords: ["holiday", "christmas", "seasonal", "decorations", "extras", "add-ons", "appearance", "theme"],
+    helperText: "Small seasonal decorations on the dashboard for everyone in your company.",
+  },
 
   // Export Settings
   {

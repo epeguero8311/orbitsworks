@@ -35,6 +35,8 @@ export type SettingsSnapshot = {
   // Scheduling V1 Step 7: the new map only (Late after / Overtime after are
   // attendanceRules.gracePeriodMinutes / otThreshold above).
   schedulingSettings: SchedulingSettings;
+  // Holiday UI: General > Extras toggle (top-level company field).
+  holidayUiEnabled: boolean;
 };
 
 // Field-to-tab mapping for the dirty dot on each tab (SettingsTabBar.tsx).
@@ -57,7 +59,8 @@ export function computeDirtyTabs(
     hasLogoChange ||
     current.businessOpen !== original.businessOpen ||
     current.businessClose !== original.businessClose ||
-    current.attendanceRules.gracePeriodMinutes !== original.attendanceRules.gracePeriodMinutes
+    current.attendanceRules.gracePeriodMinutes !== original.attendanceRules.gracePeriodMinutes ||
+    current.holidayUiEnabled !== original.holidayUiEnabled
   ) {
     dirty.add("general");
   }
