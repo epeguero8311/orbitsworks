@@ -1,6 +1,7 @@
 // Holiday UI - every BUILT theme (lib/seasonal/themes.ts) follows the rules:
-// planned window, decoration wired, shared off/on strip, inline SVG + CSS
-// only, no JS timers, respectful imagery. Plain Node.
+// planned window, decoration wired, shared off/on strip, strip art = inline
+// SVG + CSS, no timers of its own (the one frame loop is the shared effects
+// engine - test/holidayEffects.test.mjs), respectful imagery. Plain Node.
 // Run via: node --test test/holidayThemes.test.mjs
 import "./helpers/aliasHooks.mjs";
 import test from "node:test";
@@ -24,13 +25,13 @@ test("each built theme: planned window, label, strip wired in SeasonalDecoration
   }
 });
 
-test("each theme folder: strip uses the shared HolidayStrip; inline SVG + CSS only; no timers or images", () => {
+test("each theme folder: strip uses the shared HolidayStrip; inline SVG + CSS; no timers or images of its own", () => {
   for (const t of SEASONAL_THEMES) {
     const dir = new URL(`../components/seasonal/${t.id}/`, import.meta.url);
     assert.ok(existsSync(dir), t.id);
     const files = readdirSync(dir).map((f) => readFileSync(new URL(f, dir), "utf8"));
     const all = files.join("\n");
-    assert.match(all, /<HolidayStrip label="holiday (lights|decorations)">/, t.id);
+    assert.match(all, /<HolidayStrip label="holiday (lights|decorations)"( theme="[a-z-]+")?>/, t.id);
     assert.doesNotMatch(all, /setInterval|setTimeout|requestAnimationFrame|<img|<image|url\(|framer-motion/, t.id);
     for (const f of files) assert.match(f, /aria-hidden="true"|HolidayStrip/, t.id);
   }

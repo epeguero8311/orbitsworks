@@ -1,11 +1,10 @@
 "use client";
 
 import { HolidayStrip } from "@/components/seasonal/HolidayStrip";
-import { Bursts } from "@/components/seasonal/shared/Bursts";
 import { STRIP_MAX_WIDTH, pseudoRandom, round1 } from "@/lib/seasonal/stripLayout";
 
-// Holiday UI, New Year's: a light scatter of gold/silver confetti + tiny
-// firework bursts now and then.
+// Holiday UI, New Year's: a light scatter of gold/silver confetti (static).
+// Falling confetti, stars and fireworks: lib/seasonal/effects/themes/new-year.ts.
 const COLORS = ["#d4a017", "#c0c7d0", "#f2c94c", "#9aa3ad", "#b8860b", "#e5e7eb"];
 const PIECES = Array.from({ length: 200 }, (_, i) => ({
   x: round1(pseudoRandom(i, 11) * STRIP_MAX_WIDTH),
@@ -17,7 +16,7 @@ const PIECES = Array.from({ length: 200 }, (_, i) => ({
 
 export function NewYearStrip() {
   return (
-    <HolidayStrip label="holiday decorations">
+    <HolidayStrip label="holiday decorations" theme="new-year">
       {() => (
         <span className="holiday-art absolute inset-y-0 left-0" style={{ width: STRIP_MAX_WIDTH }}>
           <svg className="absolute inset-0 h-9" width={STRIP_MAX_WIDTH} focusable="false">
@@ -38,7 +37,6 @@ export function NewYearStrip() {
               )
             )}
           </svg>
-          <Bursts colors={["#d4a017", "#9aa3ad", "#f2c94c"]} spacing={170} salt={21} />
         </span>
       )}
     </HolidayStrip>

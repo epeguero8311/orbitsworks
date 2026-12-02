@@ -5,4 +5,5 @@ import type { ThemeFx } from "@/lib/seasonal/effects/types";
 // (its own chunk). A theme without an entry has no canvas effects
 // (Christmas: CSS twinkle only).
 export const EFFECT_LOADERS: Partial<Record<SeasonalThemeId, () => Promise<{ default: ThemeFx }>>> = {
+  "new-year": () => import("@/lib/seasonal/effects/themes/new-year"),
 };
