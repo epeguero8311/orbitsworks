@@ -9,6 +9,6 @@ const COLORS = ["#db2777", "#f97316", "#7c3aed", "#0d9488", "#eab308"];
 
 export function DiaDeLosMuertosStrip() {
   return (
-    <HolidayStrip label="holiday decorations">{() => <PapelPicado colors={COLORS} marigoldEvery={3} />}</HolidayStrip>
+    <HolidayStrip label="holiday decorations" theme="dia-de-los-muertos">{() => <PapelPicado colors={COLORS} marigoldEvery={3} />}</HolidayStrip>
   );
 }
