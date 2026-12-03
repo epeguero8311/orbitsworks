@@ -1,4 +1,5 @@
-import { onCall, HttpsError } from "firebase-functions/v2/https";
+import { HttpsError } from "firebase-functions/v2/https";
+import { onCall } from "./lib/callable";
 import * as admin from "firebase-admin";
 import { z } from "zod";
 import { db } from "./shared";
@@ -8,6 +9,7 @@ import { deriveStatus, getAccumulatedWorkedMs, type MinimalClockEvent } from "./
 import { computeOvertime, overtimeDayKey, overtimeWeekKey, type OvertimeShiftInput } from "./overtime";
 import { companyOvertimeSettings, shiftsFromClockEvents } from "./overtimeShifts";
 import { applyAutoBreak } from "./autoBreak";
+import { isDeletedShift } from "./shiftJobMatch";
 
 // Admin Permissions (Task 4, D2-D4, D13): the server read path for admins
 // the rules block from reading shift data directly (an Admin limited to some
@@ -31,6 +33,13 @@ import { applyAutoBreak } from "./autoBreak";
 //                 site as plain values (clocked-in list, attendance counts,
 //                 site exits reduced to name / site / time) - never another
 //                 site's raw clock events or site exits.
+//  - "schedule":  Scheduling V1 Step 6 - the Schedule page (useScheduleClockData
+//                 only). Same as "shifts", plus `scheduleSessions`: the
+//                 events of other-site sessions whose clock-in matched a
+//                 shift AT the caller's sites (clock-in shiftId), reduced to
+//                 employeeId / type / effective time / siteId / shiftId - no
+//                 photos, location, comments or notes. So a shift at their
+//                 site worked from another site isn't shown as "No clock-in".
 // siteIds (Task 8, "shifts" / "export" only): the Reports site picker's
 // selection (job site ids + "unassigned"). It can only NARROW what the
 // caller may see - a site outside their access never comes back, whatever
@@ -44,7 +53,7 @@ const PAIRING_BUFFER_MS = 2 * DAY_MS;
 const DATE_KEY = /^\d{4}-\d{2}-\d{2}$/;
 
 const schema = z.object({
-  purpose: z.enum(["shifts", "export", "analytics", "overview"]),
+  purpose: z.enum(["shifts", "export", "analytics", "overview", "schedule"]),
   startMs: z.number().int().optional(),
   endMs: z.number().int().optional(),
   startDate: z.string().regex(DATE_KEY).optional(),
@@ -96,6 +105,54 @@ function effectiveMs(data: FirebaseFirestore.DocumentData): number {
   return ts ? ts.toMillis() : 0;
 }
 
+// "schedule" purpose: the hidden (other-site) sessions whose clock-in's
+// shiftId is a shift at one of the caller's sites -> minimal event rows.
+type ScheduleSessionEvent = { id: string; employeeId: string; type: string; ms: number; siteId: string | null; shiftId: string | null };
+async function scheduleSessionsOf(
+  companyId: string,
+  docs: FirebaseFirestore.QueryDocumentSnapshot[],
+  sessionOf: Map<string, string | null>,
+  visible: FirebaseFirestore.QueryDocumentSnapshot[],
+  startMs: number,
+  endMs: number,
+  siteOk: (siteId: string | null | undefined) => boolean
+): Promise<ScheduleSessionEvent[]> {
+  const visibleIds = new Set(visible.map((d) => d.id));
+  const shiftOfClockIn = new Map<string, string>();
+  for (const d of docs) {
+    const data = d.data();
+    if (data.type !== "in" || visibleIds.has(d.id)) continue;
+    if (typeof data.shiftId === "string" && data.shiftId) shiftOfClockIn.set(d.id, data.shiftId);
+  }
+  if (shiftOfClockIn.size === 0) return [];
+  const shiftsCol = db.collection("companies").doc(companyId).collection("shifts");
+  const shiftIds = [...new Set(shiftOfClockIn.values())];
+  const shiftSnaps = await getAllDocs(shiftIds.map((id) => shiftsCol.doc(id)));
+  const okShifts = new Set(
+    shiftSnaps.filter((snap) => snap.exists && !isDeletedShift(snap.data()) && siteOk((snap.data()?.siteId as string | null | undefined) ?? null)).map((snap) => snap.id)
+  );
+  const sessions = new Set([...shiftOfClockIn].filter(([, shiftId]) => okShifts.has(shiftId)).map(([inId]) => inId));
+  if (sessions.size === 0) return [];
+  return docs
+    .filter((d) => {
+      const clockInId = sessionOf.get(d.id) ?? null;
+      if (!clockInId || !sessions.has(clockInId) || visibleIds.has(d.id)) return false;
+      const ms = (d.data().timestamp as admin.firestore.Timestamp).toMillis();
+      return ms >= startMs && ms <= endMs;
+    })
+    .map((d) => {
+      const data = d.data();
+      return {
+        id: d.id,
+        employeeId: String(data.employeeId ?? ""),
+        type: String(data.type ?? ""),
+        ms: effectiveMs(data),
+        siteId: typeof data.siteId === "string" && data.siteId ? data.siteId : null,
+        shiftId: data.type === "in" && typeof data.shiftId === "string" ? data.shiftId : null,
+      };
+    });
+}
+
 async function getAllDocs(refs: FirebaseFirestore.DocumentReference[]): Promise<FirebaseFirestore.DocumentSnapshot[]> {
   const out: FirebaseFirestore.DocumentSnapshot[] = [];
   for (let i = 0; i < refs.length; i += 100) {
@@ -104,7 +161,30 @@ async function getAllDocs(refs: FirebaseFirestore.DocumentReference[]): Promise<
   return out;
 }
 
-export const getShiftData = onCall(async (request) => {
+// Firestore order of two Timestamps (full precision, not just millis).
+function cmpTs(a: admin.firestore.Timestamp, b: admin.firestore.Timestamp): number {
+  return a.seconds !== b.seconds ? a.seconds - b.seconds : a.nanoseconds - b.nanoseconds;
+}
+
+// Bug 12/02 (B): clock events this call already loaded, so overtimeForShifts
+// only reads what's outside [from, to] instead of one query per employee.
+type LoadedEvents = {
+  from: admin.firestore.Timestamp;
+  to: admin.firestore.Timestamp;
+  employeeId?: string;
+  docs: FirebaseFirestore.QueryDocumentSnapshot[];
+};
+type OvertimeCache = {
+  events?: LoadedEvents;
+  // Approval data by clock-in id (undefined = no approval doc).
+  approvals?: Map<string, FirebaseFirestore.DocumentData | undefined>;
+};
+
+// Bug 12/02: at the default 256MiB, a restricted admin's dashboard (many
+// parallel + 30 s polling calls sharing one instance) ran it out of memory
+// ("FirebaseError: internal"). concurrency 20 = fewer calls share one 1GiB
+// instance. Region stays the default, as before.
+export const getShiftData = onCall({ memory: "1GiB", timeoutSeconds: 120, concurrency: 20 }, async (request) => {
   const caller = await loadAdminCaller(request);
   const parsed = schema.safeParse(request.data ?? {});
   if (!parsed.success) throw new HttpsError("invalid-argument", "Invalid request.");
@@ -116,7 +196,8 @@ export const getShiftData = onCall(async (request) => {
   // Task 8: "shifts" and "export" are limited to the caller's sites (and
   // narrowed by siteIds); "analytics" / "overview" stay every site (rule 5,
   // D13 - TASK 9 reworks "overview").
-  const siteLimited = input.purpose === "shifts" || input.purpose === "export" || input.purpose === "overview";
+  const siteLimited =
+    input.purpose === "shifts" || input.purpose === "export" || input.purpose === "overview" || input.purpose === "schedule";
   const picked = siteLimited && input.purpose !== "overview" && input.siteIds ? new Set(input.siteIds) : null;
   // Task 9: Overview numbers for every site, as plain values.
   const overviewSummary = input.purpose === "overview" && !hasAllSites(caller.access);
@@ -146,17 +227,29 @@ export const getShiftData = onCall(async (request) => {
 
   // ---- session site resolution (rule 1) ----
   const sessionSite = new Map<string, string | null>(); // clockInId -> site
+  // Bug 12/02 (A): docs this call already read, so they aren't read twice.
+  const loadedEvents = new Map<string, FirebaseFirestore.DocumentData>(); // eventId -> data
+  const loadedApprovals = new Map<string, FirebaseFirestore.DocumentData | undefined>(); // clockInId -> data | none
   async function resolveSessionSites(clockInIds: string[]): Promise<void> {
     const missing = [...new Set(clockInIds)].filter((id) => !sessionSite.has(id));
     if (!missing.length) return;
     const approvals = await getAllDocs(missing.map((id) => approvalsCol.doc(id)));
     const noApproval: string[] = [];
     approvals.forEach((snap, i) => {
+      loadedApprovals.set(missing[i], snap.exists ? snap.data() : undefined);
       if (snap.exists) sessionSite.set(missing[i], (snap.data()?.siteId as string | null | undefined) ?? null);
       else noApproval.push(missing[i]);
     });
-    const ins = await getAllDocs(noApproval.map((id) => eventsCol.doc(id)));
-    ins.forEach((snap, i) => sessionSite.set(noApproval[i], snap.exists ? ((snap.data()?.siteId as string | null | undefined) ?? null) : null));
+    // The session's site falls back to its clock-in's - usually already loaded.
+    const unloaded = noApproval.filter((id) => !loadedEvents.has(id));
+    const ins = await getAllDocs(unloaded.map((id) => eventsCol.doc(id)));
+    ins.forEach((snap, i) => {
+      if (snap.exists) loadedEvents.set(unloaded[i], snap.data() ?? {});
+    });
+    for (const id of noApproval) {
+      const data = loadedEvents.get(id);
+      sessionSite.set(id, data ? ((data.siteId as string | null | undefined) ?? null) : null);
+    }
   }
   const canSee = (clockInId: string | null | undefined, fallbackSiteId?: string | null): boolean => {
     if (seesAll) return true;
@@ -169,14 +262,15 @@ export const getShiftData = onCall(async (request) => {
 
   // ---- clock events in range, each tied to its session's clock-in ----
   let visibleClockIns: string[] = [];
+  let loadedRange: LoadedEvents | undefined;
   if (want.clockEvents && hasRange) {
-    let q: FirebaseFirestore.Query = eventsCol
-      .where("timestamp", ">=", admin.firestore.Timestamp.fromMillis(startMs - PAIRING_BUFFER_MS))
-      .where("timestamp", "<=", admin.firestore.Timestamp.fromMillis(endMs));
-    if (input.employeeId) q = eventsCol.where("employeeId", "==", input.employeeId)
-      .where("timestamp", ">=", admin.firestore.Timestamp.fromMillis(startMs - PAIRING_BUFFER_MS))
-      .where("timestamp", "<=", admin.firestore.Timestamp.fromMillis(endMs));
+    const fromTs = admin.firestore.Timestamp.fromMillis(startMs - PAIRING_BUFFER_MS);
+    const toTs = admin.firestore.Timestamp.fromMillis(endMs);
+    let q: FirebaseFirestore.Query = eventsCol.where("timestamp", ">=", fromTs).where("timestamp", "<=", toTs);
+    if (input.employeeId) q = eventsCol.where("employeeId", "==", input.employeeId).where("timestamp", ">=", fromTs).where("timestamp", "<=", toTs);
     const snap = await q.orderBy("timestamp", "asc").get();
+    for (const d of snap.docs) loadedEvents.set(d.id, d.data());
+    loadedRange = { from: fromTs, to: toTs, employeeId: input.employeeId, docs: snap.docs };
     const byEmployee = new Map<string, FirebaseFirestore.QueryDocumentSnapshot[]>();
     for (const d of snap.docs) {
       const emp = String(d.data().employeeId ?? "");
@@ -206,6 +300,9 @@ export const getShiftData = onCall(async (request) => {
       return seesAll || (!!clockInId && canSee(clockInId));
     });
     out.clockEvents = visible.map(docOut);
+    if (input.purpose === "schedule") {
+      out.scheduleSessions = seesAll ? [] : await scheduleSessionsOf(caller.companyId, snap.docs, sessionOf, visible, startMs, endMs, siteOk);
+    }
     if (overviewSummary) Object.assign(overview, await overviewFromEvents(caller.companyId, inRange, sessionOf));
     visibleClockIns = [...new Set(visible.map((d) => sessionOf.get(d.id)).filter((v): v is string => !!v))];
   }
@@ -220,7 +317,10 @@ export const getShiftData = onCall(async (request) => {
       if (input.employeeId) q = approvalsCol.where("employeeId", "==", input.employeeId).where("date", ">=", input.startDate).where("date", "<=", input.endDate);
       docs = (await q.get()).docs;
     }
-    docs.forEach((d) => sessionSite.set(d.id, (d.data()?.siteId as string | null | undefined) ?? null));
+    docs.forEach((d) => {
+      sessionSite.set(d.id, (d.data()?.siteId as string | null | undefined) ?? null);
+      loadedApprovals.set(d.id, d.data());
+    });
     out.approvals = docs.filter((d) => canSee(d.id)).map(docOut);
   }
 
@@ -290,7 +390,10 @@ export const getShiftData = onCall(async (request) => {
 
   // ---- rule 2 / D3: OT + full day totals of the visible shifts ----
   if (want.overtime && !seesAll && visibleClockIns.length) {
-    out.overtime = await overtimeForShifts(caller.companyId, visibleClockIns, input.weekFromMs);
+    out.overtime = await overtimeForShifts(caller.companyId, visibleClockIns, input.weekFromMs, {
+      events: loadedRange,
+      approvals: loadedApprovals,
+    });
   }
 
   if (overviewSummary) out.overview = overview;
@@ -418,16 +521,80 @@ type ApprovalNumbers = {
 
 const NO_RATES = () => ({ rate: null, overtimeRate: null });
 
+// Bug 12/02 (B): each employee's clock events in their window (raw timestamp,
+// inclusive), in the order a per-employee "timestamp asc" query returns them
+// (timestamp, then doc id). Reuses the events the call already loaded and
+// reads only the parts of the windows outside them - at most two range
+// queries in all, instead of one query per employee.
+async function overtimeWindowEvents(
+  eventsCol: FirebaseFirestore.CollectionReference,
+  windows: Map<string, { from: admin.firestore.Timestamp; to: admin.firestore.Timestamp }>,
+  loaded?: LoadedEvents
+): Promise<Map<string, FirebaseFirestore.QueryDocumentSnapshot[]>> {
+  const out = new Map<string, FirebaseFirestore.QueryDocumentSnapshot[]>();
+  if (!windows.size) return out;
+  const usable = !!loaded && (!loaded.employeeId || [...windows.keys()].every((e) => e === loaded.employeeId));
+  if (!loaded || !usable) {
+    // No usable loaded range: one query per employee (the old way).
+    for (const [employeeId, w] of windows) {
+      const snap = await eventsCol
+        .where("employeeId", "==", employeeId)
+        .where("timestamp", ">=", w.from)
+        .where("timestamp", "<=", w.to)
+        .orderBy("timestamp", "asc")
+        .get();
+      out.set(employeeId, snap.docs);
+    }
+    return out;
+  }
+  let lo = loaded.from;
+  let hi = loaded.to;
+  for (const w of windows.values()) {
+    if (cmpTs(w.from, lo) < 0) lo = w.from;
+    if (cmpTs(w.to, hi) > 0) hi = w.to;
+  }
+  const base: FirebaseFirestore.Query = loaded.employeeId ? eventsCol.where("employeeId", "==", loaded.employeeId) : eventsCol;
+  const pool = [...loaded.docs];
+  if (cmpTs(lo, loaded.from) < 0) {
+    pool.push(...(await base.where("timestamp", ">=", lo).where("timestamp", "<", loaded.from).orderBy("timestamp", "asc").get()).docs);
+  }
+  if (cmpTs(hi, loaded.to) > 0) {
+    pool.push(...(await base.where("timestamp", ">", loaded.to).where("timestamp", "<=", hi).orderBy("timestamp", "asc").get()).docs);
+  }
+  for (const d of pool) {
+    const data = d.data();
+    const employeeId = typeof data.employeeId === "string" ? data.employeeId : "";
+    const w = windows.get(employeeId);
+    const ts = data.timestamp as admin.firestore.Timestamp | undefined;
+    if (!w || !(ts instanceof admin.firestore.Timestamp) || cmpTs(ts, w.from) < 0 || cmpTs(ts, w.to) > 0) continue;
+    const list = out.get(employeeId) ?? [];
+    list.push(d);
+    out.set(employeeId, list);
+  }
+  for (const list of out.values()) {
+    list.sort((a, b) => cmpTs(a.data().timestamp, b.data().timestamp) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  }
+  return out;
+}
+
 export async function overtimeForShifts(
   companyId: string,
   clockInIds: string[],
-  weekFromMs?: number
+  weekFromMs?: number,
+  cache: OvertimeCache = {}
 ): Promise<Record<string, ServerShiftNumbers>> {
   const companyRef = db.collection("companies").doc(companyId);
   const ot = companyOvertimeSettings(((await companyRef.get()).data() ?? {}) as Record<string, unknown>);
   const result: Record<string, ServerShiftNumbers> = {};
   const eventsCol = companyRef.collection("clockEvents");
-  const ins = await getAllDocs(clockInIds.map((id) => eventsCol.doc(id)));
+  const approvalsCol = companyRef.collection("timesheetApprovals");
+
+  // Visible clock-ins: from the call's loaded events when there (always, from
+  // getShiftData), else read.
+  const loadedById = new Map((cache.events?.docs ?? []).map((d) => [d.id, d]));
+  const unloadedIns = clockInIds.filter((id) => !loadedById.has(id));
+  const fetchedIns = new Map((await getAllDocs(unloadedIns.map((id) => eventsCol.doc(id)))).map((s) => [s.id, s]));
+  const ins = clockInIds.map((id) => loadedById.get(id) ?? fetchedIns.get(id)).filter((s): s is FirebaseFirestore.DocumentSnapshot => !!s);
 
   // employee -> visible clock-ins (with their effective start)
   const byEmployee = new Map<string, { id: string; ms: number }[]>();
@@ -442,24 +609,30 @@ export async function overtimeForShifts(
   const weekStartOf = (ms: number) =>
     Date.parse(`${overtimeWeekKey(overtimeDayKey(ms, ot.timeZone), ot.weekStartsOn)}T00:00:00Z`);
 
+  // Each employee's window (raw timestamp, inclusive): whole OT weeks of every
+  // visible shift + the weekly-hours window.
+  const windows = new Map<string, { from: admin.firestore.Timestamp; to: admin.firestore.Timestamp }>();
   for (const [employeeId, visible] of byEmployee) {
     const minMs = Math.min(...visible.map((v) => v.ms));
     const maxMs = Math.max(...visible.map((v) => v.ms));
-    // Whole OT weeks of every visible shift + the weekly-hours window.
     const fromMs = Math.min(weekStartOf(minMs), weekFromMs ?? minMs) - DAY_MS;
     const toMs = weekStartOf(maxMs) + 8 * DAY_MS;
-    const evSnap = await eventsCol
-      .where("employeeId", "==", employeeId)
-      .where("timestamp", ">=", admin.firestore.Timestamp.fromMillis(fromMs))
-      .where("timestamp", "<=", admin.firestore.Timestamp.fromMillis(toMs))
-      .orderBy("timestamp", "asc")
-      .get();
-    const events: MinimalClockEvent[] = evSnap.docs
+    windows.set(employeeId, { from: admin.firestore.Timestamp.fromMillis(fromMs), to: admin.firestore.Timestamp.fromMillis(toMs) });
+  }
+  const eventsByEmployee = await overtimeWindowEvents(eventsCol, windows, cache.events);
+
+  for (const [employeeId, visible] of byEmployee) {
+    const events: MinimalClockEvent[] = (eventsByEmployee.get(employeeId) ?? [])
       .map((d) => ({ id: d.id, ...(d.data() as Omit<MinimalClockEvent, "id">) }))
       .filter((e) => ["in", "out", "breakStart", "breakEnd"].includes(e.type));
     const shifts = shiftsFromClockEvents(events);
-    const approvalSnaps = await getAllDocs(shifts.map((s) => companyRef.collection("timesheetApprovals").doc(s.id)));
-    const approvals = new Map(approvalSnaps.map((a, i) => [shifts[i].id, a.data() as ApprovalNumbers | undefined]));
+    // Approvals this call already read are reused; the rest in one getAll.
+    const knownApprovals = cache.approvals ?? new Map<string, FirebaseFirestore.DocumentData | undefined>();
+    const unknown = shifts.map((s) => s.id).filter((id) => !knownApprovals.has(id));
+    const fetched = new Map((await getAllDocs(unknown.map((id) => approvalsCol.doc(id)))).map((a) => [a.id, a.data()]));
+    const approvals = new Map(
+      shifts.map((s) => [s.id, (knownApprovals.has(s.id) ? knownApprovals.get(s.id) : fetched.get(s.id)) as ApprovalNumbers | undefined])
+    );
     const baseInputs: OvertimeShiftInput[] = shifts.map((s) => {
       const a = approvals.get(s.id);
       return a?.status === "approved"

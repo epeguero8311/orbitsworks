@@ -255,3 +255,18 @@ test("Overtime ON: a closed shift on another day doesn't count", async (t) => {
   await funcs.runAutoClockOut.run({});
   assert.equal((await getAutoOut(companyId, "late")).exists, false);
 });
+
+// ---- Audit 12/02 (item 2): companies 5 at a time, budgeted ----
+test("runAutoClockOutRun: budget 0 starts no company (all counted as skipped)", async () => {
+  const { runAutoClockOutRun } = require("../lib/autoClockOut.js");
+  for (const c of ["aco-b1", "aco-b2"]) {
+    await db.collection("companies").doc(c).set({ name: c, autoClockOut: { enabled: true, capHours: 12 } });
+  }
+  const none = await runAutoClockOutRun(0);
+  assert.equal(none.swept, 0);
+  assert.ok(none.skipped >= 2);
+  const all = await runAutoClockOutRun();
+  assert.equal(all.skipped, 0);
+  assert.equal(all.failed, 0);
+  assert.ok(all.swept >= 2);
+});

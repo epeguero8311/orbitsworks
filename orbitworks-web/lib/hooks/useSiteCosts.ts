@@ -22,6 +22,7 @@ import { previousComparisonRange, percentChange, type DateRangePreset } from "@/
 import { computeExcludedEventIds, type EventWithDate } from "@/lib/reportComputations";
 import { computeAnalytics, type CostEvent, type CostEmployeeInfo, type CostJobInfo, type WorkerFilter } from "@/lib/siteCosts";
 import type { AnalyticsSummary } from "@/lib/types";
+import { fillSessionJobIds } from "@/lib/sessionJob";
 
 export type { WorkerFilter } from "@/lib/siteCosts";
 
@@ -108,6 +109,7 @@ export function useSiteCosts() {
       const approvalStatusByClockInId = new Map<string, "pending" | "approved">();
       // Overtime ON only: Approve Hours job + frozen fields per session.
       const jobIdByClockInId = new Map<string, string | null>();
+      const approvalJobById = new Map<string, { status?: string; jobId?: string | null }>();
       const autoBreakByClockInId = new Map<string, { minutes: number; minShiftHours: number }>();
       const frozenOvertimeMinutesByClockInId = new Map<string, number>();
       approvalsSnapshot.docs.forEach((d) => {
@@ -120,6 +122,7 @@ export function useSiteCosts() {
         };
         approvalStatusByClockInId.set(d.id, data.status ?? "pending");
         if (data.jobId) jobIdByClockInId.set(d.id, data.jobId);
+        approvalJobById.set(d.id, { status: data.status, jobId: data.jobId });
         if (data.status === "approved") {
           autoBreakByClockInId.set(d.id, {
             minutes: data.autoBreakMinutesApplied ?? 0,
@@ -130,6 +133,8 @@ export function useSiteCosts() {
           }
         }
       });
+      // Step 6: approved / kept job -> the shift's job -> main (lib/sessionJob.ts).
+      fillSessionJobIds(jobIdByClockInId, eventsWithDate, approvalJobById);
       const unapprovedClockInIds = computeExcludedEventIds(eventsWithDate, approvalStatusByClockInId);
 
       const events: CostEvent[] = eventsWithDate.map((e) => ({

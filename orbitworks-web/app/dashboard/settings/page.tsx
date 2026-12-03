@@ -7,11 +7,13 @@ import { useUnsavedChangesWarning } from "@/lib/hooks/useUnsavedChangesWarning";
 import { CompanyProfileCard } from "@/components/dashboard/settings/CompanyProfileCard";
 import { BusinessHoursCard } from "@/components/dashboard/settings/BusinessHoursCard";
 import { ExportSettingsCard } from "@/components/dashboard/settings/ExportSettingsCard";
+import { SchedulingCard } from "@/components/dashboard/settings/SchedulingCard";
 import { AutomationsCard } from "@/components/dashboard/settings/AutomationsCard";
 import { AlertsCard } from "@/components/dashboard/settings/AlertsCard";
 import { AppSettingsCard } from "@/components/dashboard/settings/AppSettingsCard";
 import { DevicesCard } from "@/components/dashboard/settings/DevicesCard";
 import { KioskExitKeysCard } from "@/components/dashboard/settings/KioskExitKeysCard";
+import { ExtrasCard } from "@/components/dashboard/settings/ExtrasCard";
 import { KIOSK_ENABLED } from "@/lib/kiosk";
 import { SettingsTabBar } from "@/components/dashboard/settings/SettingsTabBar";
 import { SettingsSearchBar } from "@/components/dashboard/settings/SettingsSearchBar";
@@ -75,6 +77,11 @@ function SettingsPageContent() {
                   s.setAttendanceRules((prev) => ({ ...prev, gracePeriodMinutes: v }))
                 }
               />
+
+              <ExtrasCard
+                holidayUiEnabled={s.holidayUiEnabled}
+                onHolidayUiEnabledChange={s.setHolidayUiEnabled}
+              />
             </>
           )}
 
@@ -90,6 +97,17 @@ function SettingsPageContent() {
               setOvertime={s.setOvertime}
               tipsEnabled={s.tipsEnabled}
               setTipsEnabled={s.setTipsEnabled}
+            />
+          )}
+
+          {activeTab === "scheduling" && (
+            <SchedulingCard
+              schedulingSettings={s.schedulingSettings}
+              setSchedulingSettings={s.setSchedulingSettings}
+              attendanceRules={s.attendanceRules}
+              setAttendanceRules={s.setAttendanceRules}
+              otThreshold={s.otThreshold}
+              setOtThreshold={s.setOtThreshold}
             />
           )}
 

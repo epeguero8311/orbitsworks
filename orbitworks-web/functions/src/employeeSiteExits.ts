@@ -1,5 +1,6 @@
 import * as admin from "firebase-admin";
-import { onCall, HttpsError, type CallableRequest } from "firebase-functions/v2/https";
+import { HttpsError, type CallableRequest } from "firebase-functions/v2/https";
+import { onCall } from "./lib/callable";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { db } from "./shared";
 import { haversineMeters } from "./geocoding";

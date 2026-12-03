@@ -3,6 +3,7 @@ import { onSchedule } from "firebase-functions/v2/scheduler";
 import { db } from "./shared";
 import { storagePathFromDownloadUrl } from "./rekognition";
 import { deleteEmployeeFacePhotos } from "./facePhotos";
+import { mapLimit, sweepWithBudget, type SweepResult } from "./lib/pool";
 
 // Biometric Data Policy retention rules (see components/legal/
 // BiometricPolicyContent.tsx, which these functions must stay in sync
@@ -135,43 +136,165 @@ async function faceAlertStatusForEvent(
 // single inequality, no composite index needed) so the working set
 // shrinks to only still-undeleted photos as the sweep runs, rather than
 // rescanning a company's entire clock-event history every day forever.
-export const cleanupClockEventPhotos = onSchedule("every 24 hours", async () => {
-  const now = Date.now();
-  const companiesSnap = await db.collection("companies").get();
+//
+// Audit 12/02: paged + resumable. It used to load every photo event of
+// every company at once and look up face alerts per photo, so at scale it
+// never finished (photos past retention stayed). Now:
+//  - pages of PHOTO_PAGE (photoUrl, doc id order), a per-company cursor in
+//    jobState/clockPhotoCleanup-{companyId}; a run that hits its time
+//    budget stops and the next run continues where it stopped;
+//  - companies whose last full pass is oldest go first;
+//  - the face-alert lookup only runs for photos at least 90 days old (a
+//    newer one can't be due, whatever its alerts say) - same rule as before;
+//  - one failed company logs and the sweep moves on;
+//  - one log line per company: scanned / deleted / blocked / not yet due /
+//    remaining, so retention can be shown to work.
+const PHOTO_PAGE = 300;
+const PHOTO_DELETE_PARALLEL = 10;
+const PHOTO_JOB = "clockPhotoCleanup";
+const PHOTO_RUN_BUDGET_MS = 480 * 1000; // of the 540 s timeout
 
-  for (const companyDoc of companiesSnap.docs) {
-    const companyId = companyDoc.id;
-    const eventsSnap = await db
-      .collection("companies")
-      .doc(companyId)
-      .collection("clockEvents")
-      .where("photoUrl", "!=", null)
-      .get();
+type PhotoCursor = { afterPhotoUrl: string; afterId: string } | null;
+type PhotoJobState = { cursor?: PhotoCursor; lastPassCompletedAt?: admin.firestore.Timestamp | null };
+const photoJobRef = (companyId: string) => db.collection("jobState").doc(`${PHOTO_JOB}-${companyId}`);
 
-    for (const eventDoc of eventsSnap.docs) {
+export type ClockPhotoCompanyResult = {
+  companyId: string;
+  scanned: number;
+  deleted: number;
+  blockedByAlert: number;
+  notYetDue: number;
+  lookupFailed: number;
+  remaining: number | null;
+  passComplete: boolean;
+};
+
+type PhotoRunOptions = { budgetMs?: number; pageSize?: number; maxPages?: number };
+
+async function cleanupCompanyClockPhotos(companyId: string, nowMs: number, deadlineMs: number, opts: PhotoRunOptions): Promise<ClockPhotoCompanyResult> {
+  const pageSize = opts.pageSize ?? PHOTO_PAGE;
+  let pages = 0;
+  const result: ClockPhotoCompanyResult = {
+    companyId,
+    scanned: 0,
+    deleted: 0,
+    blockedByAlert: 0,
+    notYetDue: 0,
+    lookupFailed: 0,
+    remaining: null,
+    passComplete: false,
+  };
+  const stateRef = photoJobRef(companyId);
+  let cursor: PhotoCursor = ((await stateRef.get()).data() as PhotoJobState | undefined)?.cursor ?? null;
+  const base = db
+    .collection("companies")
+    .doc(companyId)
+    .collection("clockEvents")
+    .where("photoUrl", "!=", null)
+    .orderBy("photoUrl")
+    .orderBy(admin.firestore.FieldPath.documentId());
+
+  while (Date.now() < deadlineMs && (opts.maxPages === undefined || pages < opts.maxPages)) {
+    pages++;
+    const q = cursor ? base.startAfter(cursor.afterPhotoUrl, cursor.afterId) : base;
+    const page = await q.limit(pageSize).get();
+    // Old enough to be due by capture time (an alert only pushes it later).
+    const candidates: { id: string; photoUrl: string; takenMs: number }[] = [];
+    for (const eventDoc of page.docs) {
+      result.scanned++;
       const data = eventDoc.data() as { photoUrl?: string; timestamp?: admin.firestore.Timestamp };
       if (!data.photoUrl || !data.timestamp) continue;
-
-      let baselineMs = data.timestamp.toMillis();
+      const takenMs = data.timestamp.toMillis();
+      if (nowMs < takenMs + CLOCK_PHOTO_RETENTION_MS) result.notYetDue++;
+      else candidates.push({ id: eventDoc.id, photoUrl: data.photoUrl, takenMs });
+    }
+    const checkAndDelete = async (c: { id: string; photoUrl: string; takenMs: number }): Promise<void> => {
+      let baselineMs = c.takenMs;
       try {
-        const { blocked, resolvedAtMs } = await faceAlertStatusForEvent(companyId, eventDoc.id);
-        if (blocked) continue;
+        const { blocked, resolvedAtMs } = await faceAlertStatusForEvent(companyId, c.id);
+        if (blocked) {
+          result.blockedByAlert++;
+          return;
+        }
         if (resolvedAtMs !== null && resolvedAtMs > baselineMs) baselineMs = resolvedAtMs;
       } catch (err) {
-        console.warn("Face alert lookup failed, skipping photo this sweep", {
-          companyId,
-          eventId: eventDoc.id,
-          error: String(err),
-        });
-        continue;
+        result.lookupFailed++;
+        console.warn("Face alert lookup failed, skipping photo this sweep", { companyId, eventId: c.id, error: String(err) });
+        return;
       }
+      if (nowMs < baselineMs + CLOCK_PHOTO_RETENTION_MS) {
+        result.notYetDue++;
+        return;
+      }
+      await deleteClockEventPhoto(companyId, c.id, c.photoUrl);
+      result.deleted++;
+    };
+    for (let i = 0; i < candidates.length; i += PHOTO_DELETE_PARALLEL) {
+      await Promise.all(candidates.slice(i, i + PHOTO_DELETE_PARALLEL).map(checkAndDelete));
+    }
 
-      if (now >= baselineMs + CLOCK_PHOTO_RETENTION_MS) {
-        await deleteClockEventPhoto(companyId, eventDoc.id, data.photoUrl);
-      }
+    if (page.docs.length < pageSize) {
+      // End of this company's photos: the next pass starts from the top.
+      cursor = null;
+      result.passComplete = true;
+      await stateRef.set({ job: PHOTO_JOB, companyId, cursor: null, lastPassCompletedAt: admin.firestore.Timestamp.fromMillis(nowMs) }, { merge: true });
+      break;
+    }
+    const last = page.docs[page.docs.length - 1];
+    cursor = { afterPhotoUrl: String(last.data().photoUrl), afterId: last.id };
+    // Saved after every page, so a timeout loses at most one page of work.
+    await stateRef.set({ job: PHOTO_JOB, companyId, cursor }, { merge: true });
+  }
+
+  try {
+    const left = await db.collection("companies").doc(companyId).collection("clockEvents").where("photoUrl", "!=", null).count().get();
+    result.remaining = left.data().count;
+  } catch {
+    result.remaining = null;
+  }
+  return result;
+}
+
+// Exported for tests. budgetMs = how long this run may keep starting work.
+// opts.pageSize / maxPages: tests only (stop a pass part-way).
+export async function cleanupClockEventPhotosRun(nowMs: number, opts: PhotoRunOptions = {}): Promise<ClockPhotoCompanyResult[]> {
+  const budgetMs = opts.budgetMs ?? PHOTO_RUN_BUDGET_MS;
+  const deadlineMs = Date.now() + budgetMs;
+  const [companiesSnap, statesSnap] = await Promise.all([
+    db.collection("companies").get(),
+    db.collection("jobState").where("job", "==", PHOTO_JOB).get(),
+  ]);
+  const lastPass = new Map<string, number>();
+  statesSnap.docs.forEach((d) => {
+    const s = d.data() as PhotoJobState & { companyId?: string };
+    if (s.companyId) lastPass.set(s.companyId, s.lastPassCompletedAt?.toMillis() ?? 0);
+  });
+  // Never-finished / oldest pass first.
+  const companies = companiesSnap.docs.map((d) => d.id).sort((a, b) => (lastPass.get(a) ?? 0) - (lastPass.get(b) ?? 0));
+
+  const results: ClockPhotoCompanyResult[] = [];
+  for (const companyId of companies) {
+    if (Date.now() >= deadlineMs) {
+      console.log("Clock photo cleanup: time budget used, the rest continue next run", { companiesLeft: companies.length - results.length });
+      break;
+    }
+    try {
+      const r = await cleanupCompanyClockPhotos(companyId, nowMs, deadlineMs, opts);
+      results.push(r);
+      console.log("Clock photo cleanup", r);
+    } catch (err) {
+      console.error("Clock photo cleanup failed for company", { companyId, error: String(err) });
     }
   }
-});
+  return results;
+}
+
+export const cleanupClockEventPhotos = onSchedule(
+  { schedule: "every 24 hours", timeoutSeconds: 540, memory: "512MiB" },
+  async () => {
+    await cleanupClockEventPhotosRun(Date.now());
+  }
+);
 
 // Active reference photos: 1 year after the employee is deactivated, or 3
 // years after their last clock event, whichever comes first. Only
@@ -183,65 +306,92 @@ export const cleanupClockEventPhotos = onSchedule("every 24 hours", async () => 
 // drop out of this query entirely. If reactivated AFTER deletion, they
 // simply have no pfp - face checks skip them, same as any employee who
 // never had one (see rekognition.ts).
-export const cleanupDeactivatedEmployeePhotos = onSchedule("every 24 hours", async () => {
-  const now = Date.now();
-  const companiesSnap = await db.collection("companies").get();
+//
+// Audit 12/02 (item 2): each company isolated (one failing company never
+// stops the rest), 5 employees at a time, only photoUrl / deactivatedAt
+// read, companies started in a daily-rotating order and none after 480 s
+// (the rest go first tomorrow); 540 s timeout; one log line per company.
+async function cleanupCompanyDeactivatedPhotos(companyId: string, now: number): Promise<{ companyId: string; candidates: number; deleted: number; lookupFailed: number }> {
+  const employeesSnap = await db
+    .collection("companies")
+    .doc(companyId)
+    .collection("employees")
+    .where("active", "==", false)
+    .select("photoUrl", "deactivatedAt")
+    .get();
+  const withPhoto = employeesSnap.docs.filter((d) => !!d.get("photoUrl"));
+  let deleted = 0;
+  let lookupFailed = 0;
 
-  for (const companyDoc of companiesSnap.docs) {
-    const companyId = companyDoc.id;
-    const employeesSnap = await db
-      .collection("companies")
-      .doc(companyId)
-      .collection("employees")
-      .where("active", "==", false)
-      .get();
+  await mapLimit(withPhoto, 5, async (employeeDoc) => {
+    const data = employeeDoc.data() as {
+      photoUrl?: string;
+      deactivatedAt?: admin.firestore.Timestamp;
+    };
+    if (!data.photoUrl) return;
 
-    for (const employeeDoc of employeesSnap.docs) {
-      const data = employeeDoc.data() as {
-        photoUrl?: string;
-        deactivatedAt?: admin.firestore.Timestamp;
-      };
-      if (!data.photoUrl) continue;
-
-      const candidates: number[] = [];
-      if (data.deactivatedAt) {
-        candidates.push(data.deactivatedAt.toMillis() + DEACTIVATION_RETENTION_MS);
-      }
-
-      try {
-        const lastEventSnap = await db
-          .collection("companies")
-          .doc(companyId)
-          .collection("clockEvents")
-          .where("employeeId", "==", employeeDoc.id)
-          .orderBy("timestamp", "desc")
-          .limit(1)
-          .get();
-        if (!lastEventSnap.empty) {
-          const lastTs = (lastEventSnap.docs[0].data() as { timestamp?: admin.firestore.Timestamp }).timestamp;
-          if (lastTs) candidates.push(lastTs.toMillis() + LAST_EVENT_RETENTION_MS);
-        }
-      } catch (err) {
-        console.warn("Last clock event lookup failed, skipping photo this sweep", {
-          companyId,
-          employeeId: employeeDoc.id,
-          error: String(err),
-        });
-        continue;
-      }
-
-      // No deactivatedAt (legacy record) and no clock events ever: there's
-      // nothing to compute a deadline from, so never guess one - leave the
-      // photo alone rather than invent a date.
-      if (candidates.length === 0) continue;
-
-      const deleteAtMs = Math.min(...candidates);
-      if (now >= deleteAtMs) {
-        await deleteEmployeeReferencePhoto(companyId, employeeDoc.id, data.photoUrl);
-      }
+    const candidates: number[] = [];
+    if (data.deactivatedAt) {
+      candidates.push(data.deactivatedAt.toMillis() + DEACTIVATION_RETENTION_MS);
     }
+
+    try {
+      const lastEventSnap = await db
+        .collection("companies")
+        .doc(companyId)
+        .collection("clockEvents")
+        .where("employeeId", "==", employeeDoc.id)
+        .orderBy("timestamp", "desc")
+        .limit(1)
+        .get();
+      if (!lastEventSnap.empty) {
+        const lastTs = (lastEventSnap.docs[0].data() as { timestamp?: admin.firestore.Timestamp }).timestamp;
+        if (lastTs) candidates.push(lastTs.toMillis() + LAST_EVENT_RETENTION_MS);
+      }
+    } catch (err) {
+      lookupFailed++;
+      console.warn("Last clock event lookup failed, skipping photo this sweep", {
+        companyId,
+        employeeId: employeeDoc.id,
+        error: String(err),
+      });
+      return;
+    }
+
+    // No deactivatedAt (legacy record) and no clock events ever: there's
+    // nothing to compute a deadline from, so never guess one - leave the
+    // photo alone rather than invent a date.
+    if (candidates.length === 0) return;
+
+    const deleteAtMs = Math.min(...candidates);
+    if (now >= deleteAtMs) {
+      await deleteEmployeeReferencePhoto(companyId, employeeDoc.id, data.photoUrl);
+      deleted++;
+    }
+  });
+  return { companyId, candidates: withPhoto.length, deleted, lookupFailed };
+}
+
+export async function cleanupDeactivatedEmployeePhotosRun(now = Date.now(), budgetMs = 480_000): Promise<SweepResult> {
+  const companiesSnap = await db.collection("companies").select().get();
+  return sweepWithBudget(
+    "Deactivated photo cleanup",
+    companiesSnap.docs,
+    (d) => d.id,
+    async (companyDoc) => {
+      const r = await cleanupCompanyDeactivatedPhotos(companyDoc.id, now);
+      if (r.candidates > 0) console.log("Deactivated photo cleanup", r);
+    },
+    { limit: 1, budgetMs, rotateMs: 24 * 60 * 60 * 1000, nowMs: now }
+  );
+}
+
+export const cleanupDeactivatedEmployeePhotos = onSchedule(
+  { schedule: "every 24 hours", timeoutSeconds: 540, memory: "512MiB" },
+  async () => {
+    await cleanupDeactivatedEmployeePhotosRun();
   }
-});
+);
 
 // Company cancellation: every biometric photo (every employee's reference
 // photo, every clock event's verification photo) for a company is deleted
@@ -255,52 +405,93 @@ export const cleanupDeactivatedEmployeePhotos = onSchedule("every 24 hours", asy
 // is the idempotency guard (same shape as alerts.ts's retainedPhotoDeletedAt)
 // so a company that's been canceled for a long time doesn't get rescanned
 // every day forever once its photos are already gone.
-export const cleanupCanceledCompanyPhotos = onSchedule("every 24 hours", async () => {
-  const cutoff = admin.firestore.Timestamp.fromMillis(Date.now() - CANCELLATION_RETENTION_MS);
+//
+// Audit 12/02 (item 2): each company isolated; events read 300 at a time
+// (photoUrl, doc id order) instead of all at once, photos deleted 10 at a
+// time, nothing started after 480 s. biometricPhotosWipedAt is only set
+// after a full pass with no failure, so a pass stopped by the budget or a
+// failed delete is simply done again tomorrow (already-cleared photos drop
+// out of the query). 540 s timeout; one log line per company.
+const CANCELED_PAGE = 300;
+
+async function pagedPhotoDocs(
+  col: admin.firestore.CollectionReference,
+  deadlineMs: number,
+  fn: (doc: admin.firestore.QueryDocumentSnapshot, photoUrl: string) => Promise<void>
+): Promise<{ done: boolean; processed: number }> {
+  let after: admin.firestore.QueryDocumentSnapshot | null = null;
+  let processed = 0;
+  for (;;) {
+    if (Date.now() >= deadlineMs) return { done: false, processed };
+    let q = col.where("photoUrl", "!=", null).orderBy("photoUrl").orderBy(admin.firestore.FieldPath.documentId()).limit(CANCELED_PAGE);
+    if (after) q = q.startAfter(after);
+    const page = await q.get();
+    if (page.empty) return { done: true, processed };
+    await mapLimit(page.docs, 10, async (d) => {
+      const photoUrl = d.get("photoUrl") as string | undefined;
+      if (photoUrl) await fn(d, photoUrl);
+    });
+    processed += page.size;
+    after = page.docs[page.docs.length - 1];
+    if (page.size < CANCELED_PAGE) return { done: true, processed };
+  }
+}
+
+async function wipeCanceledCompany(companyDoc: admin.firestore.QueryDocumentSnapshot, deadlineMs: number): Promise<void> {
+  const companyId = companyDoc.id;
+  const companyRef = db.collection("companies").doc(companyId);
+  let failures = 0;
+  const employees = await pagedPhotoDocs(companyRef.collection("employees"), deadlineMs, async (d, photoUrl) => {
+    await deleteEmployeeReferencePhoto(companyId, d.id, photoUrl).catch(() => {
+      failures++;
+    });
+  });
+  const events = employees.done
+    ? await pagedPhotoDocs(companyRef.collection("clockEvents"), deadlineMs, async (d, photoUrl) => {
+        await deleteClockEventPhoto(companyId, d.id, photoUrl).catch(() => {
+          failures++;
+        });
+      })
+    : { done: false, processed: 0 };
+  const log = { companyId, employeePhotos: employees.processed, eventPhotos: events.processed, failures, passComplete: employees.done && events.done };
+  console.log("Canceled company photo wipe", log);
+  if (!log.passComplete || failures > 0) return;
+
+  // Anything left under employees/ (a selfie/ or updates/ file whose
+  // employee no longer has a photoUrl, or no longer exists) - every file
+  // there is a face photo. clockEvents/ files are only removed through
+  // the loop above, so their events get the photoRemovedAt marker.
+  try {
+    await admin.storage().bucket().deleteFiles({ prefix: `companies/${companyId}/employees/` });
+  } catch (err) {
+    console.warn("Leftover employee photo delete failed, retrying next sweep", { companyId, error: String(err) });
+    return;
+  }
+
+  await companyDoc.ref.update({ biometricPhotosWipedAt: admin.firestore.Timestamp.now() }).catch((err) => {
+    console.warn("Failed to mark company biometric photos wiped", { companyId, error: String(err) });
+  });
+}
+
+export async function cleanupCanceledCompanyPhotosRun(nowMs = Date.now(), budgetMs = 480_000): Promise<SweepResult> {
+  const deadlineMs = Date.now() + budgetMs;
+  const cutoff = admin.firestore.Timestamp.fromMillis(nowMs - CANCELLATION_RETENTION_MS);
   const companiesSnap = await db
     .collection("companies")
     .where("biometricPhotosWipedAt", "==", null)
     .where("planCanceledAt", "<=", cutoff)
     .get();
+  return sweepWithBudget("Canceled company photo wipe", companiesSnap.docs, (d) => d.id, (d) => wipeCanceledCompany(d, deadlineMs), {
+    limit: 1,
+    budgetMs,
+    rotateMs: 24 * 60 * 60 * 1000,
+    nowMs,
+  });
+}
 
-  for (const companyDoc of companiesSnap.docs) {
-    const companyId = companyDoc.id;
-
-    const employeesSnap = await db
-      .collection("companies")
-      .doc(companyId)
-      .collection("employees")
-      .where("photoUrl", "!=", null)
-      .get();
-    for (const employeeDoc of employeesSnap.docs) {
-      const photoUrl = (employeeDoc.data() as { photoUrl?: string }).photoUrl;
-      if (photoUrl) await deleteEmployeeReferencePhoto(companyId, employeeDoc.id, photoUrl);
-    }
-
-    const eventsSnap = await db
-      .collection("companies")
-      .doc(companyId)
-      .collection("clockEvents")
-      .where("photoUrl", "!=", null)
-      .get();
-    for (const eventDoc of eventsSnap.docs) {
-      const photoUrl = (eventDoc.data() as { photoUrl?: string }).photoUrl;
-      if (photoUrl) await deleteClockEventPhoto(companyId, eventDoc.id, photoUrl);
-    }
-
-    // Anything left under employees/ (a selfie/ or updates/ file whose
-    // employee no longer has a photoUrl, or no longer exists) - every file
-    // there is a face photo. clockEvents/ files are only removed through
-    // the loop above, so their events get the photoRemovedAt marker.
-    try {
-      await admin.storage().bucket().deleteFiles({ prefix: `companies/${companyId}/employees/` });
-    } catch (err) {
-      console.warn("Leftover employee photo delete failed, retrying next sweep", { companyId, error: String(err) });
-      continue;
-    }
-
-    await companyDoc.ref.update({ biometricPhotosWipedAt: admin.firestore.Timestamp.now() }).catch((err) => {
-      console.warn("Failed to mark company biometric photos wiped", { companyId, error: String(err) });
-    });
+export const cleanupCanceledCompanyPhotos = onSchedule(
+  { schedule: "every 24 hours", timeoutSeconds: 540, memory: "512MiB" },
+  async () => {
+    await cleanupCanceledCompanyPhotosRun();
   }
-});
+);

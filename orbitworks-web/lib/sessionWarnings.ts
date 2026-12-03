@@ -46,7 +46,17 @@ export type SessionWarningType =
   | "punchReplaced"
   // Overtime (Task 1) rule 11: an approved shift's frozen OT no longer
   // matches what an edit elsewhere in the week now gives - re-approve.
-  | "overtimeChanged";
+  | "overtimeChanged"
+  // 12/02 attendance flags from the clock-in's matched shift (shiftCheck,
+  // written by functions/src/shiftJobMatch.ts). A punch is never blocked;
+  // these just need to be seen here. Never block approval.
+  | "shiftEarlyClockIn"
+  | "shiftWrongSite"
+  | "shiftLateClockIn"
+  | "noShift"
+  // 12/02: the clock-out's shiftCheck (the shift it ended) - out more than
+  // "Early clock-out after" before the end (= Not completed on the Schedule).
+  | "shiftEarlyClockOut";
 
 // Single source of truth for severity - evaluateSessionWarnings below reads
 // this rather than hardcoding a severity per warning, so a type's color can
@@ -77,6 +87,11 @@ export const WARNING_SEVERITY: Record<SessionWarningType, WarningSeverity> = {
   punchProblem: "red",
   punchReplaced: "yellow",
   overtimeChanged: "yellow",
+  shiftEarlyClockIn: "yellow",
+  shiftWrongSite: "red",
+  shiftLateClockIn: "yellow",
+  noShift: "yellow",
+  shiftEarlyClockOut: "yellow",
 };
 
 type Direction = "in" | "out";
@@ -94,6 +109,11 @@ export type SessionWarning =
       shiftOvertimeHours?: number;
     }
   | { type: "overtimeChanged"; severity: WarningSeverity; frozenHours: number; liveHours: number }
+  | { type: "shiftEarlyClockIn"; severity: WarningSeverity; inMs: number; startMs: number }
+  | { type: "shiftWrongSite"; severity: WarningSeverity; shiftSiteName: string; punchSiteName: string }
+  | { type: "shiftLateClockIn"; severity: WarningSeverity; inMs: number; startMs: number }
+  | { type: "noShift"; severity: WarningSeverity }
+  | { type: "shiftEarlyClockOut"; severity: WarningSeverity; outMs: number; endMs: number }
   | { type: "missedClockOut"; severity: WarningSeverity; note?: string; actualTime: Timestamp }
   | { type: "maxBreak"; severity: WarningSeverity; breakMinutes: number; thresholdMinutes: number }
   | { type: "unassignedSite"; severity: WarningSeverity; siteName: string; assignedSiteNames: string[] }
@@ -175,6 +195,11 @@ export interface EvaluateSessionWarningsInput {
   sessionEvents?: ClockEvent[];
   // Overtime (Task 1) step 8 - only with the company's Overtime toggle ON
   // (lib/approvalsOvertime.ts). Absent = every warning exactly as before.
+  // 12/02: the shift's site name for the Wrong job site flag. Optional -
+  // absent = the site id is shown.
+  siteNameOf?: (siteId: string) => string | undefined;
+  // 12/02: Schedule settings "Early clock-out after" (min). Absent = 15.
+  earlyClockOutAfterMin?: number;
   overtimeOn?: {
     // Combined day worked hours (all of the day's shifts) - Max hours.
     dayWorkedHours: number;
@@ -192,7 +217,12 @@ export function evaluateSessionWarnings(input: EvaluateSessionWarningsInput): Se
     warnings.push(withSeverity("supervisorOverride", { overrideEventId: input.overrideEventId }));
   }
 
-  if (alerts.lateClockInAlert) {
+  const shiftFlags = scheduledShiftWarnings(clockInEvent, input.gracePeriodMinutes, input.siteNameOf);
+  warnings.push(...shiftFlags);
+
+  // A clock-in that matched a shift gets the shift's late flag above
+  // instead of the business-hours one (never two late flags).
+  if (alerts.lateClockInAlert && clockInEvent.shiftCheck?.kind !== "shift") {
     const inTs = effectiveTimestamp(clockInEvent);
     if (inTs) {
       const expectedMinutes = parseHHMM(input.businessHours.open) + input.gracePeriodMinutes;
@@ -202,7 +232,12 @@ export function evaluateSessionWarnings(input: EvaluateSessionWarningsInput): Se
     }
   }
 
-  if (alerts.earlyClockOutAlert) {
+  const earlyOut = shiftEarlyClockOutWarning(clockOutEvent, input.earlyClockOutAfterMin ?? 15);
+  if (earlyOut) warnings.push(earlyOut);
+
+  // A clock-out that ended a shift is checked against the shift above, not
+  // business hours (never two early clock-out flags).
+  if (alerts.earlyClockOutAlert && clockOutEvent.shiftCheck?.kind !== "shift") {
     const outTs = effectiveTimestamp(clockOutEvent);
     if (outTs) {
       const expectedMinutes = parseHHMM(input.businessHours.close) - input.gracePeriodMinutes;
@@ -351,6 +386,54 @@ export function evaluateSessionWarnings(input: EvaluateSessionWarningsInput): Se
   }
 
   return warnings;
+}
+
+// 12/02 attendance flags (Approvals only - the Schedule's Issues panel is
+// for scheduling problems). From the clock-in's shiftCheck:
+// - matched a shift, punched at another site -> Wrong job site (instead
+//   of early; a punch with no site is not "another site")
+// - matched, same site (or the shift has none), in before the start by
+//   more than Late after -> Early clock-in
+// - matched, in after the start by more than Late after -> Late clock-in
+// - no shift while the company schedules -> Worked, no shift
+// Older clock-ins (no shiftCheck) and companies that don't schedule: none.
+export function scheduledShiftWarnings(
+  clockInEvent: ClockEvent,
+  lateAfterMin: number,
+  siteNameOf?: (siteId: string) => string | undefined
+): SessionWarning[] {
+  const check = clockInEvent.shiftCheck;
+  if (!check) return [];
+  if (check.kind === "none") return [withSeverity("noShift", {})];
+  const inMs = effectiveTimestamp(clockInEvent)?.toMillis?.();
+  if (typeof inMs !== "number") return [];
+  const graceMs = Math.max(0, lateAfterMin || 0) * 60_000;
+  const out: SessionWarning[] = [];
+  const punchSite = clockInEvent.siteId ?? null;
+  // No site on the punch = can't tell (it has its own "No job site
+  // detected" warning): not a wrong site, so early can still be raised.
+  if (check.siteId && punchSite && punchSite !== check.siteId) {
+    const punchSiteName = siteNameOf?.(punchSite) || clockInEvent.siteName || punchSite;
+    out.push(withSeverity("shiftWrongSite", { shiftSiteName: siteNameOf?.(check.siteId) || check.siteId, punchSiteName }));
+  } else if (inMs < check.startMs - graceMs) {
+    out.push(withSeverity("shiftEarlyClockIn", { inMs, startMs: check.startMs }));
+  }
+  if (inMs > check.startMs + graceMs) {
+    out.push(withSeverity("shiftLateClockIn", { inMs, startMs: check.startMs }));
+  }
+  return out;
+}
+
+// 12/02: "Clocked out at 3:40 PM, shift ends at 5:00 PM" - from the
+// clock-out's shiftCheck (server: the shift this clock-out ended, its last
+// clock-out). More than `afterMin` before the end only.
+export function shiftEarlyClockOutWarning(clockOutEvent: ClockEvent, afterMin: number): SessionWarning | null {
+  const check = clockOutEvent.shiftCheck;
+  if (!check || check.kind !== "shift") return null;
+  const outMs = effectiveTimestamp(clockOutEvent)?.toMillis?.();
+  if (typeof outMs !== "number") return null;
+  if (outMs >= check.endMs - Math.max(0, afterMin || 0) * 60_000) return null;
+  return withSeverity("shiftEarlyClockOut", { outMs, endMs: check.endMs });
 }
 
 export function worstSeverity(warnings: SessionWarning[]): WarningSeverity | null {

@@ -144,3 +144,28 @@ test("decision 4B: subcontractor OT rate = straight rate; bulk keeps each row's 
   assert.deepEqual([mon.jobId, mon.rate, mon.overtimeRate], [null, 18, 18]);
   assert.deepEqual([tue.jobId, tue.rate, tue.overtimeRate], ["foreman", 23, 23]);
 });
+
+// ---- Audit 12/02 (item 2): bulk approvals in batches + per-row results ----
+test("setApprovalStatusBulk: 240 rows (480 writes) land in several batches; a missing row is reported, not fatal; cap 250", async () => {
+  const c = "bulk-many";
+  await seed(c, { overtimeEnabled: false });
+  const ids = Array.from({ length: 240 }, (_, i) => `s${String(i).padStart(3, "0")}`);
+  for (let i = 0; i < ids.length; i += 400) {
+    const b = db.batch();
+    for (const id of ids.slice(i, i + 400)) {
+      b.set(company(c).collection("timesheetApprovals").doc(id), { employeeId: "e1", employeeName: "Juan", date: "2026-11-16", siteId: null, siteName: "", status: "pending" });
+    }
+    await b.commit();
+  }
+  const res = await setBulk(c, [...ids, "ghost"], "approved");
+  assert.equal(res.succeeded.length, 240);
+  assert.deepEqual(res.failed, [{ id: "ghost", reason: "not-found" }]);
+  assert.equal(res.count, 240);
+  const snap = await company(c).collection("timesheetApprovals").where("status", "==", "approved").get();
+  assert.equal(snap.size, 240);
+  const edits = await db.collectionGroup("statusEdits").get();
+  assert.equal(edits.docs.filter((d) => d.ref.path.startsWith(`companies/${c}/`)).length, 240);
+
+  const tooMany = Array.from({ length: 251 }, (_, i) => `x${i}`);
+  await assert.rejects(setBulk(c, tooMany, "approved"), (e) => e.code === "invalid-argument");
+});

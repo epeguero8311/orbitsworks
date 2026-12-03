@@ -39,6 +39,10 @@ const ALERT_TITLE: Record<AlertDoc["alertType"], string> = {
   punchFlagged: "Punch Needs a Look",
   // Sent - latePunchAlerts.ts pushes this one.
   punchSyncedVeryLate: "Punch Synced Very Late",
+  // Sent - Scheduling V1 Step 10 (shiftAlerts.ts).
+  shiftLate: "Late for Shift",
+  shiftNoShow: "No-Show",
+  shiftLeftEarly: "Left Shift Early",
 };
 
 // Sends one alert to every registered, notification-enabled device on the
@@ -75,7 +79,8 @@ export async function sendPushForAlert(alert: AlertDoc): Promise<void> {
     messages.push({
       to: token,
       title: ALERT_TITLE[alert.alertType] ?? "Alert",
-      body: alert.message,
+      // A shift alert names the person (a no-show push is no use without it).
+      body: alert.shiftId && alert.employeeName ? `${alert.employeeName}: ${alert.message}` : alert.message,
       data: { alertId: alert.id, alertType: alert.alertType },
     });
   }

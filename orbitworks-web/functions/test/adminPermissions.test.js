@@ -25,7 +25,7 @@ const funcs = require("../lib/index.js");
 
 const C = "co1";
 const P = process.env.GCLOUD_PROJECT;
-const ALL = { approveHours: true, employees: true, editPay: true, exportPayroll: true, analytics: true, billing: true, settings: true, invites: true };
+const ALL = { approveHours: true, employees: true, editPay: true, exportPayroll: true, analytics: true, billing: true, settings: true, invites: true, scheduling: true };
 const NONE = Object.fromEntries(Object.keys(ALL).map((k) => [k, false]));
 
 async function clearAll() {
@@ -101,6 +101,19 @@ test("setAdminAccess: owner > Full access > Admin; nobody edits the owner or the
   // Nobody edits themselves; nobody edits the owner.
   await assert.rejects(run("setAdminAccess", accessBody("full"), u.full), denied);
   await assert.rejects(run("setAdminAccess", accessBody("owner"), u.full), denied);
+  // Scheduling V1: an older website build sends no `scheduling` key - the
+  // save still goes through and Scheduling reads as off.
+  const { scheduling: _omit, ...oldClientPerms } = { ...NONE, approveHours: true };
+  await run("setAdminAccess", accessBody("plain", { permissions: oldClientPerms }), u.owner);
+  assert.equal((await user("plain")).adminAccess.permissions.scheduling, false);
+  assert.deepEqual((await claims("plain")).perms, ["ah"]);
+  // ...and a new build that turns it on gets "sch" in the claims.
+  await run("setAdminAccess", accessBody("plain", { permissions: { ...NONE, scheduling: true } }), u.owner);
+  assert.equal((await user("plain")).adminAccess.permissions.scheduling, true);
+  assert.deepEqual((await claims("plain")).perms, ["sch"]);
+  // A missing OLD key is still refused.
+  const { approveHours: _gone, ...missingOld } = { ...NONE };
+  await assert.rejects(run("setAdminAccess", accessBody("plain", { permissions: missingOld }), u.owner), (e) => e.code === "invalid-argument");
   // Unknown sites refused.
   await assert.rejects(run("setAdminAccess", accessBody("plain", { sites: ["nope"] }), u.owner), (e) => e.code === "invalid-argument");
 });
@@ -494,4 +507,66 @@ test("fillJobSiteCreator: fills a missing createdByUid from the auth context, on
   await site2.set({ name: "B", active: true, createdByUid: "someone" });
   await funcs.fillJobSiteCreator.run({ data: { data: () => ({ name: "B", active: true, createdByUid: "someone" }) }, params: { companyId: C, siteId: "s2" }, authType: "unknown", authId: "fill-owner" });
   assert.equal((await site2.get()).data().createdByUid, "someone");
+});
+
+// ---- Audit 12/02: temp clock-in links follow site access ----
+test("temp links: a restricted admin can't generate, revoke or list another site's link", async () => {
+  const u = await seed();
+  await company().set({ name: "Co", planTier: "pro_monthly" }, { merge: true });
+  const link = async (token, siteId, minsAgo) => {
+    const created = Date.now() - minsAgo * 60000;
+    await db.doc(`tempClockLinks/${token}`).set({
+      companyId: C, siteId, siteName: siteId ?? "Not specified", createdByUid: "owner", createdByName: "Owner",
+      createdAt: admin.firestore.Timestamp.fromMillis(created), expiresAt: admin.firestore.Timestamp.fromMillis(created + 3600000),
+      durationMinutes: 60, revoked: false, wrongAttemptCount: 0,
+    });
+  };
+  // 25 links on siteC (other site) interleaved with 12 on siteA (theirs).
+  for (let i = 0; i < 37; i++) await link(`tl-${String(i).padStart(2, "0")}`.padEnd(32, "x"), i % 3 === 0 ? "siteA" : "siteC", i);
+  await link("tl-none".padEnd(32, "x"), null, 1);
+
+  // generate: other site / "No site" (unassigned, not theirs) denied; own site OK.
+  await assert.rejects(run("generateTempClockLink", { siteId: "siteC", durationMinutes: 10 }, { uid: "restricted", token: u.restricted.token }), denied);
+  await assert.rejects(run("generateTempClockLink", { siteId: "none", durationMinutes: 10 }, { uid: "restricted", token: u.restricted.token }), denied);
+  const made = await run("generateTempClockLink", { siteId: "siteA", durationMinutes: 10 }, { uid: "restricted", token: u.restricted.token });
+  assert.ok(made.token);
+
+  // revoke: other site's link denied and left alone; own site OK.
+  await assert.rejects(run("revokeTempClockLink", { token: "tl-01".padEnd(32, "x") }, { uid: "restricted", token: u.restricted.token }), denied);
+  assert.equal((await db.doc(`tempClockLinks/${"tl-01".padEnd(32, "x")}`).get()).data().revoked, false);
+  await run("revokeTempClockLink", { token: "tl-00".padEnd(32, "x") }, { uid: "restricted", token: u.restricted.token });
+  assert.equal((await db.doc(`tempClockLinks/${"tl-00".padEnd(32, "x")}`).get()).data().revoked, true);
+
+  // active list: only siteA tokens.
+  const active = await run("listActiveTempClockLinks", {}, { uid: "restricted", token: u.restricted.token });
+  assert.ok(active.links.length > 0);
+  for (const l of active.links) assert.equal(l.siteId, "siteA");
+
+  // history: every page only siteA, pages chain with no gaps / repeats, and
+  // together they are exactly the siteA links.
+  const seen = [];
+  let after;
+  for (let i = 0; i < 10; i++) {
+    const page = await run("listTempClockLinkHistory", after ? { afterToken: after } : {}, { uid: "restricted", token: u.restricted.token });
+    for (const l of page.links) assert.ok(["siteA", "Site A"].includes(l.siteName), l.siteName);
+    seen.push(...page.links.map((l) => l.token));
+    if (!page.nextAfterToken) break;
+    after = page.nextAfterToken;
+  }
+  const expected = (await db.collection("tempClockLinks").where("companyId", "==", C).where("siteId", "==", "siteA").get()).docs.map((d) => d.id);
+  assert.deepEqual([...seen].sort(), [...expected].sort());
+  assert.equal(new Set(seen).size, seen.length);
+
+  // An owner still sees every link (both lists).
+  const ownerHist = [];
+  after = undefined;
+  for (let i = 0; i < 10; i++) {
+    const page = await run("listTempClockLinkHistory", after ? { afterToken: after } : {}, { uid: "owner", token: u.owner.token });
+    assert.ok(page.links.length <= 10);
+    ownerHist.push(...page.links.map((l) => l.token));
+    if (!page.nextAfterToken) break;
+    after = page.nextAfterToken;
+  }
+  assert.equal(ownerHist.length, 39);
+  assert.equal((await run("listActiveTempClockLinks", {}, { uid: "owner", token: u.owner.token })).links.length, 38);
 });

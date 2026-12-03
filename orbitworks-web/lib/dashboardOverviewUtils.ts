@@ -48,6 +48,10 @@ export type AlertItem = {
     | "punchSyncedLate"
     | "punchSyncedVeryLate"
     | "punchFlagged"
+    // Scheduling V1 Step 10 - scheduled shifts only (functions/src/shiftAlerts.ts).
+    | "shiftLate"
+    | "shiftNoShow"
+    | "shiftLeftEarly"
     // Employee App Phase 8 - left the job site during a shift (feed only).
     | "leftJobSite";
   // Who/what this alert is about - an employee name for every alert type
@@ -103,6 +107,9 @@ export const ALERT_SHORT_TAGS: Record<AlertItem["alertType"], string> = {
   punchSyncedLate: "Punch Synced Late",
   punchSyncedVeryLate: "Punch Synced Very Late",
   punchFlagged: "Punch Needs a Look",
+  shiftLate: "Late for Shift",
+  shiftNoShow: "No-Show",
+  shiftLeftEarly: "Left Shift Early",
 };
 
 // Drives the severity dot in AlertsPanel - urgent (red) for alerts that need
@@ -147,6 +154,9 @@ export const ALERT_SEVERITY: Record<AlertItem["alertType"], AlertSeverity> = {
   punchSyncedLate: "warning",
   punchSyncedVeryLate: "urgent",
   punchFlagged: "warning",
+  shiftLate: "warning",
+  shiftNoShow: "warning",
+  shiftLeftEarly: "warning",
 };
 
 export function alertTitle(alert: AlertItem) {

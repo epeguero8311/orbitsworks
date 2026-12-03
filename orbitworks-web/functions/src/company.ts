@@ -1,4 +1,5 @@
-import { onCall, HttpsError } from "firebase-functions/v2/https";
+import { HttpsError } from "firebase-functions/v2/https";
+import { onCall } from "./lib/callable";
 import { KIOSK_ENABLED } from "./flags";
 import { isProPlan } from "./lib/signupShared";
 import * as admin from "firebase-admin";

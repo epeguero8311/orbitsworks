@@ -1,5 +1,6 @@
 import * as admin from "firebase-admin";
-import { HttpsError, onCall, type CallableRequest } from "firebase-functions/v2/https";
+import { HttpsError, type CallableRequest } from "firebase-functions/v2/https";
+import { onCall } from "./lib/callable";
 import { z } from "zod";
 import { db } from "./shared";
 import { normalizeName } from "./joinCompanyValidators";

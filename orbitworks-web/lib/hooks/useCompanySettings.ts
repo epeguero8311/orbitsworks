@@ -7,6 +7,7 @@ import { useAuth } from "@/lib/AuthContext";
 import { isCoreOrProPlan, isProPlan } from "@/lib/stripe/tiers";
 import type { ExportSettings, RoundingIncrement } from "@/lib/types";
 import { DEFAULT_OVERTIME_TIME_ZONE, type OvertimeSettings } from "@/lib/overtime";
+import { DEFAULT_SCHEDULING_SETTINGS, resolveSchedulingSettings, type SchedulingSettings } from "@/lib/schedulingSettings";
 import { readSavedApprovalsColumns, type OptionalApprovalsColumnKey } from "@/lib/approvalsColumns";
 
 export type AttendanceRules = {
@@ -46,6 +47,13 @@ export type Alerts = {
   // also controls the employee's own "Couldn't detect a face" message.
   faceMismatchAlert: boolean;
   faceNoFaceAlert: boolean;
+  // Scheduling V1 Step 10 - scheduled shifts only (functions/src/
+  // shiftAlerts.ts). Default OFF. Late uses attendanceRules.
+  // gracePeriodMinutes, No-show uses schedulingSettings.noClockInAfterMin.
+  shiftLateAlert: boolean;
+  shiftNoShowAlert: boolean;
+  shiftLeftEarlyAlert: boolean;
+  shiftLeftEarlyMinutes: number;
 };
 
 export type AppSettings = {
@@ -73,6 +81,10 @@ export type CompanySettings = {
   name: string | null;
   logoUrl: string | null;
   businessHours: { open: string; close: string };
+  // True when the company saved business hours (businessHours above falls
+  // back to 08:00-17:00 otherwise). Schedule uses it for the empty-cell
+  // fallback times (Step 3 answer 5).
+  businessHoursSet: boolean;
   weeklyOvertimeThreshold: number;
   overtimeMultiplier: number;
   // Overtime (Task 1) - top-level, next to the two fields above (no
@@ -99,6 +111,12 @@ export type CompanySettings = {
   // OFF. OFF = no Tips field in the shift modal, no Tips column anywhere,
   // tips left out of every export; saved tips are kept (decision D7).
   tipsEnabled: boolean;
+  // Scheduling V1 Step 7: No clock-in after, Day view opens at, Min rest,
+  // Max hours in a day (missing / bad = defaults).
+  schedulingSettings: SchedulingSettings;
+  // Holiday UI: Settings > Appearance toggle, top-level company field,
+  // default OFF (docs/holiday-ui-plan.md).
+  holidayUiEnabled: boolean;
 };
 
 // Overtime (Task 1), Settings > Export Settings. Stored top-level on the
@@ -203,6 +221,10 @@ export const DEFAULT_ALERTS: Alerts = {
   leftJobSiteAlert: true,
   faceMismatchAlert: true,
   faceNoFaceAlert: true,
+  shiftLateAlert: false,
+  shiftNoShowAlert: false,
+  shiftLeftEarlyAlert: false,
+  shiftLeftEarlyMinutes: 15,
 };
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
@@ -240,6 +262,7 @@ const DEFAULT_SETTINGS: CompanySettings = {
   name: null,
   logoUrl: null,
   businessHours: { open: "08:00", close: "17:00" },
+  businessHoursSet: false,
   weeklyOvertimeThreshold: 40,
   overtimeMultiplier: 1.5,
   ...DEFAULT_OVERTIME_FIELDS,
@@ -252,6 +275,8 @@ const DEFAULT_SETTINGS: CompanySettings = {
   autoClockOut: DEFAULT_AUTO_CLOCK_OUT,
   approvalsColumns: null,
   tipsEnabled: false,
+  schedulingSettings: DEFAULT_SCHEDULING_SETTINGS,
+  holidayUiEnabled: false,
 };
 
 export function useCompanySettings() {
@@ -286,6 +311,7 @@ export function useCompanySettings() {
           open: data.businessHours?.open ?? "08:00",
           close: data.businessHours?.close ?? "17:00",
         },
+        businessHoursSet: !!(data.businessHours?.open && data.businessHours?.close),
         weeklyOvertimeThreshold: data.weeklyOvertimeThreshold ?? 40,
         overtimeMultiplier: data.overtimeMultiplier ?? 1.5,
         ...resolveOvertimeFields(data),
@@ -317,6 +343,8 @@ export function useCompanySettings() {
         },
         approvalsColumns: readSavedApprovalsColumns(data.approvalsColumns),
         tipsEnabled: data.tipsEnabled === true,
+        schedulingSettings: resolveSchedulingSettings(data.schedulingSettings),
+        holidayUiEnabled: data.holidayUiEnabled === true,
       });
       setLoading(false);
     });

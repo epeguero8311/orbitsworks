@@ -14,7 +14,7 @@ import {
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { useAdminAccess } from "@/lib/hooks/useAdminAccess";
-import { fetchShiftData, SERVER_REFRESH_MS } from "@/lib/shiftData";
+import { ceilToMinute, fetchShiftData, floorToMinute, pollWhileVisible, OVERVIEW_REFRESH_MS } from "@/lib/shiftData";
 import { useAuth } from "@/lib/AuthContext";
 import { useEmployees } from "@/lib/hooks/useEmployees";
 import { ClockEvent } from "@/lib/types";
@@ -59,7 +59,7 @@ export function useDashboardStatus() {
     if (serverReads) {
       let cancelled = false;
       const load = () =>
-        fetchShiftData({ purpose: "overview", startMs: Date.now() - 8 * 86400000, endMs: Date.now() + 60000, want: { clockEvents: true } })
+        fetchShiftData({ purpose: "overview", startMs: floorToMinute(Date.now() - 8 * 86400000), endMs: ceilToMinute(Date.now() + 60000), want: { clockEvents: true } })
           .then((res) => {
             if (cancelled) return;
             // Task 9 (A1): full events of their own sites only; someone
@@ -88,11 +88,10 @@ export function useDashboardStatus() {
             console.error("Overview server load error:", err);
             if (!cancelled) setLoading(false);
           });
-      load();
-      const timer = setInterval(load, SERVER_REFRESH_MS);
+      const stopPolling = pollWhileVisible(load, OVERVIEW_REFRESH_MS);
       return () => {
         cancelled = true;
-        clearInterval(timer);
+        stopPolling();
       };
     }
     const eventsRef = collection(
@@ -153,7 +152,7 @@ export function useDashboardStatus() {
         // Task 9 (A1): a restricted admin gets the counts per day from the
         // server (every site), never the clock events themselves.
         if (serverReads) {
-          const res = await fetchShiftData({ purpose: "overview", startMs: sevenDaysAgo.getTime(), endMs: Date.now() + 60000, want: { clockEvents: true } });
+          const res = await fetchShiftData({ purpose: "overview", startMs: sevenDaysAgo.getTime(), endMs: ceilToMinute(Date.now() + 60000), want: { clockEvents: true } });
           const days = Array.from({ length: 7 }, (_, i) => {
             const d = new Date(sevenDaysAgo);
             d.setDate(d.getDate() + i);

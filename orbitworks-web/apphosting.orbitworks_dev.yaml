@@ -162,6 +162,19 @@ env:
     availability:
       - BUILD
       - RUNTIME
+  # Android App Links: dev doesn't use them yet. Clearly fake values so the
+  # prod package/signing key never leak into dev; they fail lib/appLinks.ts's
+  # format check, so dev's /.well-known/assetlinks.json lists no app.
+  - variable: APP_LINKS_ANDROID_PACKAGE
+    value: "dev.placeholder.not-used"
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: APP_LINKS_ANDROID_SHA256
+    value: "dev.placeholder.not-used"
+    availability:
+      - BUILD
+      - RUNTIME
   # Task 5 Kiosk mode (K3): ON for dev (functions KIOSK_ENABLED=true too).
   - variable: NEXT_PUBLIC_KIOSK_ENABLED
     value: "true"

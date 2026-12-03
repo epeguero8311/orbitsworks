@@ -15,7 +15,7 @@ import {
 import { db, functions } from "@/lib/firebase";
 import { httpsCallable } from "firebase/functions";
 import { useAdminAccess } from "@/lib/hooks/useAdminAccess";
-import { fetchShiftData, SERVER_REFRESH_MS } from "@/lib/shiftData";
+import { ceilToMinute, fetchShiftData, floorToMinute, SERVER_REFRESH_MS, pollWhileVisible } from "@/lib/shiftData";
 import { useAuth } from "@/lib/AuthContext";
 import { useCompanySettings } from "@/lib/hooks/useCompanySettings";
 import { deriveStatus, ClockStatus } from "@/lib/clockStatus";
@@ -52,7 +52,7 @@ export function useClockEvents() {
       const load = () => {
         const seq = ++requestSeq.current;
         const isLatest = () => !cancelled && seq === requestSeq.current;
-        return fetchShiftData({ purpose: "shifts", startMs: Date.now() - 8 * 86400000, endMs: Date.now() + 60000, want: { clockEvents: true } })
+        return fetchShiftData({ purpose: "shifts", startMs: floorToMinute(Date.now() - 8 * 86400000), endMs: ceilToMinute(Date.now() + 60000), want: { clockEvents: true } })
           .then((res) => {
             if (!isLatest()) return;
             // The whole 8-day window (it used to keep 50 events, so a big
@@ -65,11 +65,10 @@ export function useClockEvents() {
             if (isLatest()) setLoading(false);
           });
       };
-      load();
-      const timer = setInterval(load, SERVER_REFRESH_MS);
+      const stopPolling = pollWhileVisible(load, SERVER_REFRESH_MS);
       return () => {
         cancelled = true;
-        clearInterval(timer);
+        stopPolling();
       };
     }
 
@@ -221,8 +220,8 @@ export function useClockEvents() {
 
     // Task 4 (D2): restricted admins search their sites through the server.
     if (serverReads) {
-      const fromMs = filters.fromDate ? new Date(`${filters.fromDate}T00:00:00`).getTime() : Date.now() - 90 * 86400000;
-      const toMs = filters.toDate ? new Date(`${filters.toDate}T23:59:59`).getTime() : Date.now() + 60000;
+      const fromMs = filters.fromDate ? new Date(`${filters.fromDate}T00:00:00`).getTime() : floorToMinute(Date.now() - 90 * 86400000);
+      const toMs = filters.toDate ? new Date(`${filters.toDate}T23:59:59`).getTime() : ceilToMinute(Date.now() + 60000);
       const res = await fetchShiftData({
         purpose: "shifts",
         startMs: fromMs,

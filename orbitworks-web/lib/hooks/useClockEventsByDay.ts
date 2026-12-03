@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { collection, onSnapshot, orderBy, query, where, Timestamp } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { useAdminAccess } from "@/lib/hooks/useAdminAccess";
-import { fetchShiftData, SERVER_REFRESH_MS } from "@/lib/shiftData";
+import { fetchShiftData, SERVER_REFRESH_MS, pollWhileVisible } from "@/lib/shiftData";
 import { ClockEvent } from "@/lib/types";
 import { eventsInDay, toClockEvents } from "@/lib/clockEventDocs";
 
@@ -61,11 +61,10 @@ export function useClockEventsByDay(companyId: string | undefined, dateStr: stri
             if (isLatest()) setLoaded({ key: myKey, all: [], error: "Couldn't load clock events for this day." });
           });
       };
-      load();
-      const timer = setInterval(load, SERVER_REFRESH_MS);
+      const stopPolling = pollWhileVisible(load, SERVER_REFRESH_MS);
       return () => {
         cancelled = true;
-        clearInterval(timer);
+        stopPolling();
       };
     }
     const q = query(

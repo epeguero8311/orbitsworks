@@ -12,6 +12,7 @@ import type {
   EmployeePinLock,
   EmployeeSelfView,
   Invite,
+  Shift,
   ShiftNote,
   Subcontractor,
 } from "@/lib/types";
@@ -39,6 +40,8 @@ export const deviceConverter = makeConverter<Device>();
 export const inviteConverter = makeConverter<Invite>();
 export const subcontractorConverter = makeConverter<Subcontractor>();
 export const shiftNoteConverter = makeConverter<ShiftNote>();
+// Scheduling V1: companies/{c}/shifts (planned shifts).
+export const shiftConverter = makeConverter<Shift>();
 export const employeeAlertConverter = makeConverter<EmployeeAlert>();
 export const employeeAppConfigConverter = makeConverter<EmployeeAppConfig & { id: string }>();
 export const employeeSelfViewConverter = makeConverter<EmployeeSelfView>();

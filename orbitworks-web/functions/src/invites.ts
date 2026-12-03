@@ -1,5 +1,6 @@
 import { onDocumentCreated } from "firebase-functions/v2/firestore";
-import { onCall, HttpsError } from "firebase-functions/v2/https";
+import { HttpsError } from "firebase-functions/v2/https";
+import { onCall } from "./lib/callable";
 import * as admin from "firebase-admin";
 import { db } from "./shared";
 import { RESEND_API_KEY } from "./lib/resend";

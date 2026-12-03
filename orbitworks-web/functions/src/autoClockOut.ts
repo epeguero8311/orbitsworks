@@ -2,6 +2,7 @@ import { onSchedule } from "firebase-functions/v2/scheduler";
 import * as admin from "firebase-admin";
 import { db, localDateKey } from "./shared";
 import { AUTO_CLOCK_OUT_ENABLED } from "./flags";
+import { sweepWithBudget, type SweepResult } from "./lib/pool";
 import { createAlertIfNew, type AlertInput } from "./alerts";
 import { computeOvertime, overtimeDayKey, type OvertimeSettings } from "./overtime";
 import { companyOvertimeSettings, shiftsFromClockEvents } from "./overtimeShifts";
@@ -306,15 +307,21 @@ async function sweepCompanyAutoClockOut(companyDoc: FirebaseFirestore.QueryDocum
 // opted in (autoClockOut.enabled == true) - never reads every company just
 // to check a flag. Global kill switch checked once, before the query, for
 // a safe default-off rollout independent of each company's own toggle.
-export const runAutoClockOut = onSchedule("every 5 minutes", async () => {
-  if (!AUTO_CLOCK_OUT_ENABLED.value()) return;
-
+//
+// Audit 12/02 (item 2): 5 companies at a time, each isolated, none started
+// after 180 s; 240 s timeout - always shorter than the 5-minute schedule,
+// so two runs never overlap (an overlap could write two clock-outs).
+export async function runAutoClockOutRun(budgetMs = 180_000, nowMs = Date.now()): Promise<SweepResult> {
   const companiesSnap = await db.collection("companies").where("autoClockOut.enabled", "==", true).get();
-  for (const companyDoc of companiesSnap.docs) {
-    try {
-      await sweepCompanyAutoClockOut(companyDoc);
-    } catch (err) {
-      console.warn("Auto clock-out sweep failed for company", { companyId: companyDoc.id, error: String(err) });
-    }
-  }
+  return sweepWithBudget("Auto clock-out", companiesSnap.docs, (d) => d.id, sweepCompanyAutoClockOut, {
+    limit: 5,
+    budgetMs,
+    rotateMs: 5 * 60 * 1000,
+    nowMs,
+  });
+}
+
+export const runAutoClockOut = onSchedule({ schedule: "every 5 minutes", timeoutSeconds: 240, memory: "512MiB" }, async () => {
+  if (!AUTO_CLOCK_OUT_ENABLED.value()) return;
+  await runAutoClockOutRun();
 });

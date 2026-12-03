@@ -1,14 +1,19 @@
-import { onCall, HttpsError } from "firebase-functions/v2/https";
+import { HttpsError } from "firebase-functions/v2/https";
+import { onCall } from "./lib/callable";
 import * as admin from "firebase-admin";
 import { randomBytes, randomUUID } from "crypto";
 import { db } from "./shared";
 import { listActiveTempClockLinksSchema, listTempClockLinkHistorySchema } from "./tempClockLinkValidators";
 import { findActiveEmployeeByPin } from "./lib/employeePin";
 import { TEMP_LINK_HISTORY_PAGE_SIZE, type ActiveTempLinkEntry, type TempLinkHistoryEntry, type TempLinkHistoryPage } from "./tempClockLinkTypes";
-import { loadAdminCaller, requirePermission } from "./adminAccess";
+import { loadAdminCaller, requirePermission, requireSite } from "./adminAccess";
+import { canAccessSite, hasAllSites } from "./adminAccessModel";
 
 const ALLOWED_DURATIONS_MINUTES = new Set([10, 30, 60]);
 const TOKEN_BYTES = 24;
+// History paging for an Admin limited to some sites (filtered pages).
+const HISTORY_SCAN_PAGE = 50;
+const HISTORY_SCAN_CAP = 500;
 
 // Same event-type -> status mapping as the mobile app's clockStatus.js,
 // duplicated here (not importable across the app/functions package
@@ -48,12 +53,28 @@ function parseAccuracy(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
 }
 
+// Audit 12/02: the photo must be a JPEG (what the page sends) of at most
+// 5 MB - a full-resolution phone frame at quality 0.6 is a few hundred KB.
+export const MAX_TEMP_LINK_PHOTO_BYTES = 5 * 1024 * 1024;
+
+export function decodeTempLinkPhoto(photoBase64: string): Buffer {
+  const body = photoBase64.replace(/^data:image\/\w+;base64,/, "");
+  // Size check before decoding (base64 = 4 chars per 3 bytes).
+  if (body.length > Math.ceil(MAX_TEMP_LINK_PHOTO_BYTES / 3) * 4) {
+    throw new HttpsError("invalid-argument", "The photo is too large.");
+  }
+  const buffer = Buffer.from(body, "base64");
+  if (buffer.length < 3 || buffer[0] !== 0xff || buffer[1] !== 0xd8 || buffer[2] !== 0xff) {
+    throw new HttpsError("invalid-argument", "The photo must be a JPEG.");
+  }
+  return buffer;
+}
+
 async function uploadTempLinkPhoto(
   companyId: string,
   employeeId: string,
-  photoBase64: string
+  buffer: Buffer
 ): Promise<string> {
-  const buffer = Buffer.from(photoBase64.replace(/^data:image\/\w+;base64,/, ""), "base64");
   const bucket = admin.storage().bucket();
   const path = `companies/${companyId}/clockEvents/${employeeId}/${Date.now()}.jpg`;
   const file = bucket.file(path);
@@ -91,6 +112,9 @@ export const generateTempClockLink = onCall(async (request) => {
   if (!ALLOWED_DURATIONS_MINUTES.has(durationMinutes)) {
     throw new HttpsError("invalid-argument", "durationMinutes must be 10, 30, or 60.");
   }
+  // Audit 12/02: an Admin limited to some sites only makes links for their
+  // sites ("No site" = unassigned).
+  requireSite(caller, rawSiteId === "none" ? null : rawSiteId);
 
   const companySnap = await db.collection("companies").doc(callerCompanyId).get();
   const planTier = companySnap.data()?.planTier as string | undefined;
@@ -178,7 +202,10 @@ export const listActiveTempClockLinks = onCall(async (request): Promise<{ links:
     .orderBy("expiresAt", "desc")
     .get();
 
-  const links = snap.docs.map((d) => {
+  // Audit 12/02: an Admin limited to some sites only sees (and so can only
+  // open) links for their sites - a link's token is the link itself.
+  const mine = snap.docs.filter((d) => canAccessSite(caller.access, (d.data().siteId as string | null) ?? null));
+  const links = mine.map((d) => {
     const data = d.data();
     return {
       token: d.id,
@@ -229,8 +256,30 @@ export const listTempClockLinkHistory = onCall(async (request): Promise<TempLink
     }
     q = q.startAfter(after);
   }
-  const snap = await q.limit(TEMP_LINK_HISTORY_PAGE_SIZE + 1).get();
-  const docs = snap.docs.slice(0, TEMP_LINK_HISTORY_PAGE_SIZE);
+  // Audit 12/02: an Admin limited to some sites only sees their sites'
+  // links. Pages are read until 10 visible links (+1 to know there are more)
+  // or the scan cap; the next page starts after the last doc SCANNED, so
+  // nothing is skipped or repeated.
+  const visible: FirebaseFirestore.QueryDocumentSnapshot[] = [];
+  let lastScanned: FirebaseFirestore.QueryDocumentSnapshot | null = null;
+  let exhausted = false;
+  let scanned = 0;
+  // Every site: the old 11-doc read; limited: bigger pages (most get filtered).
+  const scanPage = hasAllSites(caller.access) ? TEMP_LINK_HISTORY_PAGE_SIZE + 1 : HISTORY_SCAN_PAGE;
+  while (visible.length <= TEMP_LINK_HISTORY_PAGE_SIZE && scanned < HISTORY_SCAN_CAP) {
+    const page = await (lastScanned ? q.startAfter(lastScanned) : q).limit(scanPage).get();
+    for (const d of page.docs) {
+      scanned++;
+      lastScanned = d;
+      if (canAccessSite(caller.access, (d.data().siteId as string | null) ?? null)) visible.push(d);
+      if (visible.length > TEMP_LINK_HISTORY_PAGE_SIZE) break;
+    }
+    if (page.docs.length < scanPage) {
+      exhausted = true;
+      break;
+    }
+  }
+  const docs = visible.slice(0, TEMP_LINK_HISTORY_PAGE_SIZE);
 
   const links: TempLinkHistoryEntry[] = docs.map((d) => {
     const data = d.data();
@@ -244,7 +293,12 @@ export const listTempClockLinkHistory = onCall(async (request): Promise<TempLink
       revoked: data.revoked === true,
     };
   });
-  const nextAfterToken = snap.docs.length > TEMP_LINK_HISTORY_PAGE_SIZE ? docs[docs.length - 1].id : null;
+  // More = an 11th visible link (next page starts after the 10th shown), or
+  // the scan cap stopped before the end (next page starts after the last
+  // doc scanned).
+  let nextAfterToken: string | null = null;
+  if (visible.length > TEMP_LINK_HISTORY_PAGE_SIZE) nextAfterToken = docs[docs.length - 1].id;
+  else if (!exhausted && lastScanned) nextAfterToken = lastScanned.id;
 
   return { links, nextAfterToken };
 });
@@ -268,6 +322,8 @@ export const revokeTempClockLink = onCall(async (request) => {
   if (!linkSnap.exists || linkSnap.data()?.companyId !== callerCompanyId) {
     throw new HttpsError("not-found", "Link not found.");
   }
+  // Audit 12/02: only links for the caller's sites.
+  requireSite(caller, (linkSnap.data()?.siteId as string | null | undefined) ?? null);
   await linkRef.update({ revoked: true });
   return { success: true };
 });
@@ -316,7 +372,7 @@ export const getTempClockLinkInfo = onCall(async (request) => {
 // at all, then the PIN (checked server-side, unlike the kiosk's on-device
 // hash match, since a public page has no trusted local PIN cache to check
 // against) identifies which employee is clocking in/out.
-export const redeemTempClockLink = onCall(async (request) => {
+export const redeemTempClockLink = onCall({ memory: "512MiB" }, async (request) => {
   const token = (request.data?.token ? String(request.data.token) : "").trim();
   const pin = (request.data?.pin ? String(request.data.pin) : "").trim();
   const photoBase64 = request.data?.photo ? String(request.data.photo) : "";
@@ -332,6 +388,7 @@ export const redeemTempClockLink = onCall(async (request) => {
   if (!photoBase64) {
     throw new HttpsError("invalid-argument", "A photo is required.");
   }
+  const photoBuffer = decodeTempLinkPhoto(photoBase64);
 
   const linkRef = db.collection("tempClockLinks").doc(token);
   const linkSnap = await linkRef.get();
@@ -358,28 +415,33 @@ export const redeemTempClockLink = onCall(async (request) => {
 
   // Rolling 60s rate limit, same shape as pins.ts's verifyPin, keyed by
   // token instead of uid since there's no signed-in caller here.
+  // Audit 12/02: read + bump in ONE transaction - parallel requests used to
+  // all read the same count and all get through.
   const attemptRef = db.collection("tempLinkAttempts").doc(token);
-  const now = Date.now();
   const windowMs = 60 * 1000;
   const maxAttemptsPerWindow = 6;
-  const attemptSnap = await attemptRef.get();
-  let count = 0;
-  let windowStart = now;
-  if (attemptSnap.exists) {
-    const data = attemptSnap.data() as { count?: number; windowStart?: number };
-    if (data.windowStart && now - data.windowStart < windowMs) {
-      count = data.count || 0;
-      windowStart = data.windowStart;
+  const retryAfterSeconds = await db.runTransaction(async (tx) => {
+    const now = Date.now();
+    const attemptSnap = await tx.get(attemptRef);
+    let count = 0;
+    let windowStart = now;
+    if (attemptSnap.exists) {
+      const data = attemptSnap.data() as { count?: number; windowStart?: number };
+      if (data.windowStart && now - data.windowStart < windowMs) {
+        count = data.count || 0;
+        windowStart = data.windowStart;
+      }
     }
-  }
-  if (count >= maxAttemptsPerWindow) {
-    const retryAfterSeconds = Math.ceil((windowStart + windowMs - now) / 1000);
+    if (count >= maxAttemptsPerWindow) return Math.ceil((windowStart + windowMs - now) / 1000);
+    tx.set(attemptRef, { count: count + 1, windowStart });
+    return 0;
+  });
+  if (retryAfterSeconds > 0) {
     throw new HttpsError(
       "resource-exhausted",
       "Too many attempts. Try again in " + retryAfterSeconds + " seconds."
     );
   }
-  await attemptRef.set({ count: count + 1, windowStart });
 
   const employeeDoc = await findActiveEmployeeByPin(link.companyId, pin);
 
@@ -388,10 +450,15 @@ export const redeemTempClockLink = onCall(async (request) => {
     // reachable by anyone with the link - the per-minute rate limit alone
     // isn't enough over a full 60-minute link lifetime, so this also caps
     // total wrong guesses and kills the link outright past that cap.
-    const wrongAttemptCount = (link.wrongAttemptCount ?? 0) + 1;
-    const update: Record<string, unknown> = { wrongAttemptCount };
-    if (wrongAttemptCount >= 15) update.revoked = true;
-    await linkRef.update(update);
+    // Audit 12/02: counted in a transaction (parallel wrong guesses used to
+    // overwrite each other's count and slip past the cap).
+    await db.runTransaction(async (tx) => {
+      const fresh = await tx.get(linkRef);
+      const wrongAttemptCount = ((fresh.get("wrongAttemptCount") as number | undefined) ?? 0) + 1;
+      const update: Record<string, unknown> = { wrongAttemptCount };
+      if (wrongAttemptCount >= 15) update.revoked = true;
+      tx.update(linkRef, update);
+    });
     throw new HttpsError("not-found", "PIN not recognized.");
   }
 
@@ -407,7 +474,7 @@ export const redeemTempClockLink = onCall(async (request) => {
   const currentStatus = deriveStatus(employee.lastEventType);
   const nextType: "in" | "out" = currentStatus === "out" ? "in" : "out";
 
-  const photoUrl = await uploadTempLinkPhoto(link.companyId, employeeDoc.id, photoBase64);
+  const photoUrl = await uploadTempLinkPhoto(link.companyId, employeeDoc.id, photoBuffer);
 
   const eventsRef = db.collection("companies").doc(link.companyId).collection("clockEvents");
   const nowTs = admin.firestore.Timestamp.now();

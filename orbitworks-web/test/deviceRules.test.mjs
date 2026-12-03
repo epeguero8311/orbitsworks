@@ -96,6 +96,14 @@ function employeeCtx(testEnv) {
 }
 
 async function main() {
+  // Emulator only (same as deviceTracking.test.mjs): the plain web test run
+  // (node --test test/*.test.mjs) has no emulator, so it skips there
+  // instead of crashing on ECONNREFUSED. Run it with the command at the top.
+  if (!process.env.FIRESTORE_EMULATOR_HOST) {
+    console.log("SKIP: deviceRules needs the Firestore emulator (FIRESTORE_EMULATOR_HOST not set). See the run command at the top of this file.");
+    return;
+  }
+
   const testEnv = await initializeTestEnvironment({
     projectId: "orbitworks-rules-test",
     firestore: {

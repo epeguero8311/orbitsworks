@@ -68,8 +68,11 @@ export async function resolveOvertimeFreezeFields(
   const inSnaps = await db.getAll(...eventIds.map((id) => eventsCol.doc(id)));
   // employeeId|weekKey -> clock-in ids being approved
   const groups = new Map<string, { employeeId: string; weekKey: string; ids: string[] }>();
+  // Scheduling V1 Step 6: the shift's job saved on each clock-in.
+  const scheduledJobById = new Map<string, string | null>();
   for (const snap of inSnaps) {
     const data = snap.data();
+    scheduledJobById.set(snap.id, typeof data?.scheduledJobId === "string" && data.scheduledJobId ? data.scheduledJobId : null);
     if (!data || data.type !== "in" || typeof data.employeeId !== "string") continue;
     const ts = (data.adjustedTimestamp ?? data.timestamp) as admin.firestore.Timestamp | undefined;
     if (!ts) continue;
@@ -118,10 +121,12 @@ export async function resolveOvertimeFreezeFields(
     const approvalSnaps =
       shifts.length > 0 ? await db.getAll(...shifts.map((s) => companyRef.collection("timesheetApprovals").doc(s.id))) : [];
     const frozenAutoBreak = new Map<string, { minutes: number; minimumShiftHours: number }>();
+    // Only docs that HAVE a jobId field (null = main job picked) - an
+    // absent field falls to the scheduled job below (Step 6).
     const docJobId = new Map<string, string | null>();
     approvalSnaps.forEach((snap) => {
       const a = snap.data() as ApprovalData | undefined;
-      docJobId.set(snap.id, a?.jobId ?? null);
+      if (a && a.jobId !== undefined) docJobId.set(snap.id, a.jobId ?? null);
       if (approving.has(snap.id)) return;
       if (a?.status === "approved") {
         frozenAutoBreak.set(snap.id, {
@@ -143,7 +148,14 @@ export async function resolveOvertimeFreezeFields(
     for (const id of group.ids) {
       const r = result.shifts.find((s) => s.id === id);
       if (!r || r.incomplete) continue;
-      const picked = jobIdOverrides.has(id) ? jobIdOverrides.get(id) ?? null : docJobId.get(id) ?? null;
+      // Same job as resolveJobFields freezes (timesheetApprovals.ts): the
+      // job sent at approval (null = main job, never the scheduled one) ->
+      // the one kept on the doc -> the clock-in's scheduledJobId -> main.
+      const picked = jobIdOverrides.has(id)
+        ? jobIdOverrides.get(id) ?? null
+        : docJobId.has(id)
+          ? docJobId.get(id) ?? null
+          : scheduledJobById.get(id) ?? null;
       const jobId = picked && jobs.has(picked) ? picked : emp.jobId && jobs.has(emp.jobId) ? emp.jobId : null;
       const job = jobId ? jobs.get(jobId) : undefined;
       const rate = job ? job.hourlyRate : typeof emp.hourlyRate === "number" ? emp.hourlyRate : null;

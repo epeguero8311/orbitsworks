@@ -1,4 +1,5 @@
-import { onCall, HttpsError, type CallableRequest } from "firebase-functions/v2/https";
+import { HttpsError, type CallableRequest } from "firebase-functions/v2/https";
+import { onCall } from "./lib/callable";
 import * as admin from "firebase-admin";
 import { randomBytes, randomInt } from "crypto";
 import { db } from "./shared";

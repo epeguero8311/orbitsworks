@@ -232,10 +232,11 @@ export default function ReportsPageView() {
             jobs,
             overrides,
             roundDailyMinutes,
-            tipsByEmployeeDay
+            tipsByEmployeeDay,
+            approvedJobIdByEmployeeDay
           )
         : [],
-    [summaries, hoursByEmployeeDay, breakHoursByEmployeeDay, jobs, overrides, roundDailyMinutes, tipsByEmployeeDay]
+    [summaries, hoursByEmployeeDay, breakHoursByEmployeeDay, jobs, overrides, roundDailyMinutes, tipsByEmployeeDay, approvedJobIdByEmployeeDay]
   );
   const roundedTotalsByEmployee = useMemo(
     () => computeEmployeeRoundedTotals(dailyRows, roundTotalMinutes),
@@ -423,6 +424,7 @@ export default function ReportsPageView() {
             roundDailyMinutes={roundDailyMinutes}
             overrides={overrides}
             onOverrideChange={handleOverrideChange}
+            dayJobIdByEmployeeDay={approvedJobIdByEmployeeDay}
             overtimeRows={overtimeView?.rows ?? null}
             tipsByEmployeeDay={tipsByEmployeeDay}
             tipsEnabled={tipsEnabled}

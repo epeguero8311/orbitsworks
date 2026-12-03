@@ -1,4 +1,5 @@
-import { onCall, HttpsError } from "firebase-functions/v2/https";
+import { HttpsError } from "firebase-functions/v2/https";
+import { onCall } from "./lib/callable";
 import { onDocumentCreated, onDocumentUpdated, type FirestoreEvent } from "firebase-functions/v2/firestore";
 import { defineBoolean } from "firebase-functions/params";
 import * as admin from "firebase-admin";
@@ -13,12 +14,14 @@ import {
 import { MAPBOX_TOKEN, haversineMeters, reverseGeocode } from "./geocoding";
 import { classifyGeofence, geofenceForDetectedSite, geofenceForKeptSite, isSiteMismatch, loadDetectableSites, pickDetectedClockInSite, GeofenceStatus } from "./geofencing";
 import { checkLateClockIn, checkEarlyClockOut, checkOutsideGeofence, checkSiteMismatch, createAlertIfNew } from "./alerts";
+import { checkShiftPunch } from "./shiftAlerts";
 import { closeOpenSiteExits } from "./employeeSiteExits";
 import { APP_VERSION_REGEX } from "./appVersions";
 import { checkFaceMatch, REKOGNITION_ACCESS_KEY_ID, REKOGNITION_SECRET_ACCESS_KEY } from "./rekognition";
 import { correctClockEventSchema, CORRECTION_FUTURE_SLACK_MS, findCorrectionConflict, correctionConflictMessage } from "./clockCorrectionValidators";
 import { reassignClockSessionSchema, collectSessionEvents, findOverlap, overlapMessage, type SessionEvent } from "./sessionReassignValidators";
 import { loadAdminCaller, requirePermission, requireEventShiftSite, requireShiftSite, requireSite } from "./adminAccess";
+import { rematchClockInSafe, stampClockOutsForEventSafe } from "./shiftJobMatch";
 
 // Duplicated from lib/stripe/tiers.ts's isProPlan - see geocoding.ts for
 // why this can't just be imported.
@@ -600,6 +603,13 @@ export const onClockEventCreated = onDocumentCreated(
         .catch((err) => {
           console.error("Failed to create timesheetApproval for", event.params.eventId, err);
         });
+
+      // Scheduling V1 Step 6: match this clock-in to the employee's shift
+      // (by its own punch time - a late-synced offline punch is matched by
+      // when it happened, not when it arrived) and save shiftId +
+      // scheduledJobId. Uses the site this trigger just settled on. Never
+      // throws; skipped if the session is somehow already approved.
+      await rematchClockInSafe(companyId, event.params.eventId, { siteId: finalSiteId ?? null });
     }
 
     // Employee App Phase 4: a punch queued on the phone (queued - synced
@@ -784,6 +794,9 @@ export const onClockEventCreated = onDocumentCreated(
     if (data.type === "out") {
       const outMs = (data.adjustedTimestamp ?? data.timestamp)?.toMillis?.() ?? Date.now();
       await closeOpenSiteExits(companyId, employeeId, outMs, data.source === "autoClockOut" ? "autoClockOut" : "clockOut");
+      // 12/02: the shift this clock-out ended (Approvals "Clocked out
+      // early" flag). Never throws.
+      await stampClockOutsForEventSafe(companyId, event.params.eventId);
     }
 
     // Phone sync always wins (Auto Clock-Out) - fully isolated from
@@ -869,13 +882,22 @@ export const onClockEventCreated = onDocumentCreated(
     // never declines/flags/modifies the clock event itself. A failure
     // here is swallowed, not rethrown - a bad alert must never break
     // clock-in/out.
+    // Scheduling V1 Step 10: true = this punch belongs to a scheduled shift
+    // and its shift alert toggle is on, so the business-hours late / early
+    // alert is skipped (never two alerts for one punch). A failure = false.
+    let shiftAlertHandled = false;
     try {
-      await checkLateClockIn(companyId, event.params.eventId, data);
+      shiftAlertHandled = await checkShiftPunch(companyId, event.params.eventId, data);
+    } catch (err) {
+      console.warn("Shift alert failed", { eventId: event.params.eventId, companyId, error: String(err) });
+    }
+    try {
+      if (!shiftAlertHandled) await checkLateClockIn(companyId, event.params.eventId, data);
     } catch (err) {
       console.warn("Alert generation failed", { eventId: event.params.eventId, companyId, error: String(err) });
     }
     try {
-      await checkEarlyClockOut(companyId, event.params.eventId, data);
+      if (!shiftAlertHandled) await checkEarlyClockOut(companyId, event.params.eventId, data);
     } catch (err) {
       console.warn("Alert generation failed", { eventId: event.params.eventId, companyId, error: String(err) });
     }
@@ -1050,6 +1072,12 @@ export const correctClockEvent = onCall(async (request) => {
     adjustmentHistory: admin.firestore.FieldValue.arrayUnion(adjustment),
   });
 
+  // Scheduling V1 Step 6 (decision 11): a moved clock-in may now match
+  // another shift (pending only - the approved check above already ran).
+  // 12/02: a moved clock-out -> its clock-out check again.
+  if (event.type === "in") await rematchClockInSafe(callerCompanyId, eventId);
+  else await stampClockOutsForEventSafe(callerCompanyId, eventId);
+
   return { success: true };
 });
 
@@ -1170,6 +1198,10 @@ export const reassignClockEvent = onCall({ secrets: [REKOGNITION_ACCESS_KEY_ID, 
   } catch (err) {
     console.warn("Face check failed after reassign", { eventId, companyId: callerCompanyId, error: String(err) });
   }
+
+  // Scheduling V1 Step 6: a clock-in on another employee = their shifts.
+  if (event.type === "in") await rematchClockInSafe(callerCompanyId, eventId);
+  else await stampClockOutsForEventSafe(callerCompanyId, eventId);
 
   return { success: true };
 });
@@ -1358,6 +1390,9 @@ export const reassignClockSession = onCall({ secrets: [REKOGNITION_ACCESS_KEY_ID
     )
   );
 
+  // Scheduling V1 Step 6: the session now matches the new employee's shifts.
+  await rematchClockInSafe(callerCompanyId, clockInEventId);
+
   return { success: true, movedEventIds: movedIds };
 });
 
@@ -1460,6 +1495,8 @@ export const assignSessionSite = onCall(async (request) => {
   batch.update(approvalRef, { siteId, siteName });
 
   await batch.commit();
+  // Scheduling V1 Step 6: the site picks between overlapping shifts.
+  await rematchClockInSafe(callerCompanyId, approvalId);
   return { success: true };
 });
 

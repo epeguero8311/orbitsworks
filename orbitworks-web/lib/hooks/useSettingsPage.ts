@@ -24,96 +24,20 @@ import {
 } from "@/lib/hooks/useCompanySettings";
 import { overtimeSettingsSchema } from "@/lib/validators/overtimeSettings";
 import { tipsEnabledSchema } from "@/lib/validators/shiftTip";
-import type { SettingsTabId } from "@/lib/hooks/useSettingsTabs";
+import { schedulingValuesError } from "@/lib/validators/schedulingSettings";
+import { shiftAlertsError } from "@/lib/validators/shiftAlerts";
+import { holidayUiEnabledSchema } from "@/lib/validators/seasonal";
+import { computeDirtyTabs, type SettingsSnapshot } from "@/lib/settingsDirtyTabs";
+import {
+  DEFAULT_SCHEDULING_SETTINGS,
+  resolveSchedulingSettings,
+  schedulingPatch,
+  type SchedulingSettings,
+} from "@/lib/schedulingSettings";
 import type { ExportSettings } from "@/lib/types";
 import { toastIfPermissionDenied } from "@/lib/permissionErrors";
 
 export type AuthMode = "individual" | "shared";
-
-// The subset of useSettingsPage's state that the Save button actually
-// persists and that the tabbed Settings UI needs to diff against, to know
-// which tabs have unsaved edits. Captured once right after load (and again
-// right after a successful save) - see originalSnapshotRef below.
-type SettingsSnapshot = {
-  companyName: string;
-  businessOpen: string;
-  businessClose: string;
-  otThreshold: string;
-  otMultiplier: string;
-  overtime: OvertimeFields;
-  // Tips (Task 3): Export Settings toggle, top-level company field.
-  tipsEnabled: boolean;
-  attendanceRules: AttendanceRules;
-  alerts: Alerts;
-  appSettings: AppSettings;
-  exportSettings: ExportSettings;
-  faceVerification: FaceVerificationSettings;
-  autoClockOut: AutoClockOutSettings;
-};
-
-// Field-to-tab mapping for the dirty dot on each tab (SettingsTabBar.tsx).
-// attendanceRules and exportSettings are each a single saved object whose
-// individual fields are split across two tabs (gracePeriodMinutes lives on
-// General, requireOverrideReason on Mobile App; the rounding fields are
-// Export Settings, the break/shift fields are Automations) - diffed at the
-// field level for that reason, not the object level. alerts/appSettings
-// are flat objects of booleans/numbers, safe to diff with JSON.stringify.
-function computeDirtyTabs(
-  current: SettingsSnapshot,
-  original: SettingsSnapshot | null,
-  hasLogoChange: boolean
-): Set<SettingsTabId> {
-  const dirty = new Set<SettingsTabId>();
-  if (!original) return dirty;
-
-  if (
-    current.companyName !== original.companyName ||
-    hasLogoChange ||
-    current.businessOpen !== original.businessOpen ||
-    current.businessClose !== original.businessClose ||
-    current.attendanceRules.gracePeriodMinutes !== original.attendanceRules.gracePeriodMinutes
-  ) {
-    dirty.add("general");
-  }
-
-  // Overtime (Task 1): the weekly threshold + multiplier inputs moved from
-  // Alerts to Export Settings, so they dirty this tab now.
-  if (
-    current.exportSettings.roundDailyMinutes !== original.exportSettings.roundDailyMinutes ||
-    current.exportSettings.roundTotalMinutes !== original.exportSettings.roundTotalMinutes ||
-    current.otThreshold !== original.otThreshold ||
-    current.otMultiplier !== original.otMultiplier ||
-    JSON.stringify(current.overtime) !== JSON.stringify(original.overtime) ||
-    current.tipsEnabled !== original.tipsEnabled
-  ) {
-    dirty.add("export");
-  }
-
-  if (
-    current.exportSettings.automaticBreakMinutes !== original.exportSettings.automaticBreakMinutes ||
-    current.exportSettings.minimumShiftHours !== original.exportSettings.minimumShiftHours ||
-    current.autoClockOut.enabled !== original.autoClockOut.enabled ||
-    current.autoClockOut.maxWorkedHours !== original.autoClockOut.maxWorkedHours
-  ) {
-    dirty.add("automations");
-  }
-
-  if (
-    JSON.stringify(current.alerts) !== JSON.stringify(original.alerts) ||
-    current.faceVerification.alertsEnabled !== original.faceVerification.alertsEnabled
-  ) {
-    dirty.add("alerts");
-  }
-
-  if (
-    JSON.stringify(current.appSettings) !== JSON.stringify(original.appSettings) ||
-    current.attendanceRules.requireOverrideReason !== original.attendanceRules.requireOverrideReason
-  ) {
-    dirty.add("mobile");
-  }
-
-  return dirty;
-}
 
 export function useSettingsPage() {
   const { userData } = useAuth();
@@ -147,6 +71,10 @@ export function useSettingsPage() {
   const [autoClockOut, setAutoClockOut] = useState<AutoClockOutSettings>(
     DEFAULT_AUTO_CLOCK_OUT
   );
+  const [schedulingSettings, setSchedulingSettings] = useState<SchedulingSettings>(
+    DEFAULT_SCHEDULING_SETTINGS
+  );
+  const [holidayUiEnabled, setHolidayUiEnabled] = useState(false);
 
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState("");
@@ -202,6 +130,8 @@ export function useSettingsPage() {
               ...DEFAULT_AUTO_CLOCK_OUT,
               ...(data.autoClockOut ?? {}),
             },
+            schedulingSettings: resolveSchedulingSettings(data.schedulingSettings),
+            holidayUiEnabled: data.holidayUiEnabled === true,
           };
 
           setCompanyName(resolved.companyName);
@@ -220,6 +150,8 @@ export function useSettingsPage() {
           setExportSettings(resolved.exportSettings);
           setFaceVerification(resolved.faceVerification);
           setAutoClockOut(resolved.autoClockOut);
+          setSchedulingSettings(resolved.schedulingSettings);
+          setHolidayUiEnabled(resolved.holidayUiEnabled);
 
           setOriginalSnapshot(resolved);
         }
@@ -262,6 +194,26 @@ export function useSettingsPage() {
     const tipsParsed = tipsEnabledSchema.safeParse(tipsEnabled);
     if (!tipsParsed.success) {
       setError("Check the Tips setting.");
+      return;
+    }
+    // Scheduling V1 Step 7: same validator as the Schedule gear. Overtime
+    // after was already checked above (overtimeSettingsSchema).
+    const schedulingError = schedulingValuesError(
+      { ...schedulingSettings, lateAfterMin: attendanceRules.gracePeriodMinutes },
+      { lateAfterMin: originalSnapshot?.attendanceRules.gracePeriodMinutes }
+    );
+    if (schedulingError) {
+      setError(schedulingError);
+      return;
+    }
+    const alertsError = shiftAlertsError(alerts);
+    if (alertsError) {
+      setError(alertsError);
+      return;
+    }
+    const holidayUiParsed = holidayUiEnabledSchema.safeParse(holidayUiEnabled);
+    if (!holidayUiParsed.success) {
+      setError("Check the Holiday UI setting.");
       return;
     }
 
@@ -309,6 +261,14 @@ export function useSettingsPage() {
         // Settings tab saveable on every plan, Free included.
         ...(isPro ? { faceVerification } : {}),
         autoClockOut,
+        // Only the Scheduling fields changed on this page, one by one, so
+        // this save never overwrites what the Schedule gear saved.
+        ...(originalSnapshot ? schedulingPatch(schedulingSettings, originalSnapshot.schedulingSettings) : {}),
+        // Holiday UI: written only when changed, so a company that never
+        // touches it never gets the field.
+        ...(originalSnapshot && holidayUiParsed.data !== originalSnapshot.holidayUiEnabled
+          ? { holidayUiEnabled: holidayUiParsed.data }
+          : {}),
       });
 
       setLogoUrl(newLogoUrl);
@@ -332,6 +292,8 @@ export function useSettingsPage() {
         exportSettings,
         faceVerification,
         autoClockOut,
+        schedulingSettings,
+        holidayUiEnabled,
       });
     } catch (err) {
       console.error("Save company error:", err);
@@ -357,6 +319,8 @@ export function useSettingsPage() {
       exportSettings,
       faceVerification,
       autoClockOut,
+      schedulingSettings,
+      holidayUiEnabled,
     },
     originalSnapshot,
     logoFile !== null
@@ -397,6 +361,10 @@ export function useSettingsPage() {
     setFaceVerification,
     autoClockOut,
     setAutoClockOut,
+    schedulingSettings,
+    setSchedulingSettings,
+    holidayUiEnabled,
+    setHolidayUiEnabled,
     isSaving,
     error,
     success,

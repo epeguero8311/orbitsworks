@@ -8,7 +8,13 @@ const nextConfig: NextConfig = {
   },
 };
 
+// Local builds only: SENTRY_SKIP_UPLOAD=true in .env.local (not in git, not on
+// App Hosting) = no Sentry release and no source map upload.
+const skipSentryUpload = process.env.SENTRY_SKIP_UPLOAD === "true";
+
 export default withSentryConfig(nextConfig, {
+  ...(skipSentryUpload ? { sourcemaps: { disable: true } } : {}),
+
   // For all available options, see:
   // https://www.npmjs.com/package/@sentry/webpack-plugin#options
 
@@ -32,6 +38,8 @@ export default withSentryConfig(nextConfig, {
   tunnelRoute: "/monitoring",
 
   webpack: {
+    ...(skipSentryUpload ? { unstable_sentryWebpackPluginOptions: { disable: true } } : {}),
+
     // Enables automatic instrumentation of Vercel Cron Monitors. (Does not yet work with App Router route handlers.)
     // See the following for more information:
     // https://docs.sentry.io/product/crons/

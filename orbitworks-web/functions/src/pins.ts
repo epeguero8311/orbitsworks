@@ -1,4 +1,5 @@
-import { onCall, HttpsError } from "firebase-functions/v2/https";
+import { HttpsError } from "firebase-functions/v2/https";
+import { onCall } from "./lib/callable";
 import * as admin from "firebase-admin";
 import { db } from "./shared";
 import { JUNK_PINS } from "./createEmployee";
@@ -14,6 +15,44 @@ import {
 import { getEmployeePinsSchema } from "./employeePinValidators";
 import type { EmployeePinsResult } from "./employeePinTypes";
 import { loadAdminCaller, requirePermission } from "./adminAccess";
+import { canAccessSite, hasAllSites, resolveAdminAccess, type AdminAccess } from "./adminAccessModel";
+
+// Audit 12/02: the mobile PIN functions (verifyPin, getPinSyncTable) used to
+// trust the role claim alone and gave every caller every site's employees
+// and PINs. Now the role + company are re-checked against users/{uid} (the
+// doc is authoritative, like loadAdminCaller; a claim behind a demotion
+// never wins) and an Admin limited to some sites only gets the employees of
+// their sites. Supervisors / owners / full admins: every site, as before.
+type PinCaller = { uid: string; companyId: string; role: "owner" | "admin" | "supervisor"; access: AdminAccess };
+const PIN_ROLES = new Set(["owner", "admin", "supervisor"]);
+
+async function loadPinCaller(request: { auth?: { uid: string; token: Record<string, unknown> } }): Promise<PinCaller> {
+  if (!request.auth) throw new HttpsError("unauthenticated", "You must be signed in.");
+  const companyId = request.auth.token.companyId as string | undefined;
+  const claimRole = request.auth.token.role as string | undefined;
+  if (!companyId || !claimRole || !PIN_ROLES.has(claimRole)) throw new HttpsError("permission-denied", "Not authorized.");
+  const snap = await db.collection("users").doc(request.auth.uid).get();
+  const data = (snap.data() ?? {}) as { role?: string; companyId?: string; adminAccess?: unknown };
+  // A doc without a role (only ever in tests) falls back to the claims.
+  const docHasRole = snap.exists && typeof data.role === "string";
+  if (docHasRole && (data.companyId !== companyId || !PIN_ROLES.has(data.role as string))) {
+    throw new HttpsError("permission-denied", "Not authorized.");
+  }
+  const role = (docHasRole ? data.role : claimRole) as PinCaller["role"];
+  // Supervisors aren't site-limited (they keep every site, as before).
+  const access = role === "supervisor" ? resolveAdminAccess("owner", null) : resolveAdminAccess(role, data.adminAccess);
+  return { uid: request.auth.uid, companyId, role, access };
+}
+
+// An employee is on a site an Admin can access when one of their assigned
+// sites is theirs; no assigned site = "No site" (unassigned) - the same
+// lists the mobile app's site picker shows (lib/activeSiteFilter.js).
+export function employeeOnCallerSites(access: AdminAccess, assignedSiteIds: unknown): boolean {
+  if (hasAllSites(access)) return true;
+  const ids = Array.isArray(assignedSiteIds) ? assignedSiteIds.filter((x): x is string => typeof x === "string" && !!x) : [];
+  if (ids.length === 0) return canAccessSite(access, null);
+  return ids.some((id) => canAccessSite(access, id));
+}
 
 // Earlier PINs (Phase 5, lib/pinHistory.ts). Server-only.
 export function pinHistoryRef(companyId: string, employeeId: string) {
@@ -255,21 +294,15 @@ export const backfillEmployeePins = onCall(async (request) => {
 });
 
 export const verifyPin = onCall(async (request) => {
-  if (!request.auth) {
-    throw new HttpsError("unauthenticated", "You must be signed in.");
-  }
-  const companyId = request.auth.token.companyId as string | undefined;
-  const role = request.auth.token.role as string | undefined;
-  if (!companyId || (role !== "admin" && role !== "owner" && role !== "supervisor")) {
-    throw new HttpsError("permission-denied", "Not authorized.");
-  }
+  const caller = await loadPinCaller(request);
+  const companyId = caller.companyId;
 
   const pin = (request.data && request.data.pin ? String(request.data.pin) : "").trim();
   if (!/^\d{4}$/.test(pin)) {
     throw new HttpsError("invalid-argument", "PIN must be 4 digits.");
   }
 
-  const uid = request.auth.uid;
+  const uid = caller.uid;
   const attemptRef = db.collection("pinAttempts").doc(uid);
   const now = Date.now();
   const windowMs = 60 * 1000;
@@ -298,7 +331,9 @@ export const verifyPin = onCall(async (request) => {
   await attemptRef.set({ count: count + 1, windowStart: windowStart });
 
   const employeeDoc = await findActiveEmployeeByPin(companyId, pin);
-  if (!employeeDoc) {
+  // Audit 12/02: another site's employee = no match (and the try counts),
+  // so a restricted admin can't learn other sites' PINs by guessing.
+  if (!employeeDoc || !employeeOnCallerSites(caller.access, employeeDoc.get("assignedSiteIds"))) {
     return { matched: false };
   }
 
@@ -341,15 +376,9 @@ function isProPlan(planTier: string | undefined | null): boolean {
 // usePinTableSync.js. It's advisory only: the authoritative
 // classification is always recomputed server-side (onClockEventCreated /
 // redeemTempClockLink), never trusted from what a client cached here.
-export const getPinSyncTable = onCall(async (request) => {
-  if (!request.auth) {
-    throw new HttpsError("unauthenticated", "You must be signed in.");
-  }
-  const companyId = request.auth.token.companyId as string | undefined;
-  const role = request.auth.token.role as string | undefined;
-  if (!companyId || (role !== "admin" && role !== "owner" && role !== "supervisor")) {
-    throw new HttpsError("permission-denied", "Not authorized.");
-  }
+export const getPinSyncTable = onCall({ memory: "512MiB" }, async (request) => {
+  const caller = await loadPinCaller(request);
+  const companyId = caller.companyId;
 
   const companyRef = db.collection("companies").doc(companyId);
   const [employeesSnap, sitesSnap, companySnap] = await Promise.all([
@@ -357,11 +386,14 @@ export const getPinSyncTable = onCall(async (request) => {
     companyRef.collection("jobSites").get(),
     companyRef.get(),
   ]);
-  const pinsById = await readCompanyPins(companyId, employeesSnap.docs);
+  // Audit 12/02: an Admin limited to some sites gets only their sites'
+  // employees, so only their PINs are returned.
+  const mine = employeesSnap.docs.filter((doc) => employeeOnCallerSites(caller.access, doc.get("assignedSiteIds")));
+  const pinsById = await readCompanyPins(companyId, mine);
 
   // Task 5 (K8): a kiosk record never punches anywhere, so it never goes to
   // a supervisor phone either.
-  const employees = employeesSnap.docs
+  const employees = mine
     .filter((doc) => doc.get("kiosk") !== true)
     .map((doc) => {
       const data = doc.data();
@@ -398,7 +430,8 @@ export const getPinSyncTable = onCall(async (request) => {
 
   const isPro = isProPlan(companySnap.data()?.planTier as string | undefined);
 
-  const sites = sitesSnap.docs.map((doc) => {
+  // Audit 12/02: and only their sites.
+  const sites = sitesSnap.docs.filter((doc) => canAccessSite(caller.access, doc.id)).map((doc) => {
     const data = doc.data();
     return {
       id: doc.id,
@@ -425,7 +458,7 @@ export const getPinSyncTable = onCall(async (request) => {
 // every admin AND supervisor can read. Admin/owner only (the website's
 // dashboard is admin/owner only too). Reads employeePins, falling back to
 // the old field for anyone not copied yet. Never logs a PIN.
-export const getEmployeePins = onCall(async (request): Promise<EmployeePinsResult> => {
+export const getEmployeePins = onCall({ memory: "512MiB" }, async (request): Promise<EmployeePinsResult> => {
   if (!request.auth) {
     throw new HttpsError("unauthenticated", "You must be signed in.");
   }

@@ -3,6 +3,7 @@ import * as admin from "firebase-admin";
 import type { Timestamp } from "firebase-admin/firestore";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { onDocumentCreated } from "firebase-functions/v2/firestore";
+import { mapLimit } from "./lib/pool";
 import { db, localDateKey, localMinutesOfDay } from "./shared";
 import { ALERTS_FEED_ENABLED } from "./flags";
 import { sendPushForAlert } from "./pushSend";
@@ -104,9 +105,16 @@ export const ALERT_TYPES = [
   "punchSyncedLate",
   "punchSyncedVeryLate",
   "punchFlagged",
+  // Scheduling V1 Step 10 - scheduled shifts only (shiftAlerts.ts). Overview,
+  // supervisor Alerts tab and push, behind their own toggles (default OFF).
+  // Keyed by shiftId alone: at most one of each per shift, ever.
+  "shiftLate",
+  "shiftNoShow",
+  "shiftLeftEarly",
 ] as const;
 
 export type AlertType = (typeof ALERT_TYPES)[number];
+export type ShiftAlertType = "shiftLate" | "shiftNoShow" | "shiftLeftEarly";
 
 export const ALERT_SEVERITY: Record<AlertType, "urgent" | "warning" | "info"> = {
   maxHours: "urgent",
@@ -146,6 +154,9 @@ export const ALERT_SEVERITY: Record<AlertType, "urgent" | "warning" | "info"> = 
   // Over 30 days late: pay may already be done.
   punchSyncedVeryLate: "urgent",
   punchFlagged: "warning",
+  shiftLate: "warning",
+  shiftNoShow: "warning",
+  shiftLeftEarly: "warning",
 };
 
 // The untrusted-input boundary for alert generation: validates every id
@@ -171,6 +182,8 @@ export const alertInputSchema = z.object({
   // Phase 8 - set only for leftJobSite (the SiteExit doc id, which keys
   // the alert). Optional so every other type stays as it was.
   siteExitId: z.string().min(1).nullable().optional(),
+  // Step 10 - set only for the shift alerts (the shift keys the alert).
+  shiftId: z.string().min(1).nullable().optional(),
   dateKey: z.string().min(1),
 });
 
@@ -309,7 +322,21 @@ const ALERT_ID_PREFIX: Record<AlertType, string> = {
   punchSyncedLate: "synclate",
   punchSyncedVeryLate: "syncverylate",
   punchFlagged: "punchflag",
+  // Only used by shiftAlertId below (no dateKey in the id).
+  shiftLate: "shiftlate",
+  shiftNoShow: "shiftnoshow",
+  shiftLeftEarly: "shiftleftearly",
 };
+
+// Step 10: no date in the id, so a shift moved to another day can't repeat
+// an alert it already had.
+export function shiftAlertId(alertType: ShiftAlertType, shiftId: string): string {
+  return `${ALERT_ID_PREFIX[alertType]}-${shiftId}`;
+}
+
+function isShiftAlertType(t: AlertType): t is ShiftAlertType {
+  return t === "shiftLate" || t === "shiftNoShow" || t === "shiftLeftEarly";
+}
 
 function buildAlertId(alertType: AlertType, subjectId: string, dateKey: string): string {
   return `${ALERT_ID_PREFIX[alertType]}-${subjectId}-${dateKey}`;
@@ -364,7 +391,14 @@ export async function createAlertIfNew(input: AlertInput, occurredAt: Timestamp)
         data.alertType === "overtime" && data.eventId && data.employeeId
         ? `${data.employeeId}-day`
         : data.employeeId ?? data.siteId ?? "company";
-  const alertId = buildAlertId(data.alertType, subjectId, data.dateKey);
+  if (isShiftAlertType(data.alertType) && !data.shiftId) {
+    console.warn("Skipping shift alert without a shift", { companyId: data.companyId, alertType: data.alertType });
+    return null;
+  }
+  const alertId =
+    isShiftAlertType(data.alertType) && data.shiftId
+      ? shiftAlertId(data.alertType, data.shiftId)
+      : buildAlertId(data.alertType, subjectId, data.dateKey);
   const ref = db.collection("companies").doc(data.companyId).collection("alerts").doc(alertId);
 
   const docData = {
@@ -388,7 +422,8 @@ export async function createAlertIfNew(input: AlertInput, occurredAt: Timestamp)
   return { id: alertId, ...data, severity: ALERT_SEVERITY[data.alertType], createdAt: occurredAt, occurredAt, readByDeviceIds: [] };
 }
 
-async function maybeCreateAndPush(input: AlertInput, occurredAt: Timestamp): Promise<void> {
+// Exported for shiftAlerts.ts (Step 10).
+export async function maybeCreateAndPush(input: AlertInput, occurredAt: Timestamp): Promise<void> {
   let alert: AlertDoc | null = null;
   try {
     alert = await createAlertIfNew(input, occurredAt);
@@ -1403,17 +1438,48 @@ async function sweepCompany(companyDoc: FirebaseFirestore.QueryDocumentSnapshot)
 // globally, before touching any company. Each company is fully isolated:
 // a bad company doc or a failed query logs and moves on, never aborts the
 // rest of the sweep.
-export const checkPeriodicAlerts = onSchedule("every 15 minutes", async () => {
-  if (!ALERTS_FEED_ENABLED.value()) return;
+//
+// Audit 12/02: companies run 5 at a time (was one after another, so at 50+
+// companies the 60 s default timeout cut the sweep and the last companies
+// never got alerts), with a 540 s timeout. No lock is needed: 540 s is
+// shorter than the 15-minute schedule, and even an overlapping run can't
+// double-alert - every alert / employee alert is a create() on a
+// deterministic id, and a push is only sent when that create succeeds.
+// A run stops starting companies after its budget; the start point rotates
+// every run, so a company is never always the one left out.
+const ALERT_SWEEP_PARALLEL = 5;
+const ALERT_SWEEP_BUDGET_MS = 480 * 1000;
+const ALERT_SWEEP_EVERY_MS = 15 * 60 * 1000;
 
+export async function checkPeriodicAlertsRun(nowMs: number = Date.now(), budgetMs: number = ALERT_SWEEP_BUDGET_MS): Promise<{ swept: number; failed: number; skipped: number }> {
+  const deadlineMs = Date.now() + budgetMs;
   const companiesSnap = await db.collection("companies").get();
-  for (const companyDoc of companiesSnap.docs) {
+  const docs = [...companiesSnap.docs].sort((a, b) => (a.id < b.id ? -1 : 1));
+  const start = docs.length ? Math.floor(nowMs / ALERT_SWEEP_EVERY_MS) % docs.length : 0;
+  const ordered = [...docs.slice(start), ...docs.slice(0, start)];
+  let swept = 0;
+  let failed = 0;
+  let skipped = 0;
+  await mapLimit(ordered, ALERT_SWEEP_PARALLEL, async (companyDoc) => {
+    if (Date.now() >= deadlineMs) {
+      skipped++;
+      return;
+    }
     try {
       await sweepCompany(companyDoc);
+      swept++;
     } catch (err) {
+      failed++;
       console.warn("Alert sweep failed for company", { companyId: companyDoc.id, error: String(err) });
     }
-  }
+  });
+  if (skipped || failed) console.warn("Alert sweep finished with companies left out", { swept, failed, skipped });
+  return { swept, failed, skipped };
+}
+
+export const checkPeriodicAlerts = onSchedule({ schedule: "every 15 minutes", timeoutSeconds: 540, memory: "512MiB" }, async () => {
+  if (!ALERTS_FEED_ENABLED.value()) return;
+  await checkPeriodicAlertsRun();
 });
 
 // Offline employee create/PIN edit (mobile): the PIN the phone handed out

@@ -21,7 +21,8 @@ import {
 import { formatTipCents } from "@/lib/validators/shiftTip";
 import { clockDeviceLabel, clockTypeLabel } from "@/lib/approvalsClockInfo";
 import { clockOutSiteNote } from "@/lib/clockOutSite";
-import { toastIfPermissionDenied } from "@/lib/permissionErrors";
+import { showPermissionToast, toastIfPermissionDenied } from "@/lib/permissionErrors";
+import { BulkPartialError } from "@/lib/bulkResult";
 
 // Rounds to whole minutes first, so a value a hair under the hour
 // (4.99999h from subtracting hours) shows "5h 0m", never "4h 60m".
@@ -241,10 +242,18 @@ export function ApprovalsTable({
       setSelectedKeys(new Set());
     } catch (err) {
       console.error("Failed to approve selected rows:", err);
-      toastIfPermissionDenied(err, { action: "approve hours", permission: "approveHours" });
+      // Audit 12/02: some rows landed - only the failed ones go back, and
+      // they stay selected for a retry.
+      const failedKeys = err instanceof BulkPartialError ? err.failed.map((f) => f.id) : keys;
+      if (err instanceof BulkPartialError) {
+        showPermissionToast(`${failedKeys.length} of ${keys.length} shifts couldn't be approved. Try again.`);
+        setSelectedKeys(new Set(failedKeys));
+      } else {
+        toastIfPermissionDenied(err, { action: "approve hours", permission: "approveHours" });
+      }
       setOptimisticStatus((prev) => {
         const next = new Map(prev);
-        keys.forEach((key) => next.delete(key));
+        failedKeys.forEach((key) => next.delete(key));
         return next;
       });
     } finally {
@@ -297,7 +306,6 @@ export function ApprovalsTable({
   // actions live inside the Status cell, not a column of their own, so
   // there is no separate actions column here.
   const columnCount = approvalsColumnCount(mode, columns);
-  const activeJobs = jobs.filter((j) => j.active);
   const columnWidths = buildColumnWidths(mode, columns);
   const columnDefs = columns
     .map((key) => APPROVALS_COLUMNS.find((c) => c.key === key))
@@ -387,11 +395,14 @@ export function ApprovalsTable({
               className="w-full max-w-[160px] rounded-md border border-gray-200 px-2 py-1.5 text-xs text-gray-950 outline-none focus:border-accent focus:ring-1 focus:ring-accent disabled:cursor-not-allowed disabled:bg-gray-50 disabled:text-gray-500"
             >
               <option value="">{defaultJobLabel(row)}</option>
-              {activeJobs.map((j) => (
-                <option key={j.id} value={j.id}>
-                  {j.name}
-                </option>
-              ))}
+              {/* Step 6: the row's job (e.g. the shift's) even if it was deactivated since. */}
+              {jobs
+                .filter((j) => j.active || j.id === effectiveJobId(row))
+                .map((j) => (
+                  <option key={j.id} value={j.id}>
+                    {j.name}
+                  </option>
+                ))}
             </select>
           </td>
         );

@@ -2,7 +2,8 @@
 // joinCompany and getJoinInfo. It is unauthenticated and creates Firebase
 // Auth users - add per-IP / per-token limits (and App Check) before prod.
 import { kioskRecordsQuery, withoutKiosks } from "./lib/kioskCounts";
-import { onCall, HttpsError } from "firebase-functions/v2/https";
+import { HttpsError } from "firebase-functions/v2/https";
+import { onCall } from "./lib/callable";
 import * as admin from "firebase-admin";
 import { db } from "./shared";
 import { reserveNonJunkPin } from "./createEmployee";

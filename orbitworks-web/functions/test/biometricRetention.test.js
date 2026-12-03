@@ -227,3 +227,123 @@ test("cleanupCanceledCompanyPhotos: also wipes leftover employee photos (selfie/
   assert.ok(!deletedPrefixes.some((p) => p.includes("/clockEvents")));
   assert.ok((await db.doc(`companies/${c}`).get()).data().biometricPhotosWipedAt);
 });
+
+// ---- Audit 12/02: paged + resumable sweep ----
+const { cleanupClockEventPhotosRun } = require("../lib/biometricRetention.js");
+
+test("cleanupClockEventPhotos: a pass stopped part-way continues next run; counts per company", async () => {
+  const c = "br-pages";
+  await db.collection("companies").doc(c).set({ name: "Co", planTier: "pro_tier1" });
+  const old = ["o1", "o2", "o3", "o4", "o5", "o6", "o7"];
+  for (const id of old) await eventRef(c, id).set(clockEvent(c, id, 120));
+  await eventRef(c, "r1").set(clockEvent(c, "r1", 10));
+  await eventRef(c, "r2").set(clockEvent(c, "r2", 89));
+  await eventRef(c, "b1").set(clockEvent(c, "b1", 300));
+  await db.collection("companies").doc(c).collection("alerts").doc("open").set({ eventId: "b1", alertType: "faceMismatch" });
+  // Resolved 30 days ago on a 300-day-old photo: due at resolved + 90 -> kept.
+  await eventRef(c, "x1").set(clockEvent(c, "x1", 300));
+  await db.collection("companies").doc(c).collection("alerts").doc("res").set({ eventId: "x1", alertType: "faceNoFace" });
+  await db.collection("companies").doc(c).collection("alertActions").doc("a1").set({ alertKey: "res", resolvedAt: ts(Date.now() - 30 * DAY) });
+  const now = Date.now();
+  const photosLeft = async () => (await db.collection("companies").doc(c).collection("clockEvents").where("photoUrl", "!=", null).get()).size;
+
+  // Run 1: one page of 3, stops, cursor saved.
+  const [r1] = await cleanupClockEventPhotosRun(now, { pageSize: 3, maxPages: 1 });
+  assert.equal(r1.companyId, c);
+  assert.equal(r1.scanned, 3);
+  assert.equal(r1.passComplete, false);
+  const state1 = (await db.doc(`jobState/clockPhotoCleanup-${c}`).get()).data();
+  assert.ok(state1.cursor && state1.cursor.afterId);
+  const left1 = await photosLeft();
+
+  // Run 2: continues after the cursor (never rescans the first page).
+  const [r2] = await cleanupClockEventPhotosRun(now, { pageSize: 3, maxPages: 1 });
+  assert.equal(r2.scanned, 3);
+  assert.equal(r2.passComplete, false);
+  assert.ok((await photosLeft()) <= left1);
+
+  // Run 3: no limit -> finishes the pass, cursor reset.
+  const [r3] = await cleanupClockEventPhotosRun(now, { pageSize: 3 });
+  assert.equal(r3.passComplete, true);
+  const state3 = (await db.doc(`jobState/clockPhotoCleanup-${c}`).get()).data();
+  assert.equal(state3.cursor, null);
+  assert.ok(state3.lastPassCompletedAt);
+
+  // Every old photo gone exactly once; recent, blocked and late-resolved kept.
+  assert.equal(r1.scanned + r2.scanned + r3.scanned, 11);
+  assert.equal(r1.deleted + r2.deleted + r3.deleted, old.length);
+  assert.equal(r1.blockedByAlert + r2.blockedByAlert + r3.blockedByAlert, 1);
+  assert.equal(r3.remaining, 4);
+  for (const id of old) assert.equal((await eventRef(c, id).get()).data().photoUrl, undefined);
+  for (const id of ["r1", "r2", "b1", "x1"]) assert.ok((await eventRef(c, id).get()).data().photoUrl);
+  assert.equal(deletedPaths.length, old.length);
+  assert.equal(new Set(deletedPaths).size, old.length);
+});
+
+test("cleanupClockEventPhotos: companies whose last pass is oldest go first; budget 0 does nothing", async () => {
+  for (const c of ["br-a", "br-b"]) {
+    await db.collection("companies").doc(c).set({ name: c });
+    await eventRef(c, "o").set(clockEvent(c, "o", 120));
+  }
+  await db.doc("jobState/clockPhotoCleanup-br-a").set({ job: "clockPhotoCleanup", companyId: "br-a", cursor: null, lastPassCompletedAt: ts(Date.now() - DAY) });
+  const order = (await cleanupClockEventPhotosRun(Date.now())).map((r) => r.companyId);
+  assert.deepEqual(order, ["br-b", "br-a"]);
+  await eventRef("br-a", "o2").set(clockEvent("br-a", "o2", 120));
+  assert.deepEqual(await cleanupClockEventPhotosRun(Date.now(), { budgetMs: 0 }), []);
+  assert.ok((await eventRef("br-a", "o2").get()).data().photoUrl);
+});
+
+// ---- Audit 12/02 (item 2): canceled + deactivated sweeps paged / budgeted ----
+const { cleanupCanceledCompanyPhotosRun, cleanupDeactivatedEmployeePhotosRun } = require("../lib/biometricRetention.js");
+
+test("cleanupCanceledCompanyPhotos: 650 photos over 3 pages all cleared; budget 0 = untouched + not marked", async () => {
+  const c = "br-canceled-many";
+  await db.collection("companies").doc(c).set({
+    name: "Co",
+    planTier: "pro_tier1",
+    planCanceledAt: ts(Date.now() - 95 * DAY),
+    biometricPhotosWipedAt: null,
+  });
+  await seedEmployee(c);
+  const ids = Array.from({ length: 650 }, (_, i) => `ev${String(i).padStart(4, "0")}`);
+  for (let i = 0; i < ids.length; i += 400) {
+    const b = db.batch();
+    for (const id of ids.slice(i, i + 400)) b.set(eventRef(c, id), clockEvent(c, id, 10));
+    await b.commit();
+  }
+
+  const none = await cleanupCanceledCompanyPhotosRun(Date.now(), 0);
+  assert.equal(none.swept, 0);
+  assert.equal(none.skipped, 1);
+  assert.equal((await db.doc(`companies/${c}`).get()).data().biometricPhotosWipedAt, null);
+
+  const res = await cleanupCanceledCompanyPhotosRun(Date.now());
+  assert.equal(res.swept, 1);
+  const left = await db.collection(`companies/${c}/clockEvents`).where("photoUrl", "!=", null).count().get();
+  assert.equal(left.data().count, 0);
+  const marked = await db.collection(`companies/${c}/clockEvents`).where("photoRemovedAt", "!=", null).count().get();
+  assert.equal(marked.data().count, 650);
+  assert.equal((await db.doc(`companies/${c}/employees/emp1`).get()).data().photoUrl, undefined);
+  assert.ok((await db.doc(`companies/${c}`).get()).data().biometricPhotosWipedAt);
+});
+
+test("cleanupDeactivatedEmployeePhotos: every company swept, each counted; budget 0 starts none", async () => {
+  for (const c of ["br-d1", "br-d2", "br-d3"]) {
+    await db.collection("companies").doc(c).set({ name: c, planTier: "pro_tier1" });
+    await db.collection("companies").doc(c).collection("employees").doc("emp1").set({
+      name: "Ana",
+      active: false,
+      deactivatedAt: ts(Date.now() - 400 * DAY),
+      photoUrl: urlFor(`companies/${c}/employees/emp1/reference.jpg`),
+    });
+  }
+  const none = await cleanupDeactivatedEmployeePhotosRun(Date.now(), 0);
+  assert.deepEqual(none, { swept: 0, failed: 0, skipped: 3 });
+  assert.ok((await db.doc("companies/br-d1/employees/emp1").get()).data().photoUrl);
+
+  const res = await cleanupDeactivatedEmployeePhotosRun(Date.now());
+  assert.deepEqual(res, { swept: 3, failed: 0, skipped: 0 });
+  for (const c of ["br-d1", "br-d2", "br-d3"]) {
+    assert.equal((await db.doc(`companies/${c}/employees/emp1`).get()).data().photoUrl, undefined);
+  }
+});

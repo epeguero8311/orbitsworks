@@ -11,6 +11,7 @@ import {
   Building2,
   Clock,
   ClipboardCheck,
+  CalendarDays,
   FileText,
   BarChart3,
   CreditCard,
@@ -31,6 +32,9 @@ import { PermissionToastHost } from "@/components/PermissionToastHost";
 import { TermsReacceptModal } from "@/components/dashboard/TermsReacceptModal";
 import { TERMS_VERSION } from "@/components/legal/TermsContent";
 import { useAdminAccess } from "@/lib/hooks/useAdminAccess";
+import { useSeasonalTheme } from "@/lib/hooks/useSeasonalTheme";
+import { SeasonalDecoration } from "@/components/seasonal/SeasonalDecoration";
+import { SeasonalPreviewTag } from "@/components/seasonal/SeasonalPreviewTag";
 
 const NAV_ITEMS = [
   { href: "/dashboard", label: "Overview", icon: LayoutGrid },
@@ -38,6 +42,9 @@ const NAV_ITEMS = [
   { href: "/dashboard/sites", label: "Jobs", icon: Building2 },
   { href: "/dashboard/time", label: "Time Tracking", icon: Clock },
   { href: "/dashboard/timesheet-approvals", label: "Approvals", icon: ClipboardCheck },
+  // Scheduling V1: every admin/owner (read-only without Scheduling, decision
+  // 2); hidden with the rest for "no access yet" admins.
+  { href: "/dashboard/schedule", label: "Schedule", icon: CalendarDays },
   { href: "/dashboard/reports", label: "Reports", icon: FileText },
   { href: "/dashboard/analytics", label: "Analytics", icon: BarChart3, pro: true, perm: "analytics" as const },
   { href: "/dashboard/crew-access", label: "Crew Access", icon: KeyRound, pro: true },
@@ -59,6 +66,10 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
   const [subscriptionStatus, setSubscriptionStatus] = useState<string | null>(null);
   const [planTier, setPlanTier] = useState<string | null>(null);
   const [companyTermsVersion, setCompanyTermsVersion] = useState<string | null | undefined>(undefined);
+  // Holiday UI (docs/holiday-ui-plan.md): the company's toggle, from the
+  // company listener below; the hook adds Remote Config + the date window.
+  const [holidayUiEnabled, setHolidayUiEnabled] = useState(false);
+  const { theme: seasonalTheme, preview: seasonalPreview } = useSeasonalTheme(holidayUiEnabled);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     if (typeof window === "undefined") return false;
@@ -106,6 +117,7 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
       setSubscriptionStatus(data?.subscriptionStatus ?? null);
       setPlanTier(data?.planTier ?? null);
       setCompanyTermsVersion(data?.termsVersion ?? null);
+      setHolidayUiEnabled(data?.holidayUiEnabled === true);
     });
     return unsubscribe;
   }, [userData?.companyId, userData?.role]);
@@ -154,7 +166,10 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
           }`}
         >
           <div className={`flex items-center gap-2 ${sidebarCollapsed ? "lg:hidden" : ""}`}>
-            <Orbit className="h-5 w-5 shrink-0 text-accent" />
+            <span className="relative inline-flex shrink-0">
+              <Orbit className="h-5 w-5 shrink-0 text-accent" />
+              <SeasonalDecoration theme={seasonalTheme} slot="brand" />
+            </span>
             <span className="text-base font-semibold text-gray-950">Orbitsworks</span>
             {isPro && (
               <span className="rounded-full bg-accent/10 px-1.5 py-0.5 text-[10px] font-semibold text-accent">
@@ -163,7 +178,10 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
             )}
           </div>
           <div className={`hidden items-center gap-1 ${sidebarCollapsed ? "lg:flex" : ""}`}>
-            <Orbit className="h-5 w-5 shrink-0 text-accent" />
+            <span className="relative inline-flex shrink-0">
+              <Orbit className="h-5 w-5 shrink-0 text-accent" />
+              <SeasonalDecoration theme={seasonalTheme} slot="brand" />
+            </span>
             {isPro && (
               <span className="rounded-full bg-accent/10 px-1 py-0.5 text-[8px] font-semibold text-accent">
                 PRO
@@ -266,6 +284,7 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
             />
           )}
         </div>
+        <SeasonalDecoration theme={seasonalTheme} slot="belowTopBar" />
 
         <div className="w-full px-4 py-6 sm:px-6 lg:px-8 lg:py-10">
           {adminAccess.noAccess ? (
@@ -282,6 +301,10 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
           )}
         </div>
         <PermissionToastHost />
+        {/* Localhost only: dropped from production builds. */}
+        {process.env.NODE_ENV === "development" && seasonalPreview && (
+          <SeasonalPreviewTag preview={seasonalPreview} companyEnabled={holidayUiEnabled} />
+        )}
       </main>
 
       {userData?.role === "owner" &&

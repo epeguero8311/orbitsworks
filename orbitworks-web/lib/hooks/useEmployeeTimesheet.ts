@@ -23,6 +23,7 @@ import type { EmployeeHistoryOvertimeExport } from "@/lib/reportExcelUtils";
 import { useAdminAccess } from "@/lib/hooks/useAdminAccess";
 import { fetchShiftData } from "@/lib/shiftData";
 import { toastIfPermissionDenied } from "@/lib/permissionErrors";
+import { resolveSessionJobId } from "@/lib/sessionJob";
 
 export type EmployeeHistoryDayRow = {
   dateLabel: string;
@@ -263,15 +264,17 @@ export function useEmployeeTimesheet() {
                   settings.tipsEnabled && typeof approval?.tipCents === "number" ? approval.tipCents / 100 : 0,
               };
               if (otSettings) {
-                const approvedJobId = approval?.jobId && jobsMap.has(approval.jobId) ? approval.jobId : null;
-                const defaultJobId = employeeData.jobId && jobsMap.has(employeeData.jobId) ? employeeData.jobId : null;
+                // Step 6: approved / kept job -> the shift's job -> main.
+                const sessionJobId = resolveSessionJobId(approval, pendingIn.scheduledJobId, employeeData.jobId, (id) =>
+                  jobsMap.has(id)
+                );
                 otSessions.push({
                   input: {
                     id: pendingIn.id,
                     startMs: pendingIn.timestamp.toMillis(),
                     endMs: event.timestamp.toMillis(),
                     breakMs: currentSessionBreakMs,
-                    jobId: approvedJobId ?? defaultJobId,
+                    jobId: sessionJobId,
                     ...(approval?.status === "approved"
                       ? {
                           autoBreak: {

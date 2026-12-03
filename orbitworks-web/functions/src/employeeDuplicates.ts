@@ -1,5 +1,6 @@
 import * as admin from "firebase-admin";
-import { onCall, HttpsError } from "firebase-functions/v2/https";
+import { HttpsError } from "firebase-functions/v2/https";
+import { onCall } from "./lib/callable";
 import { db } from "./shared";
 import { dismissDuplicateFlagSchema } from "./employeeDuplicateValidators";
 import { requirePermissionIfAdmin } from "./adminAccess";

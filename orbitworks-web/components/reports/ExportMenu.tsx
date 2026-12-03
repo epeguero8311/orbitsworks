@@ -164,7 +164,8 @@ export default function ExportMenu({
     jobs,
     overrides,
     roundDailyMinutes,
-    tipsByEmployeeDay
+    tipsByEmployeeDay,
+    approvedJobIdByEmployeeDay
   );
   const tipsExport = tipsEnabled ? { byEmployeeDay: tipsByEmployeeDay } : null;
   const roundedTotalsByEmployee = computeEmployeeRoundedTotals(dailyRows, roundTotalMinutes);

@@ -24,9 +24,14 @@ import { useSiteExitsByClockIn } from "@/lib/hooks/useSiteExitsByClockIn";
 import { useShiftCommentsByClockIn } from "@/lib/hooks/useShiftCommentsByClockIn";
 import { clockInIds } from "@/lib/shiftComments";
 import { useAdminAccess } from "@/lib/hooks/useAdminAccess";
-import { fetchShiftData, SERVER_REFRESH_MS, type ServerShiftOvertime } from "@/lib/shiftData";
+import { fetchShiftData, SERVER_REFRESH_MS, type ServerShiftOvertime, pollWhileVisible } from "@/lib/shiftData";
 import { sessionComments, type EventComment } from "@/lib/clockEventComments";
+import { pickedSessionJobId } from "@/lib/sessionJob";
 import type { ClockEvent, Flag, ShiftNote, SiteExit, TimesheetApproval } from "@/lib/types";
+import { BulkPartialError, chunkIds, realFailures, type BulkFailure } from "@/lib/bulkResult";
+
+// Audit 12/02: setApprovalStatusBulk takes 250 rows per call.
+const APPROVALS_PER_CALL = 250;
 
 export type ApprovalRow = {
   key: string;
@@ -198,11 +203,10 @@ export function useTimesheetApprovals(startDate: string, endDate: string = start
             setError("Couldn't load clock events for this range.");
             setLoadedKey(key);
           });
-      load();
-      const timer = setInterval(load, SERVER_REFRESH_MS);
+      const stopPolling = pollWhileVisible(load, SERVER_REFRESH_MS);
       return () => {
         cancelled = true;
-        clearInterval(timer);
+        stopPolling();
       };
     }
 
@@ -447,6 +451,8 @@ export function useTimesheetApprovals(startDate: string, endDate: string = start
                 isPro,
                 siteExits: exitsByClockIn.get(pendingIn.id) ?? [],
                 sessionEvents,
+                siteNameOf: (id) => siteNameById.get(id),
+                earlyClockOutAfterMin: settings.schedulingSettings.earlyClockOutAfterMin,
                 ...(otInfo
                   ? {
                       overtimeOn: {
@@ -467,7 +473,9 @@ export function useTimesheetApprovals(startDate: string, endDate: string = start
               comments: commentsByClockIn.get(pendingIn.id) ?? [],
               siteExits: exitsByClockIn.get(pendingIn.id) ?? [],
               punchComments: sessionComments(clockInEvent, clockOutEvent),
-              jobId: approval?.jobId ?? null,
+              // Step 6: approved / kept job -> the matched shift's job; null
+              // = the blank (main job) option. Approving sends it as picked.
+              jobId: pickedSessionJobId(approval, pendingIn.scheduledJobId),
               defaultJobId: employee.jobId ?? null,
               defaultCustomRate: employee.jobId ? null : employee.hourlyRate ?? null,
               tipCents: typeof approval?.tipCents === "number" ? approval.tipCents : 0,
@@ -546,8 +554,19 @@ export function useTimesheetApprovals(startDate: string, endDate: string = start
     jobIdByEventId?: Record<string, string | null>
   ) => {
     const fn = httpsCallable(functions, "setApprovalStatusBulk");
-    await fn({ eventIds, status, jobIdByEventId });
-    afterWrite();
+    // Audit 12/02: the server takes 250 rows per call; bigger selections go
+    // in parts, one after another. Rows that failed are reported together.
+    const failed: BulkFailure[] = [];
+    try {
+      for (const part of chunkIds(eventIds, APPROVALS_PER_CALL)) {
+        const partJobs = jobIdByEventId ? Object.fromEntries(part.filter((id) => id in jobIdByEventId).map((id) => [id, jobIdByEventId[id]])) : undefined;
+        const res = await fn({ eventIds: part, status, jobIdByEventId: partJobs });
+        failed.push(...realFailures(res.data));
+      }
+    } finally {
+      afterWrite();
+    }
+    if (failed.length > 0) throw new BulkPartialError(failed);
   };
 
   const deleteTimesheetSession = async (approvalId: string, eventIds: string[]) => {

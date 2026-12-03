@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { collection, onSnapshot, orderBy, query, where } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { useAdminAccess } from "@/lib/hooks/useAdminAccess";
-import { fetchShiftData, SERVER_REFRESH_MS } from "@/lib/shiftData";
+import { fetchShiftData, pollWhileVisible, OVERVIEW_REFRESH_MS } from "@/lib/shiftData";
 import type { SiteExit } from "@/lib/types";
 
 // Phase 9 (H8 a): live-listens to the job site exits that STARTED in a
@@ -41,11 +41,10 @@ export function useSiteExitsByRange(companyId: string | undefined, startMs: numb
             console.error("Site exits by range server load error:", err);
             if (!cancelled) setLoaded({ key: myKey, exits: [], error: "Couldn't load job site exits." });
           });
-      load();
-      const timer = setInterval(load, SERVER_REFRESH_MS);
+      const stopPolling = pollWhileVisible(load, OVERVIEW_REFRESH_MS);
       return () => {
         cancelled = true;
-        clearInterval(timer);
+        stopPolling();
       };
     }
     const q = query(

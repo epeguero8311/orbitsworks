@@ -12,6 +12,7 @@ import {
 import { db } from "@/lib/firebase";
 import { useAdminAccess } from "@/lib/hooks/useAdminAccess";
 import { fetchShiftData, type DocLike, type ShiftDataResult } from "@/lib/shiftData";
+import { DAY_MS, mergeShiftData, REPORT_CHUNK_WEEKS, reportChunks } from "@/lib/reportChunks";
 import { useAuth } from "@/lib/AuthContext";
 import { useCompanySettings, overtimeSettingsFrom } from "@/lib/hooks/useCompanySettings";
 import { overtimeWeekKey } from "@/lib/overtime";
@@ -49,6 +50,7 @@ import {
 } from "@/lib/reportComputations";
 import { toastIfPermissionDenied } from "@/lib/permissionErrors";
 import { reportComputedWith, reportSettingsKey, type ReportComputedWith } from "@/lib/reportRunSettings";
+import { fillSessionJobIds, pickedSessionJobId } from "@/lib/sessionJob";
 import {
   employeeInSites,
   filterEventsBySite,
@@ -117,19 +119,46 @@ export function useReports() {
     wideEnd.setDate(wideEnd.getDate() + 1);
     const wideStartKey = `${wideStart.getFullYear()}-${String(wideStart.getMonth() + 1).padStart(2, "0")}-${String(wideStart.getDate()).padStart(2, "0")}`;
     const approvalsStart = approvalsQueryStart(wideStartKey < startDate ? wideStartKey : startDate, APPROVALS_CUTOVER_DATE);
-    const [shiftsPart, notesPart] = await Promise.all([
-      fetchShiftData({
-        purpose,
-        startMs: wideStart.getTime(),
-        endMs: wideEnd.getTime(),
-        startDate: approvalsStart,
-        endDate,
-        siteIds,
-        want: { clockEvents: true, approvals: true, overtime: true },
-      }),
-      fetchShiftData({ purpose, startMs: start.getTime(), endMs: end.getTime(), siteIds, want: { shiftNotes: true, siteExits: true } }),
-    ]);
-    return { ...shiftsPart, shiftNotes: notesPart.shiftNotes, siteExits: notesPart.siteExits };
+    const oneCall = () =>
+      Promise.all([
+        fetchShiftData({
+          purpose,
+          startMs: wideStart.getTime(),
+          endMs: wideEnd.getTime(),
+          startDate: approvalsStart,
+          endDate,
+          siteIds,
+          want: { clockEvents: true, approvals: true, overtime: true },
+        }),
+        fetchShiftData({ purpose, startMs: start.getTime(), endMs: end.getTime(), siteIds, want: { shiftNotes: true, siteExits: true } }),
+      ]).then(([shiftsPart, notesPart]) => ({ ...shiftsPart, shiftNotes: notesPart.shiftNotes, siteExits: notesPart.siteExits }));
+    // Audit 12/02: a long range is loaded in chunks of REPORT_CHUNK_WEEKS
+    // whole overtime weeks (week start = the company's), one after another,
+    // and merged - one call no longer holds months of every site's events.
+    // Each shift's overtime is computed by the server over its own whole
+    // week, so it doesn't depend on where a chunk ends.
+    const weekStart = new Date(`${overtimeWeekKey(startDate, overtimeWeekStartsOn)}T00:00:00`);
+    if (wideEnd.getTime() - weekStart.getTime() <= (REPORT_CHUNK_WEEKS + 1) * 7 * DAY_MS) return oneCall();
+    const chunks = reportChunks(weekStart, wideStart, wideEnd, approvalsStart, endDate, start, end);
+    const parts: ShiftDataResult[] = [];
+    for (const c of chunks) {
+      const [shiftsPart, notesPart] = await Promise.all([
+        fetchShiftData({
+          purpose,
+          startMs: c.startMs,
+          endMs: c.endMs,
+          startDate: c.startDate,
+          endDate: c.endDate,
+          siteIds,
+          want: { clockEvents: true, approvals: true, overtime: true },
+        }),
+        c.notesStartMs <= c.notesEndMs
+          ? fetchShiftData({ purpose, startMs: c.notesStartMs, endMs: c.notesEndMs, siteIds, want: { shiftNotes: true, siteExits: true } })
+          : null,
+      ]);
+      parts.push({ ...shiftsPart, shiftNotes: notesPart?.shiftNotes ?? [], siteExits: notesPart?.siteExits ?? [] });
+    }
+    return mergeShiftData(parts);
   }, [overtimeWeekStartsOn]);
 
   const [loading, setLoading] = useState(false);
@@ -244,7 +273,12 @@ export function useReports() {
         // than one approval doc; if they picked different jobs, that's
         // ambiguous at the day level so it falls back to the employee's
         // assigned job rather than guessing which session's pick wins.
+        // Step 6: a pending session with no job kept on its doc votes its
+        // shift's job (scheduledJobId) - lib/sessionJob.ts.
         const approvedJobIdVotesByDay = new Map<string, Set<string>>();
+        const scheduledJobIdByClockInId = new Map(
+          events.filter((e) => e.type === "in").map((e) => [e.id, e.scheduledJobId ?? null] as const)
+        );
         // Tips (Task 3): only read while the Tips toggle is ON - OFF leaves
         // every export exactly as before (saved tips are kept, D7).
         const tipCentsByClockInId = new Map<string, number>();
@@ -273,10 +307,11 @@ export function useReports() {
           // Task 8: a narrowed view's day job comes from its own sites' shifts
           // (the server path only returns those approvals anyway).
           const voteCounts = !!serverData || siteAllowed(siteFilter, data.siteId);
-          if (voteCounts && data.jobId && data.employeeId && data.date) {
+          const voteJobId = pickedSessionJobId(data, scheduledJobIdByClockInId.get(d.id));
+          if (voteCounts && voteJobId && data.employeeId && data.date) {
             const key = `${data.employeeId}__${data.date}`;
             const votes = approvedJobIdVotesByDay.get(key) ?? new Set<string>();
-            votes.add(data.jobId);
+            votes.add(voteJobId);
             approvedJobIdVotesByDay.set(key, votes);
           }
         });
@@ -453,6 +488,7 @@ export function useReports() {
           const wideStatus = new Map<string, "pending" | "approved">();
           const wideAutoBreak = new Map<string, { minutes: number; minShiftHours: number }>();
           const jobIdByClockInId = new Map<string, string | null>();
+          const approvalJobById = new Map<string, { status?: string; jobId?: string | null }>();
           const frozenOvertimeMinutesByClockInId = new Map<string, number>();
           const frozenRatesByClockInId = new Map<string, { rate: number; overtimeRate: number | null }>();
           wideApprovals.docs.forEach((d) => {
@@ -484,7 +520,11 @@ export function useReports() {
               });
             }
             if (data.jobId) jobIdByClockInId.set(d.id, data.jobId);
+            approvalJobById.set(d.id, { status: data.status, jobId: data.jobId });
           });
+          // Step 6: each clock-in's job = approved / kept job -> its shift's
+          // job -> main (resolveJob below); explicit null = main job.
+          fillSessionJobIds(jobIdByClockInId, wideEvents, approvalJobById);
           // Task 4 rule 2: a restricted admin only has their sites' shifts, so
           // each shift's OT comes from the server (computed from every site).
           // Task 8 (H1): and each shift's worked minutes from that same run.

@@ -1,3 +1,4 @@
+import { formatDurationMs } from "./durationText";
 import type { ClockEvent } from "@/lib/types";
 
 // Phase 9 (H6 a): the punches of a session that reached the server late
@@ -44,9 +45,5 @@ export function syncedLatePunches(events: EventLike[]): SyncedLatePunch[] {
 // "12 min late", "3 h 5 min late", "late".
 export function lateLabel(lateMs: number | null): string {
   if (lateMs === null) return "late";
-  const minutes = Math.round(lateMs / 60000);
-  if (minutes < 60) return `${minutes} min late`;
-  const h = Math.floor(minutes / 60);
-  const m = minutes % 60;
-  return m ? `${h} h ${m} min late` : `${h} h late`;
+  return `${formatDurationMs(lateMs)} late`;
 }

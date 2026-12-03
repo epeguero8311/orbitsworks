@@ -2,12 +2,13 @@
 // late punches (H6), job site exit totals / tags / Overview (H7/H8), the
 // Reports company filter (H9). Plain Node, no emulator.
 // Run via: node --test test/phase9Lib.test.mjs
+import "./helpers/aliasHooks.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { inviteRoleBlock, seatsText, NO_SEATS_TEXT, PAST_DUE_TEXT, APP_INVITES_PLAN_TEXT } from "../lib/inviteRoles.ts";
-import { syncedLatePunches, lateLabel } from "../lib/syncedLate.ts";
-import { exitMinutes, summarizeSiteExits, siteExitTag, outsideNow, todayByPerson, splitOverviewExits, MAX_PER_PERSON } from "../lib/siteExits.ts";
-import { companyMatches, ALL_COMPANIES, MAIN_COMPANY } from "../lib/reportCompanyFilter.ts";
+const { inviteRoleBlock, seatsText, NO_SEATS_TEXT, PAST_DUE_TEXT, APP_INVITES_PLAN_TEXT } = await import("../lib/inviteRoles.ts");
+const { syncedLatePunches, lateLabel } = await import("../lib/syncedLate.ts");
+const { exitMinutes, summarizeSiteExits, siteExitTag, outsideNow, todayByPerson, splitOverviewExits, MAX_PER_PERSON } = await import("../lib/siteExits.ts");
+const { companyMatches, ALL_COMPANIES, MAIN_COMPANY } = await import("../lib/reportCompanyFilter.ts");
 
 const MIN = 60000;
 const ok = { canUseAppInvites: true, pastDue: false, seatsLeft: 3 };

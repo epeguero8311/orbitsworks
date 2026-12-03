@@ -835,3 +835,34 @@ test("ordering guard: compares and stores effective time (adjustedTimestamp ?? t
   assert.equal(s.type, "in");
   assert.equal(s.ms, Date.parse("2026-10-29T19:00:00Z"));
 });
+
+// ---- Audit 12/02: companies swept 5 at a time, budget, rotation ----
+test("periodic sweep: every company gets its alert when many run in parallel; budget 0 starts none", async () => {
+  setFlags({ alertsFeed: true, pushEnabled: false });
+  const ids = Array.from({ length: 12 }, (_, i) => `par-${String(i).padStart(2, "0")}`);
+  const now = Date.now();
+  for (const companyId of ids) {
+    await seedCompany(companyId);
+    const events = db.collection("companies").doc(companyId).collection("clockEvents");
+    const base = { employeeId: "e1", employeeName: "Sam", siteId: null, siteName: null };
+    await events.add({ ...base, type: "in", timestamp: admin.firestore.Timestamp.fromDate(new Date(now - 3 * 60 * 60 * 1000)) });
+    await events.add({ ...base, type: "breakStart", timestamp: admin.firestore.Timestamp.fromDate(new Date(now - 20 * 60 * 1000)) });
+  }
+  const none = await alertsModule.checkPeriodicAlertsRun(now, 0);
+  assert.equal(none.swept, 0);
+  assert.ok(none.skipped >= ids.length);
+
+  const res = await alertsModule.checkPeriodicAlertsRun(now);
+  assert.equal(res.failed, 0);
+  assert.equal(res.skipped, 0);
+  for (const companyId of ids) {
+    const snap = await db.collection("companies").doc(companyId).collection("alerts").where("alertType", "==", "breakTooLong").get();
+    assert.equal(snap.size, 1, companyId);
+  }
+  // Running again (an overlapping / repeated run) never duplicates.
+  await alertsModule.checkPeriodicAlertsRun(now);
+  for (const companyId of ids) {
+    const snap = await db.collection("companies").doc(companyId).collection("alerts").where("alertType", "==", "breakTooLong").get();
+    assert.equal(snap.size, 1, companyId);
+  }
+});

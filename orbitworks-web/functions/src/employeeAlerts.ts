@@ -1,6 +1,7 @@
 import { isEmployeeAppToken } from "./employeeAccess";
 import * as admin from "firebase-admin";
-import { onCall, HttpsError, type CallableRequest } from "firebase-functions/v2/https";
+import { HttpsError, type CallableRequest } from "firebase-functions/v2/https";
+import { onCall } from "./lib/callable";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { Expo } from "expo-server-sdk";
 import { db } from "./shared";

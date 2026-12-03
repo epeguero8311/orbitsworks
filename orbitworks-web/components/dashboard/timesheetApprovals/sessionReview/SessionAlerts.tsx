@@ -10,6 +10,7 @@ import { replacedSourceText } from "@/lib/punchFlags";
 import { siteExitTone } from "@/lib/siteExits";
 import { formatGeofenceDistance } from "@/lib/geo";
 import { formatMinutesAsTime } from "@/lib/reportUtils";
+import { formatDurationMin } from "@/lib/durationText";
 import { faceResultText } from "@/lib/clockPhoto";
 import { sortWarningsBySeverity, type SessionWarning, type WarningSeverity } from "@/lib/sessionWarnings";
 import type { ClockEvent, JobSite, OverrideEvent, SiteExit } from "@/lib/types";
@@ -33,6 +34,10 @@ const PUNCH_WORD: Record<string, string> = { in: "clock-in", out: "clock-out", b
 
 function formatTime(ts: ClockEvent["timestamp"]) {
   return ts ? ts.toDate().toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : "-";
+}
+
+function msTime(ms: number): string {
+  return new Date(ms).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 }
 
 function whenLabel(atMs: number | null): string {
@@ -198,6 +203,44 @@ function renderWarning(
           </Detail>
         </AlertCard>
       );
+    case "shiftEarlyClockIn":
+      return (
+        <AlertCard key={key} severity={w.severity} title="Early clock-in">
+          <Detail>
+            Early clock-in at {msTime(w.inMs)}, shift starts at {msTime(w.startMs)}
+          </Detail>
+        </AlertCard>
+      );
+    case "shiftWrongSite":
+      return (
+        <AlertCard key={key} severity={w.severity} title="Wrong job site">
+          <Detail>
+            Scheduled at {w.shiftSiteName}, clocked in at {w.punchSiteName}
+          </Detail>
+        </AlertCard>
+      );
+    case "shiftLateClockIn":
+      return (
+        <AlertCard key={key} severity={w.severity} title="Late clock-in">
+          <Detail>
+            Late clock-in at {msTime(w.inMs)}, shift started at {msTime(w.startMs)}
+          </Detail>
+        </AlertCard>
+      );
+    case "shiftEarlyClockOut":
+      return (
+        <AlertCard key={key} severity={w.severity} title="Early clock-out">
+          <Detail>
+            Clocked out at {msTime(w.outMs)}, shift ends at {msTime(w.endMs)}
+          </Detail>
+        </AlertCard>
+      );
+    case "noShift":
+      return (
+        <AlertCard key={key} severity={w.severity} title="Worked, no shift">
+          <Detail>Clocked in with no scheduled shift</Detail>
+        </AlertCard>
+      );
     case "earlyClockOut":
       return (
         <AlertCard key={key} severity={w.severity} title="Early clock-out">
@@ -247,7 +290,7 @@ function renderWarning(
       return (
         <AlertCard key={key} severity={w.severity} title="Break too long">
           <Detail>
-            {Math.round(w.breakMinutes)} min, limit {w.thresholdMinutes} min
+            {formatDurationMin(w.breakMinutes)}, limit {formatDurationMin(w.thresholdMinutes)}
           </Detail>
         </AlertCard>
       );
@@ -255,7 +298,7 @@ function renderWarning(
       return (
         <AlertCard key={key} severity={w.severity} title="Auto clocked out">
           <Detail>
-            At {formatTime(w.autoOutTime)} ({w.capHours}h cap), {Math.round(w.realBreakMinutes)} min break deducted
+            At {formatTime(w.autoOutTime)} ({w.capHours}h cap), {formatDurationMin(w.realBreakMinutes)} break deducted
           </Detail>
         </AlertCard>
       );

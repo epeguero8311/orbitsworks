@@ -8,7 +8,7 @@ import { functions } from "@/lib/firebase";
 // back the SAME shape a query gives them ({ id, data() } docs with real
 // Timestamps), so each page keeps one hook and one set of components.
 
-export type ShiftDataPurpose = "shifts" | "export" | "analytics" | "overview";
+export type ShiftDataPurpose = "shifts" | "export" | "analytics" | "overview" | "schedule";
 
 export type ShiftDataRequest = {
   purpose: ShiftDataPurpose;
@@ -86,6 +86,19 @@ export type ShiftDataResult = {
   overtime: Record<string, ServerShiftOvertime>;
   // Task 9: only on purpose "overview" for an Admin limited to some sites.
   overview: OverviewSummary | null;
+  // Scheduling V1 Step 6: only on purpose "schedule" for an Admin limited to
+  // some sites - other-site sessions whose clock-in matched a shift at their
+  // sites, minimal fields (functions/src/shiftReads.ts).
+  scheduleSessions: ScheduleSessionEvent[];
+};
+
+export type ScheduleSessionEvent = {
+  id: string;
+  employeeId: string;
+  type: string;
+  ms: number; // effective time
+  siteId: string | null;
+  shiftId: string | null;
 };
 
 // { __ts: millis } (server) -> Timestamp, recursively.
@@ -110,12 +123,50 @@ export function toDocs(raw: unknown): DocLike[] {
   });
 }
 
+// Bug 12/02: a dashboard load fired 7+ parallel calls, several the same.
+// Identical requests in flight share one server call; the entry is cleared
+// when it settles (success OR failure), so nothing is cached past that.
+const inFlight = new Map<string, Promise<Record<string, unknown>>>();
+
+// Same key whatever the field order (want included).
+function stableKey(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableKey).join(",")}]`;
+  if (value && typeof value === "object") {
+    const obj = value as Record<string, unknown>;
+    return `{${Object.keys(obj)
+      .filter((k) => obj[k] !== undefined)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${stableKey(obj[k])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+// "Now"-based windows rounded to the minute so polling hooks send identical
+// requests: start rounds DOWN and end rounds UP, so a window only ever grows
+// (never cuts off the newest events).
+const MINUTE_MS = 60_000;
+export const floorToMinute = (ms: number): number => Math.floor(ms / MINUTE_MS) * MINUTE_MS;
+export const ceilToMinute = (ms: number): number => Math.ceil(ms / MINUTE_MS) * MINUTE_MS;
+
 export async function fetchShiftData(req: ShiftDataRequest): Promise<ShiftDataResult> {
-  const fn = httpsCallable(functions, "getShiftData");
   // The callable SDK turns an undefined field into null - leave unset
   // optional fields out entirely (Task 8: siteIds undefined = no narrowing).
   const body = Object.fromEntries(Object.entries(req).filter(([, v]) => v !== undefined));
-  const res = (await fn(body)).data as Record<string, unknown>;
+  const key = stableKey(body);
+  let pending = inFlight.get(key);
+  if (!pending) {
+    const fn = httpsCallable(functions, "getShiftData");
+    const call = fn(body).then((r) => r.data as Record<string, unknown>);
+    pending = call;
+    inFlight.set(key, call);
+    const clear = () => {
+      if (inFlight.get(key) === call) inFlight.delete(key);
+    };
+    call.then(clear, clear);
+  }
+  const res = await pending;
+  // Each caller gets its own doc objects (toDocs builds new ones).
   return {
     clockEvents: toDocs(res.clockEvents),
     approvals: toDocs(res.approvals),
@@ -124,10 +175,16 @@ export async function fetchShiftData(req: ShiftDataRequest): Promise<ShiftDataRe
     overrideEvents: toDocs(res.overrideEvents),
     tipEdits: toDocs(res.tipEdits),
     statusEdits: toDocs(res.statusEdits),
-    overtime: (res.overtime as Record<string, ServerShiftOvertime> | undefined) ?? {},
-    overview: (res.overview as OverviewSummary | undefined) ?? null,
+    overtime: structuredClone((res.overtime as Record<string, ServerShiftOvertime> | undefined) ?? {}),
+    overview: structuredClone((res.overview as OverviewSummary | undefined) ?? null),
+    scheduleSessions: structuredClone((res.scheduleSessions as ScheduleSessionEvent[] | undefined) ?? []),
   };
 }
 
 // How often a server-loaded page refreshes (instead of a live listener).
 export const SERVER_REFRESH_MS = 30_000;
+// Audit 12/02: Overview / dashboard cards refresh every 60 s.
+export const OVERVIEW_REFRESH_MS = 60_000;
+
+// Audit 12/02: polling pauses while the tab is hidden (lib/visiblePoll.ts).
+export { pollWhileVisible } from "@/lib/visiblePoll";

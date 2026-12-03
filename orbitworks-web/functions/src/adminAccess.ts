@@ -127,8 +127,13 @@ export async function writeRoleClaims(
 // the owner). Plain employees and supervisors: no extra check.
 export async function requireCanManageEmployees(caller: AdminCaller, employeeIds: string[]): Promise<void> {
   const employeesRef = db.collection("companies").doc(caller.companyId).collection("employees");
-  for (const id of employeeIds) {
-    const emp = await employeesRef.doc(id).get();
+  // Audit 12/02: employee docs read 100 per getAll (was one read at a time).
+  const emps: admin.firestore.DocumentSnapshot[] = [];
+  for (let i = 0; i < employeeIds.length; i += 100) {
+    const ids = employeeIds.slice(i, i + 100);
+    if (ids.length > 0) emps.push(...(await db.getAll(...ids.map((id) => employeesRef.doc(id)))));
+  }
+  for (const emp of emps) {
     const linkedUserId = emp.data()?.linkedUserId as string | undefined;
     if (!linkedUserId) continue;
     const target = await loadUserAccess(caller.companyId, linkedUserId);

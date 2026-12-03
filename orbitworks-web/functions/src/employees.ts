@@ -1,4 +1,5 @@
-import { onCall, HttpsError } from "firebase-functions/v2/https";
+import { HttpsError } from "firebase-functions/v2/https";
+import { onCall } from "./lib/callable";
 import { kioskRecordsQuery, withoutKiosks } from "./lib/kioskCounts";
 import { onDocumentWritten } from "firebase-functions/v2/firestore";
 import * as admin from "firebase-admin";
@@ -20,6 +21,13 @@ import { pendingInviteRefsForRow } from "./employeeInvites";
 import { employeeDocPinOnCreate, employeePinData, employeePinRef, readEmployeePin } from "./lib/employeePin";
 import { NEW_ADMIN_ACCESS, canManageAdmin, resolveAdminAccess } from "./adminAccessModel";
 import { loadAdminCaller, requirePermission, writeRoleClaims, requireCanManageEmployees } from "./adminAccess";
+import { MAX_BATCH_WRITES, chunk, failureReason, readIds, type BulkFailure, type BulkResult } from "./lib/bulk";
+import { mapLimit } from "./lib/pool";
+
+// Audit 12/02 (item 2): bulk caps (the billing downgrade picker sends at
+// most one plan's worth of rows).
+export const MAX_BULK_DEACTIVATE = 200;
+export const MAX_BULK_DELETE = 100;
 
 // Creates the employee doc and reserves its PIN entirely server-side
 // (Admin SDK transaction via reserveNewPin, same primitive acceptInvite
@@ -169,7 +177,10 @@ export const setEmployeeActive = onCall(async (request) => {
   return { success: true };
 });
 
-export const deactivateEmployeesBulk = onCall(async (request) => {
+// Audit 12/02 (item 2): capped at 200, lookups in parallel, writes in
+// batches of at most 450, session close + Auth disable 5 at a time; a row
+// that fails is reported in failed[] instead of failing the rest.
+export const deactivateEmployeesBulk = onCall({ timeoutSeconds: 300 }, async (request) => {
   if (!request.auth) {
     throw new HttpsError("unauthenticated", "You must be signed in.");
   }
@@ -178,42 +189,54 @@ export const deactivateEmployeesBulk = onCall(async (request) => {
   requirePermission(caller, "employees");
   const callerCompanyId = caller.companyId;
 
-  const employeeIds: string[] = Array.isArray(request.data?.employeeIds)
-    ? request.data.employeeIds.map((id: unknown) => String(id))
-    : [];
+  const employeeIds = readIds(request.data?.employeeIds);
   if (employeeIds.length === 0) {
     throw new HttpsError("invalid-argument", "employeeIds is required.");
+  }
+  if (employeeIds.length > MAX_BULK_DEACTIVATE) {
+    throw new HttpsError("invalid-argument", `Cannot deactivate more than ${MAX_BULK_DEACTIVATE} at once.`);
   }
   await requireCanManageEmployees(caller, employeeIds);
 
   const employeesRef = db.collection("companies").doc(callerCompanyId).collection("employees");
-  const batch = db.batch();
-  const linkedUserIds: string[] = [];
+  const failed: BulkFailure[] = [];
+  const snaps = (await Promise.all(chunk(employeeIds, 100).map((ids) => db.getAll(...ids.map((id) => employeesRef.doc(id)))))).flat();
+  const found = snaps.filter((snap) => {
+    if (!snap.exists) failed.push({ id: snap.id, reason: "not-found" });
+    return snap.exists;
+  });
 
-  for (const employeeId of employeeIds) {
-    const employeeSnap = await employeesRef.doc(employeeId).get();
-    if (!employeeSnap.exists) continue;
-    const employee = employeeSnap.data() as { linkedUserId?: string };
-    batch.update(employeesRef.doc(employeeId), {
-      active: false,
-      deactivatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    });
-    if (employee.linkedUserId) {
-      linkedUserIds.push(employee.linkedUserId);
+  const written: typeof found = [];
+  for (const part of chunk(found, MAX_BATCH_WRITES)) {
+    const batch = db.batch();
+    for (const snap of part) {
+      batch.update(snap.ref, { active: false, deactivatedAt: admin.firestore.FieldValue.serverTimestamp() });
+    }
+    try {
+      await batch.commit();
+      written.push(...part);
+    } catch (err) {
+      console.error("deactivateEmployeesBulk: batch failed", { companyId: callerCompanyId, count: part.length, err });
+      for (const snap of part) failed.push({ id: snap.id, reason: failureReason(err) });
     }
   }
 
-  await batch.commit();
+  const succeeded: string[] = [];
+  const uid = request.auth.uid;
+  await mapLimit(written, 5, async (snap) => {
+    try {
+      await closeOpenSessionForDeactivation(callerCompanyId, snap.id, uid);
+      const linkedUserId = snap.get("linkedUserId") as string | undefined;
+      if (linkedUserId) await deactivateEmployeeAuth(linkedUserId);
+      succeeded.push(snap.id);
+    } catch (err) {
+      console.error("deactivateEmployeesBulk: follow-up failed", { companyId: callerCompanyId, employeeId: snap.id, err });
+      failed.push({ id: snap.id, reason: failureReason(err) });
+    }
+  });
 
-  for (const employeeId of employeeIds) {
-    await closeOpenSessionForDeactivation(callerCompanyId, employeeId, request.auth.uid);
-  }
-
-  for (const linkedUserId of linkedUserIds) {
-    await deactivateEmployeeAuth(linkedUserId);
-  }
-
-  return { success: true, deactivatedCount: employeeIds.length };
+  const result: BulkResult = { succeeded, failed };
+  return { success: failed.length === 0, deactivatedCount: succeeded.length, ...result };
 });
 
 // Direct promotion/demotion for an employee who already has a linked
@@ -457,15 +480,45 @@ export const setEmployeePinSupervisor = onCall(async (request) => {
   return { success: true };
 });
 
+// Audit 12/02 (item 2): the counts are RECOUNTED (count() aggregations)
+// instead of +1 / -1, so a duplicate or retried event can never drift them.
+// The recount runs in a transaction that reads the company doc first: two
+// triggers at once conflict there, and the one that commits last always
+// counted after the other's write - the newest count wins. That makes the
+// handler idempotent, so retries are on (a transient failure no longer
+// leaves the counts wrong until the next employee write). A deleted
+// company is left alone (no retry loop, no recreated doc).
+export async function recountEmployees(companyId: string): Promise<{ activeEmployeeCount: number; totalEmployeeCount: number } | null> {
+  const companyRef = db.collection("companies").doc(companyId);
+  const employeesRef = companyRef.collection("employees");
+  return db.runTransaction(async (tx) => {
+    const companySnap = await tx.get(companyRef);
+    if (!companySnap.exists) return null;
+    const [totalSnap, activeSnap, kiosksSnap] = await Promise.all([
+      tx.get(employeesRef.count()),
+      tx.get(employeesRef.where("active", "==", true).count()),
+      tx.get(kioskRecordsQuery(employeesRef)),
+    ]);
+    // Task 5 (K8): kiosk records never count.
+    const counts = withoutKiosks({ active: activeSnap.data().count, total: totalSnap.data().count }, kiosksSnap);
+    const next = { activeEmployeeCount: counts.active, totalEmployeeCount: counts.total };
+    const data = companySnap.data() ?? {};
+    if (data.activeEmployeeCount !== next.activeEmployeeCount || data.totalEmployeeCount !== next.totalEmployeeCount) {
+      tx.update(companyRef, next);
+    }
+    return next;
+  });
+}
+
 export const onEmployeeWrite = onDocumentWritten(
-  "companies/{companyId}/employees/{employeeId}",
+  { document: "companies/{companyId}/employees/{employeeId}", retry: true },
   async (event) => {
     const companyId = event.params.companyId;
     const before = event.data?.before?.data();
     const after = event.data?.after?.data();
 
-    // totalEmployeeCount tracks doc existence (create -> +1, delete -> -1),
-    // independent of active/inactive - it's the "total" half of the
+    // totalEmployeeCount = the number of employee docs (recounted on create /
+    // delete), active or not - it is the "total" half of the
     // active/total employee cap pair (see lib/stripe/tiers.ts PriceTier.
     // totalCap), capping how many employee records a company can keep
     // around at all rather than how many can be active at once.
@@ -475,22 +528,12 @@ export const onEmployeeWrite = onDocumentWritten(
     const existedBefore = before !== undefined && before.kiosk !== true;
     const existsAfter = after !== undefined && after.kiosk !== true;
 
-    const update: Record<string, unknown> = {};
-
-    if (existedBefore !== existsAfter) {
-      update.totalEmployeeCount = admin.firestore.FieldValue.increment(existsAfter ? 1 : -1);
-    }
-
     const wasActive = before ? before.active === true && before.kiosk !== true : false;
     const isActive = after ? after.active === true && after.kiosk !== true : false;
 
-    if (wasActive !== isActive) {
-      update.activeEmployeeCount = admin.firestore.FieldValue.increment(isActive ? 1 : -1);
-    }
+    if (wasActive === isActive && existedBefore === existsAfter) return;
 
-    if (Object.keys(update).length === 0) return;
-
-    await db.collection("companies").doc(companyId).update(update);
+    await recountEmployees(companyId);
   }
 );
 
@@ -751,7 +794,9 @@ export const deleteEmployee = onCall(async (request) => {
 // permanently delete instead. Processes ids sequentially (deleteEmployeeRecord
 // does Auth + Firestore work per employee, not a single batch) and skips
 // ids that no longer exist, same tolerance as deactivateEmployeesBulk.
-export const deleteEmployeesBulk = onCall(async (request) => {
+// Audit 12/02 (item 2): capped at 100, 3 at a time; every row is reported
+// (failed[] instead of stopping at the first error).
+export const deleteEmployeesBulk = onCall({ timeoutSeconds: 300 }, async (request) => {
   if (!request.auth) {
     throw new HttpsError("unauthenticated", "You must be signed in.");
   }
@@ -760,24 +805,30 @@ export const deleteEmployeesBulk = onCall(async (request) => {
   requirePermission(caller, "employees");
   const callerCompanyId = caller.companyId;
 
-  const employeeIds: string[] = Array.isArray(request.data?.employeeIds)
-    ? request.data.employeeIds.map((id: unknown) => String(id))
-    : [];
+  const employeeIds = readIds(request.data?.employeeIds);
   if (employeeIds.length === 0) {
     throw new HttpsError("invalid-argument", "employeeIds is required.");
   }
+  if (employeeIds.length > MAX_BULK_DELETE) {
+    throw new HttpsError("invalid-argument", `Cannot delete more than ${MAX_BULK_DELETE} at once.`);
+  }
   await requireCanManageEmployees(caller, employeeIds);
 
-  let deletedCount = 0;
-  for (const employeeId of employeeIds) {
+  const succeeded: string[] = [];
+  const failed: BulkFailure[] = [];
+  const uid = request.auth.uid;
+  await mapLimit(employeeIds, 3, async (employeeId) => {
     try {
-      await deleteEmployeeRecord(callerCompanyId, employeeId, request.auth.uid);
-      deletedCount++;
+      await deleteEmployeeRecord(callerCompanyId, employeeId, uid);
+      succeeded.push(employeeId);
     } catch (err) {
-      if (err instanceof HttpsError && err.code === "not-found") continue;
-      throw err;
+      if (!(err instanceof HttpsError && err.code === "not-found")) {
+        console.error("deleteEmployeesBulk: row failed", { companyId: callerCompanyId, employeeId, err });
+      }
+      failed.push({ id: employeeId, reason: failureReason(err) });
     }
-  }
+  });
 
-  return { success: true, deletedCount };
+  const result: BulkResult = { succeeded, failed };
+  return { success: failed.length === 0, deletedCount: succeeded.length, ...result };
 });

@@ -1,5 +1,6 @@
 import * as admin from "firebase-admin";
-import { onCall, HttpsError } from "firebase-functions/v2/https";
+import { HttpsError } from "firebase-functions/v2/https";
+import { onCall } from "./lib/callable";
 import { db, COMPANY_TIMEZONE, localDateKey } from "./shared";
 import { createAlertIfNew } from "./alerts";
 import { ownQueueCaller } from "./promotedCaller";

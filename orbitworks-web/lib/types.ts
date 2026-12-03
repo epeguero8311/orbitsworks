@@ -60,6 +60,44 @@ export interface Job {
   overtimeRateHistory?: OvertimeRateHistoryEntry[];
 }
 
+// ---- Scheduling V1 (docs/scheduling-v1-plan.md) ----
+// companies/{companyId}/shifts/{shiftId} - one planned shift. Written by the
+// website only, by admins with the Scheduling permission (firestore.rules
+// validShift); every admin/owner of the company can read them (decision 2:
+// read-only view without the permission). Days and minutes are in the
+// company time zone (decision 8). Overnight: end > 1440 and the shift
+// belongs to `day`, the day it starts.
+// Planned break choices: none / 15m / 30m / 45m / 1h / 1.5h / 2h
+// (SHIFT_BREAK_MINUTES in lib/validators/shift.ts lists them).
+export type ShiftBreakMinutes = 0 | 15 | 30 | 45 | 60 | 90 | 120;
+
+export interface Shift {
+  id: string;
+  companyId: string;
+  employeeId: string;
+  siteId: string;
+  // The job (Titles & Pay) this shift is paid as. Defaults to the employee's
+  // main job; null = no title (employee on a custom rate).
+  jobId: string | null;
+  day: string; // YYYY-MM-DD, the day the shift starts
+  start: number; // minutes from midnight, 0..1439
+  end: number; // minutes from midnight of `day`, start+1 .. start+1440
+  breakMin: ShiftBreakMinutes; // planned break - expected only, never enforced
+  // Shared by every shift made by one "Repeat" add, so edit/delete can offer
+  // "This and following". null/absent = a one-off shift.
+  repeatGroupId?: string | null;
+  createdBy: string; // uid
+  updatedBy: string; // uid
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+  // Soft delete (Dec 2): the doc is kept, marked with who + when. A deleted
+  // shift still shows on the Schedule (striped) but counts for nothing:
+  // totals, hours, Issues, punch matching, alerts, copy, PDF. No undo.
+  deletedAt?: Timestamp | null;
+  deletedBy?: string | null; // uid
+  deletedByName?: string | null;
+}
+
 // One entry per Overtime rate change on a title. overtimeRate null = the
 // title had no fixed OT rate from that date (multiplier applied).
 export interface OvertimeRateHistoryEntry {
@@ -447,6 +485,18 @@ export interface ClockEvent {
   timestamp?: Timestamp;
   adjustedTimestamp?: Timestamp;
   adjustmentHistory?: ClockEventAdjustment[];
+  // Scheduling V1 Step 6 (clock-ins only, server-written - firestore.rules
+  // rejects any client change): the shift this clock-in matched and that
+  // shift's job (null = the shift has no job = main job). Unset = no shift.
+  // Readers resolve the session's job with lib/sessionJob.ts.
+  shiftId?: string | null;
+  scheduledJobId?: string | null;
+  // 12/02 (server-written, functions/src/shiftJobMatch.ts ShiftCheck): the
+  // matched shift's times + site for the Approvals attendance flags. On a
+  // clock-out: the shift it ended (its last clock-out), or null.
+  // { kind: "none" } = no shift while the company schedules; null = the
+  // company doesn't schedule then; unset = older clock-in (no flag).
+  shiftCheck?: { kind: "shift"; startMs: number; endMs: number; siteId: string | null } | { kind: "none" } | null;
   subcontractorId?: string | null;
   subcontractorName?: string | null;
   reason?: string;
@@ -687,7 +737,13 @@ export type MobileAlertType =
   // pushed and shown in the mobile Alerts tab. One per punch.
   | "punchSyncedLate"
   | "punchSyncedVeryLate"
-  | "punchFlagged";
+  | "punchFlagged"
+  // Scheduling V1 Step 10 (functions/src/shiftAlerts.ts): scheduled shifts
+  // only, default OFF, pushed and shown in the mobile Alerts tab. One of each
+  // per shift, ever (id = the shift id).
+  | "shiftLate"
+  | "shiftNoShow"
+  | "shiftLeftEarly";
 
 export interface MobileAlert {
   id: string;
@@ -1400,4 +1456,29 @@ export interface ExportSettings {
   // Auto break only applies to shifts at least this many hours long. 0 =
   // no minimum (every shift qualifies once automaticBreakMinutes is set).
   minimumShiftHours: number;
+}
+
+// ---- Holiday UI (docs/holiday-ui-plan.md) ----
+
+export type SeasonalThemeId = "christmas" | "new-year" | "lunar-new-year" | "valentines" | "st-patricks" | "easter" | "cinco-de-mayo" | "independence-day" | "halloween" | "dia-de-los-muertos" | "thanksgiving";
+
+// First and last day shown, both included, "YYYY-MM-DD".
+export interface SeasonalWindow {
+  start: string;
+  end: string;
+}
+
+export interface SeasonalTheme {
+  id: SeasonalThemeId;
+  label: string;
+  // The window that STARTS in this year (it may end in the next one), or
+  // null for a year it can't tell (a lunar date table that ran out). A
+  // function, so moving holidays are calculated each year.
+  windowFor: (year: number) => SeasonalWindow | null;
+}
+
+// Remote Config seasonal_enabled + seasonal_theme.
+export interface SeasonalRemoteConfig {
+  enabled: boolean;
+  theme: string;
 }

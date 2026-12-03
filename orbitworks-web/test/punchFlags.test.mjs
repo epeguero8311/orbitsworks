@@ -2,10 +2,11 @@
 // lib/syncedLate.ts (Approve Hours tags for late / flagged punches).
 // Plain Node, no emulator. Node 24+ loads the .ts files directly.
 // Run via: node --test test/punchFlags.test.mjs
+import "./helpers/aliasHooks.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { punchProblems, replacedPunches, replacedSourceText } from "../lib/punchFlags.ts";
-import { syncedLatePunches } from "../lib/syncedLate.ts";
+const { punchProblems, replacedPunches, replacedSourceText } = await import("../lib/punchFlags.ts");
+const { syncedLatePunches } = await import("../lib/syncedLate.ts");
 
 const ts = (m) => ({ toMillis: () => m });
 

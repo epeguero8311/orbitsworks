@@ -2,7 +2,8 @@
 // joinCompany and getJoinInfo (public, unauthenticated): per-IP / per-token
 // limits and App Check before prod.
 import { kioskRecordsQuery, withoutKiosks } from "./lib/kioskCounts";
-import { onCall, HttpsError } from "firebase-functions/v2/https";
+import { HttpsError } from "firebase-functions/v2/https";
+import { onCall } from "./lib/callable";
 import { db } from "./shared";
 import { CONSENT_VERSIONS } from "./consentVersions";
 import { getInviteInfoSchema } from "./employeeInviteValidators";

@@ -17,6 +17,7 @@ import { useAuth } from "@/lib/AuthContext";
 import { PRICE_TIERS, getTierByKey } from "@/lib/stripe/tiers";
 import { usePaymentMethod } from "@/lib/hooks/usePaymentMethod";
 import { ToastVariant } from "@/components/Toast";
+import { BulkPartialError, realFailures } from "@/lib/bulkResult";
 
 const FREE_CAP = 8;
 
@@ -398,7 +399,11 @@ export function useBillingPage() {
 
     try {
       const deactivateEmployeesBulk = httpsCallable(functions, "deactivateEmployeesBulk");
-      await deactivateEmployeesBulk({ employeeIds: selectedIds });
+      const res = await deactivateEmployeesBulk({ employeeIds: selectedIds });
+      // Audit 12/02: a row that failed stops the plan change (the count
+      // the plan checks would still be too high).
+      const failed = realFailures(res.data);
+      if (failed.length > 0) throw new BulkPartialError(failed);
 
       const { action, tierKey } = pendingDowngrade;
       setPendingDowngrade(null);
@@ -427,7 +432,9 @@ export function useBillingPage() {
 
     try {
       const deleteEmployeesBulk = httpsCallable(functions, "deleteEmployeesBulk");
-      await deleteEmployeesBulk({ employeeIds: selectedIds });
+      const res = await deleteEmployeesBulk({ employeeIds: selectedIds });
+      const failed = realFailures(res.data);
+      if (failed.length > 0) throw new BulkPartialError(failed);
 
       const { tierKey } = pendingDeletion;
       setPendingDeletion(null);

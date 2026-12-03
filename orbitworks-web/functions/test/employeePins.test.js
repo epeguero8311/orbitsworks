@@ -158,3 +158,47 @@ test("deleteEmployee removes the employeePins doc and the reservation", async ()
   assert.equal((await pinDoc(c).get()).exists, false);
   assert.equal((await db.doc(`companies/${c}/pins/4821`).get()).exists, false);
 });
+
+// ---- Audit 12/02: the mobile PIN functions follow the caller's sites ----
+test("PIN table + verifyPin: a site-limited admin gets only their sites; role re-checked on users/{uid}", async () => {
+  const c = "pin-sites";
+  await db.doc(`companies/${c}`).set({ name: "Co", planTier: "pro_tier1" });
+  for (const s of ["siteA", "siteB"]) await db.doc(`companies/${c}/jobSites/${s}`).set({ name: s, active: true });
+  const people = [["empA", ["siteA"], "1111"], ["empB", ["siteB"], "2222"], ["empAB", ["siteB", "siteA"], "4444"], ["empNone", [], "3333"]];
+  for (const [id, sites, pin] of people) {
+    await empDoc(c, id).set({ name: id, active: true, assignedSiteIds: sites });
+    await pinDoc(c, id).set({ pin, updatedAt: admin.firestore.Timestamp.now() });
+  }
+  const restricted = { uid: "ra-" + c, token: { role: "admin", companyId: c } };
+  await db.doc(`users/${restricted.uid}`).set({ role: "admin", companyId: c, adminAccess: { level: "admin", sites: ["siteA"], permissions: {} } });
+
+  const table = await call("getPinSyncTable", {}, restricted);
+  assert.deepEqual(table.employees.map((e) => e.id).sort(), ["empA", "empAB"]);
+  assert.deepEqual(table.sites.map((s) => s.id), ["siteA"]);
+  assert.equal((await call("verifyPin", { pin: "1111" }, restricted)).matched, true);
+  assert.equal((await call("verifyPin", { pin: "2222" }, restricted)).matched, false);
+  assert.equal((await call("verifyPin", { pin: "3333" }, restricted)).matched, false);
+
+  // "No site" access = the employees with no assigned site.
+  await db.doc(`users/${restricted.uid}`).set({ role: "admin", companyId: c, adminAccess: { level: "admin", sites: ["unassigned"], permissions: {} } });
+  const noSite = await call("getPinSyncTable", {}, restricted);
+  assert.deepEqual(noSite.employees.map((e) => e.id), ["empNone"]);
+
+  // Supervisor + full admin: everyone, as before.
+  const sup = supervisorAuth(c);
+  await db.doc(`users/${sup.uid}`).set({ role: "supervisor", companyId: c });
+  assert.equal((await call("getPinSyncTable", {}, sup)).employees.length, 4);
+  const full = adminAuth(c);
+  await db.doc(`users/${full.uid}`).set({ role: "admin", companyId: c, adminAccess: { level: "full", sites: "all", permissions: {} } });
+  assert.equal((await call("getPinSyncTable", {}, full)).employees.length, 4);
+  assert.equal((await call("verifyPin", { pin: "2222" }, full)).matched, true);
+
+  // Demoted (claim still "admin", doc says employee) or another company: refused.
+  const demoted = { uid: "dm-" + c, token: { role: "admin", companyId: c } };
+  await db.doc(`users/${demoted.uid}`).set({ role: "employee", companyId: c });
+  await assert.rejects(call("getPinSyncTable", {}, demoted), (e) => e.code === "permission-denied");
+  await assert.rejects(call("verifyPin", { pin: "1111" }, demoted), (e) => e.code === "permission-denied");
+  const moved = { uid: "mv-" + c, token: { role: "admin", companyId: c } };
+  await db.doc(`users/${moved.uid}`).set({ role: "admin", companyId: "other-co" });
+  await assert.rejects(call("getPinSyncTable", {}, moved), (e) => e.code === "permission-denied");
+});
