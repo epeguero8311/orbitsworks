@@ -51,6 +51,26 @@ service cloud.firestore {
       return !isRestrictedAdmin() || request.auth.token.get('sup', false) == true;
     }
 
+    // Hotfix 12/03 (site access, 3A): the claims carry no site list, so an
+    // Admin limited to some sites is checked against their own
+    // users/{uid}.adminAccess.sites (one extra read, only for them). Every
+    // other admin/owner passes without the lookup. Used by the Schedule
+    // (shifts read + write, 1B/2B) and Job Sites (edit/delete, 6A).
+    function siteInList(siteId, sites) {
+      return sites == 'all' || (sites is list && siteId in sites);
+    }
+    function adminSiteOk(siteId) {
+      return !isRestrictedAdmin() ||
+        siteInList(siteId, get(/databases/$(database)/documents/users/$(request.auth.uid)).data
+          .get('adminAccess', {}).get('sites', []));
+    }
+
+    // Hotfix 12/03 (5A, 8A): an admin who is also a supervisor (claim sup)
+    // keeps what the supervisor app needs, whatever their admin permissions.
+    function isAdminSupervisor() {
+      return request.auth.token.role == 'admin' && request.auth.token.get('sup', false) == true;
+    }
+
     // Overtime (Task 1): type checks for the top-level company fields
     // added next to weeklyOvertimeThreshold / overtimeMultiplier. Only
     // checked when a write actually touches the field, so a company that
@@ -369,13 +389,15 @@ service cloud.firestore {
         (
           (resource.data.get('locked', false) == false &&
             (
-              (isAdminOrOwner() &&
+              // Hotfix 12/03 (8A): rename / lock from the website = Settings.
+              (isAdminOrOwner() && hasPerm('set') &&
                diff.hasOnly(['name', 'updatedAt', 'updatedByUid', 'locked', 'lockedByUid', 'lockedAt'])) ||
-              ((request.auth.token.role == 'supervisor' && isActiveEmployee(companyId)) &&
+              // Supervisor app rename (an admin who is also a supervisor too).
+              (((request.auth.token.role == 'supervisor' && isActiveEmployee(companyId)) || isAdminSupervisor()) &&
                diff.hasOnly(['name', 'updatedAt', 'updatedByUid']))
             )) ||
           (resource.data.get('locked', false) == true &&
-            isAdminOrOwner() &&
+            isAdminOrOwner() && hasPerm('set') &&
             diff.hasOnly(['locked', 'lockedByUid', 'lockedAt']))
         );
     }
@@ -658,11 +680,14 @@ service cloud.firestore {
           isAdminOrOwner() &&
           request.auth.token.companyId == companyId &&
           hasPerm('set') &&
+          // Hotfix 12/03 (6A): a site-limited admin edits only their sites.
+          adminSiteOk(siteId) &&
           !request.resource.data.diff(resource.data).affectedKeys().hasAny(['createdByUid']);
         allow delete: if request.auth != null &&
           isAdminOrOwner() &&
           request.auth.token.companyId == companyId &&
-          hasPerm('set');
+          hasPerm('set') &&
+          adminSiteOk(siteId);
       }
 
       match /jobs/{jobId} {
@@ -688,15 +713,22 @@ service cloud.firestore {
       // admins without Scheduling (decision 2: read-only view). Supervisors
       // and employees can't (no app schedule in V1). Only Scheduling
       // (hasPerm('sch')) may write; a legacy admin doesn't have it (decision 5).
+      // Hotfix 12/03 (1B/2B, replaces decision 6): an admin limited to some
+      // sites reads and writes only shifts AT their sites (adminSiteOk); the
+      // website queries them with siteId in [their sites]. Their row hours
+      // still count every site through the getScheduleBusy callable (times
+      // only, no site / job).
       match /shifts/{shiftId} {
         allow read: if request.auth != null &&
           isAdminOrOwner() &&
-          request.auth.token.companyId == companyId;
+          request.auth.token.companyId == companyId &&
+          adminSiteOk(resource.data.siteId);
         allow create: if request.auth != null &&
           isAdminOrOwner() &&
           request.auth.token.companyId == companyId &&
           hasPerm('sch') &&
           validShift(companyId) &&
+          adminSiteOk(request.resource.data.siteId) &&
           !('deletedAt' in request.resource.data) &&
           !('deletedBy' in request.resource.data) &&
           !('deletedByName' in request.resource.data) &&
@@ -709,6 +741,8 @@ service cloud.firestore {
           resource.data.companyId == companyId &&
           shiftNotDeleted(resource.data) &&
           validShift(companyId) &&
+          adminSiteOk(resource.data.siteId) &&
+          adminSiteOk(request.resource.data.siteId) &&
           request.resource.data.createdBy == resource.data.createdBy &&
           request.resource.data.createdAt == resource.data.createdAt &&
           (softDeleteShift() ||
@@ -862,7 +896,9 @@ service cloud.firestore {
           (
             // Task 4: a restricted admin writes through the server unless
             // they're also a supervisor (supervisor app, G1 sub A).
-            (isAdminOrOwner() && canReadAllShifts()) ||
+            // Hotfix 12/03 (5A): and only with Approve hours, unless they're
+            // also a supervisor (the supervisor app punches as them).
+            (isAdminOrOwner() && canReadAllShifts() && (hasPerm('ah') || isAdminSupervisor())) ||
             (request.auth.token.role == 'supervisor' &&
              isActiveEmployee(companyId))
           ) &&
@@ -967,6 +1003,8 @@ service cloud.firestore {
         allow delete: if request.auth != null &&
           isAdminOrOwner() &&
           !isRestrictedAdmin() &&
+          // Hotfix 12/03 (5A): deleting a punch = Approve hours.
+          hasPerm('ah') &&
           request.auth.token.companyId == companyId;
       }
 

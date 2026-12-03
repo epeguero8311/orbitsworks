@@ -52,6 +52,12 @@ test.beforeEach(async () => {
     await set(["companies", A, "jobs", "laborer"], { name: "Laborer", hourlyRate: 15, active: true });
     await set(["companies", A, "jobSites", "siteA"], { name: "Site A", active: true });
     await set(["users", "uidTarget"], { role: "admin", companyId: A });
+    // Hotfix 12/03: the restricted admin's site list (onJobSiteCreated adds
+    // a site they create - s2 / r3 below - to it).
+    await set(["users", "uidR"], { role: "admin", companyId: A, adminAccess: { level: "admin", sites: ["siteA", "s2", "r3"], permissions: {} } });
+    await set(["companies", A, "jobSites", "siteC"], { name: "Site C", active: true });
+    await set(["companies", A, "devices", "d1"], { name: "Gate", platform: "ios", locked: false });
+    await set(["companies", A, "devices", "dLocked"], { name: "Back", platform: "ios", locked: true, lockedByUid: "uidOwner" });
   });
 });
 
@@ -268,4 +274,50 @@ test("G1 employee app: own events/notes only, unchanged", async () => {
   await assertFails(getDocs(collection(db, "companies", A, "clockEvents")));
   await assertFails(getDocs(collection(db, "companies", A, "timesheetApprovals")));
   await assertFails(setDoc(ref(db, "clockEvents", "e2"), appClockIn("e2", "uidEmp", "selfEmp")));
+});
+
+// ---- Hotfix 12/03 (site access) ----
+
+test("hotfix 6A: a site-limited admin with Settings edits / deletes only their own sites", async () => {
+  const db = restricted(["set"]);
+  await assertSucceeds(updateDoc(ref(db, "jobSites", "siteA"), { name: "Site A2" }));
+  await assertFails(updateDoc(ref(db, "jobSites", "siteC"), { name: "Mine now" }));
+  await assertFails(updateDoc(ref(db, "jobSites", "siteC"), { active: false }));
+  await assertFails(deleteDoc(ref(db, "jobSites", "siteC")));
+  await assertSucceeds(deleteDoc(ref(db, "jobSites", "siteA")));
+  // Every-site admins with Settings, Full, owner, legacy: any site.
+  for (const d of [allSitesAdmin(["set"]), fullAdmin(), owner(), legacyAdmin()]) {
+    await assertSucceeds(updateDoc(ref(d, "jobSites", "siteC"), { name: "Site C" }));
+  }
+});
+
+test("hotfix 5A: punches written straight to Firestore need Approve hours (or the admin is also a supervisor)", async () => {
+  await assertFails(setDoc(ref(allSitesAdmin(["em", "set"]), "clockEvents", "p1"), appClockIn("p1", "uidAll"), { merge: true }));
+  await assertFails(deleteDoc(ref(allSitesAdmin(["em", "set"]), "clockEvents", "inA")));
+  await assertSucceeds(setDoc(ref(allSitesAdmin(["ah"]), "clockEvents", "p2"), appClockIn("p2", "uidAll"), { merge: true }));
+  await assertSucceeds(deleteDoc(ref(allSitesAdmin(["ah"]), "clockEvents", "inA")));
+  // Admin + supervisor without Approve hours: the supervisor app still punches.
+  const supAdmin = ctxFor("uidAll", { role: "admin", lvl: "admin", allSites: true, perms: [], sup: true, employeeId: "sup-emp" }).firestore();
+  await assertSucceeds(setDoc(ref(supAdmin, "clockEvents", "p3"), appClockIn("p3", "uidAll"), { merge: true }));
+  await assertFails(deleteDoc(ref(supAdmin, "clockEvents", "inC")));
+  // Owner, Full, legacy unchanged.
+  for (const [d, uid] of [[owner(), "uidOwner"], [fullAdmin(), "uidFull"], [legacyAdmin(), "uidLegacy"]]) {
+    await assertSucceeds(setDoc(ref(d, "clockEvents", "o-" + uid), appClockIn("o-" + uid, uid), { merge: true }));
+  }
+  await assertSucceeds(deleteDoc(ref(legacyAdmin(), "clockEvents", "inC")));
+});
+
+test("hotfix 8A: device rename / lock from the website needs Settings; supervisor app rename unchanged", async () => {
+  await assertFails(updateDoc(ref(allSitesAdmin(["em"]), "devices", "d1"), { name: "Nope" }));
+  await assertFails(updateDoc(ref(restricted(["ah"]), "devices", "d1"), { locked: true, lockedByUid: "uidR" }));
+  await assertFails(updateDoc(ref(allSitesAdmin(["em"]), "devices", "dLocked"), { locked: false }));
+  await assertSucceeds(updateDoc(ref(allSitesAdmin(["set"]), "devices", "d1"), { name: "Front", updatedByUid: "uidAll" }));
+  await assertSucceeds(updateDoc(ref(restricted(["set"]), "devices", "d1"), { locked: true, lockedByUid: "uidR" }));
+  await assertSucceeds(updateDoc(ref(owner(), "devices", "dLocked"), { locked: false }));
+  await assertSucceeds(updateDoc(ref(legacyAdmin(), "devices", "d1"), { locked: false })); // legacy = Settings
+  await assertSucceeds(updateDoc(ref(legacyAdmin(), "devices", "d1"), { name: "Legacy" }));
+  await assertSucceeds(updateDoc(ref(supervisor(), "devices", "d1"), { name: "Sup" }));
+  const supAdmin = ctxFor("uidAll", { role: "admin", lvl: "admin", allSites: true, perms: [], sup: true, employeeId: "sup-emp" }).firestore();
+  await assertSucceeds(updateDoc(ref(supAdmin, "devices", "d1"), { name: "SupAdmin" }));
+  await assertFails(updateDoc(ref(supAdmin, "devices", "d1"), { locked: true, lockedByUid: "uidAll" }));
 });

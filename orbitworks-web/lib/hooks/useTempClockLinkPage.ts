@@ -1,11 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useMemo } from "react";
 import { doc, onSnapshot } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import { db, functions } from "@/lib/firebase";
 import { useAuth } from "@/lib/AuthContext";
 import { useSites } from "@/lib/hooks/useSites";
+import { useAdminAccess } from "@/lib/hooks/useAdminAccess";
 import { isProPlan } from "@/lib/stripe/tiers";
 import type { ActiveTempLink, TempLinkDuration, TempLinkHistoryEntry, TempLinkHistoryPage } from "@/lib/types";
 import { toastIfPermissionDenied } from "@/lib/permissionErrors";
@@ -18,7 +19,12 @@ export type { ActiveTempLink, TempLinkDuration, TempLinkHistoryEntry };
 // lives in generateTempClockLink itself.
 export function useTempClockLinkPage() {
   const { userData } = useAuth();
-  const { sites } = useSites();
+  const { sites: allSites } = useSites();
+  // Hotfix 12/03 (7B): a site-limited admin picks only their sites (the
+  // server refuses the others - requireSite).
+  const { canSite } = useAdminAccess();
+  const sites = useMemo(() => allSites.filter((s) => canSite(s.id)), [allSites, canSite]);
+  const noSiteOk = canSite(null);
   const [planTier, setPlanTier] = useState<string | null>(null);
   const [planLoading, setPlanLoading] = useState(true);
   const [activeLinks, setActiveLinks] = useState<ActiveTempLink[]>([]);
@@ -144,6 +150,7 @@ export function useTempClockLinkPage() {
     planLoading,
     isPro,
     sites,
+    noSiteOk,
     siteId: effectiveSiteId,
     setSiteId,
     durationMinutes,

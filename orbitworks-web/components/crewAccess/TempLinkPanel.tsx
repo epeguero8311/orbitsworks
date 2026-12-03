@@ -79,7 +79,7 @@ export default function TempLinkPanel() {
               onChange={(e) => t.setSiteId(e.target.value)}
               className="rounded-md border border-gray-200 px-3 py-2 text-sm text-gray-950 outline-none focus:border-accent focus:ring-1 focus:ring-accent"
             >
-              <option value="none">No site</option>
+              {t.noSiteOk && <option value="none">No site</option>}
               {t.sites.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.name}

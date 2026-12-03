@@ -31,6 +31,9 @@ type Props = {
   onAssignSite: (siteId: string) => Promise<void>;
   // Tips (Task 3): field shown only while the company's Tips toggle is ON.
   tipsEnabled: boolean;
+  // Hotfix 12/03 (7B): Approve / Set to Pending need Approve hours; tips need Edit pay.
+  canApprove: boolean;
+  canTip: boolean;
   onSaveTip: (amountCents: number) => Promise<void>;
   onClose: () => void;
 };
@@ -60,6 +63,8 @@ function SessionReviewBody({
   onSetStatus,
   onAssignSite,
   tipsEnabled,
+  canApprove,
+  canTip,
   onSaveTip,
   onClose,
 }: Props) {
@@ -306,7 +311,8 @@ function SessionReviewBody({
                 tipCents={row.tipCents}
                 lastEditedByName={row.tipUpdatedByName}
                 onSave={onSaveTip}
-                locked={status === "approved"}
+                locked={status === "approved" || !canTip}
+                lockedTitle={!canTip ? "Needs the Edit pay rates & wages permission" : undefined}
               />
             </div>
           )}
@@ -325,7 +331,7 @@ function SessionReviewBody({
       {/* Footer */}
       <div className="mt-6 flex flex-wrap items-center justify-end gap-2 border-t border-gray-200 pt-4">
         {statusError && <p className="mr-auto text-xs text-red-600">{statusError}</p>}
-        {status === "approved" ? (
+        {!canApprove ? null : status === "approved" ? (
           <button
             type="button"
             disabled={statusSubmitting}

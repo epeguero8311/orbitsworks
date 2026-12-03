@@ -10,6 +10,7 @@ import { useSites } from "@/lib/hooks/useSites";
 import { worstSeverity } from "@/lib/sessionWarnings";
 import ClockEventDetailModal from "@/components/dashboard/ClockEventDetailModal";
 import ConfirmDeleteSessionModal from "@/components/dashboard/timesheetApprovals/ConfirmDeleteSessionModal";
+import { useAdminAccess } from "@/lib/hooks/useAdminAccess";
 import SessionReviewModal from "@/components/dashboard/timesheetApprovals/sessionReview/SessionReviewModal";
 import { sessionStartMs } from "@/lib/sessionReview";
 import {
@@ -113,6 +114,13 @@ export function ApprovalsTable({
   };
 }) {
   const { sites } = useSites();
+  // Hotfix 12/03 (7B): without Approve hours the table is read-only (the
+  // callables refuse anyway): no selecting, status, job, edit, delete or Add
+  // Timestamp. Columns = Settings (Task 2 D8); tips = Edit pay (D7).
+  const { can } = useAdminAccess();
+  const canApprove = can("approveHours");
+  const canColumns = can("settings");
+  const canTip = can("editPay");
   const [editingRow, setEditingRow] = useState<ApprovalRow | null>(null);
   const [deletingRow, setDeletingRow] = useState<ApprovalRow | null>(null);
   // Session review: tracked by key, so the modal always shows the live row
@@ -390,8 +398,8 @@ export function ApprovalsTable({
               value={effectiveJobId(row)}
               onChange={(e) => handleJobChange(row, e.target.value)}
               // Approved = locked (Nov 29): set to Pending to change the job.
-              disabled={(optimisticStatus.get(row.key) ?? row.status) === "approved"}
-              title={(optimisticStatus.get(row.key) ?? row.status) === "approved" ? APPROVED_LOCKED_TITLE : undefined}
+              disabled={!canApprove || (optimisticStatus.get(row.key) ?? row.status) === "approved"}
+              title={!canApprove ? "Needs the Approve hours permission" : (optimisticStatus.get(row.key) ?? row.status) === "approved" ? APPROVED_LOCKED_TITLE : undefined}
               className="w-full max-w-[160px] rounded-md border border-gray-200 px-2 py-1.5 text-xs text-gray-950 outline-none focus:border-accent focus:ring-1 focus:ring-accent disabled:cursor-not-allowed disabled:bg-gray-50 disabled:text-gray-500"
             >
               <option value="">{defaultJobLabel(row)}</option>
@@ -431,6 +439,8 @@ export function ApprovalsTable({
               <select
                 value={displayStatus}
                 onChange={(e) => handleStatusChange(row, e.target.value as "pending" | "approved")}
+                disabled={!canApprove}
+                title={!canApprove ? "Needs the Approve hours permission" : undefined}
                 className={`min-w-[88px] shrink-0 rounded-full border-0 px-2.5 py-1 text-xs font-medium outline-none ${
                   displayStatus === "approved"
                     ? "bg-green-50 text-green-700"
@@ -444,7 +454,8 @@ export function ApprovalsTable({
                 <button
                   type="button"
                   onClick={() => displayStatus !== "approved" && setEditingRow(row)}
-                  disabled={displayStatus === "approved"}
+                  // Read-only without Approve hours: the modal still opens to view.
+                  disabled={canApprove && displayStatus === "approved"}
                   className="rounded-md p-1 text-gray-600 hover:bg-gray-100 disabled:cursor-not-allowed disabled:text-gray-300 disabled:hover:bg-transparent"
                   aria-label={displayStatus === "approved" ? "Set to Pending to edit" : "Edit timestamp"}
                   title={displayStatus === "approved" ? "Set to Pending to edit" : undefined}
@@ -455,8 +466,8 @@ export function ApprovalsTable({
                   type="button"
                   onClick={() => setDeletingRow(row)}
                   // Approved = locked (Nov 29): set to Pending to delete it.
-                  disabled={displayStatus === "approved"}
-                  title={displayStatus === "approved" ? APPROVED_LOCKED_TITLE : undefined}
+                  disabled={!canApprove || displayStatus === "approved"}
+                  title={!canApprove ? "Needs the Approve hours permission" : displayStatus === "approved" ? APPROVED_LOCKED_TITLE : undefined}
                   className="rounded-md p-1 text-gray-600 hover:bg-red-50 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-gray-600"
                   aria-label="Delete session"
                 >
@@ -502,6 +513,7 @@ export function ApprovalsTable({
             type="checkbox"
             checked={selectedKeys.has(row.key)}
             onChange={() => toggleRowSelected(row.key)}
+            disabled={!canApprove}
             aria-label={`Select ${row.employeeName}`}
             className="h-4 w-4 rounded border-gray-300"
           />
@@ -564,6 +576,7 @@ export function ApprovalsTable({
             </button>
           </>
         )}
+        {canColumns && (
         <button
           type="button"
           onClick={onOpenColumns}
@@ -572,6 +585,8 @@ export function ApprovalsTable({
           <Settings2 className="h-3.5 w-3.5" />
           Columns
         </button>
+        )}
+        {canApprove && (
         <button
           type="button"
           onClick={onAddTimestamp}
@@ -580,6 +595,7 @@ export function ApprovalsTable({
           <Plus className="h-3.5 w-3.5" />
           Add Timestamp
         </button>
+        )}
       </div>
       {filter?.open && filter.panel}
       {selectedKeys.size > 0 && (
@@ -634,6 +650,7 @@ export function ApprovalsTable({
                     type="checkbox"
                     checked={allSelected}
                     onChange={toggleSelectAll}
+                    disabled={!canApprove}
                     aria-label="Select all"
                     className="h-4 w-4 rounded border-gray-300"
                   />
@@ -674,6 +691,8 @@ export function ApprovalsTable({
           onSetStatus={(status) => handleStatusChange(reviewRow, status)}
           onAssignSite={(siteId) => onAssignSite(reviewRow.key, reviewRow.sessionEventIds, siteId)}
           tipsEnabled={tipsEnabled}
+          canApprove={canApprove}
+          canTip={canTip}
           onSaveTip={(amountCents) => onSetTip(reviewRow.eventId, amountCents)}
           onClose={() => setReviewKey(null)}
         />

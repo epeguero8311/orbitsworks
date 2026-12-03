@@ -32,6 +32,7 @@ import { PermissionToastHost } from "@/components/PermissionToastHost";
 import { TermsReacceptModal } from "@/components/dashboard/TermsReacceptModal";
 import { TERMS_VERSION } from "@/components/legal/TermsContent";
 import { useAdminAccess } from "@/lib/hooks/useAdminAccess";
+import type { PermissionKey } from "@/lib/adminAccess";
 import { useSeasonalTheme } from "@/lib/hooks/useSeasonalTheme";
 import { SeasonalDecoration } from "@/components/seasonal/SeasonalDecoration";
 import { SeasonalPreviewTag } from "@/components/seasonal/SeasonalPreviewTag";
@@ -47,12 +48,22 @@ const NAV_ITEMS = [
   { href: "/dashboard/schedule", label: "Schedule", icon: CalendarDays },
   { href: "/dashboard/reports", label: "Reports", icon: FileText },
   { href: "/dashboard/analytics", label: "Analytics", icon: BarChart3, pro: true, perm: "analytics" as const },
-  { href: "/dashboard/crew-access", label: "Crew Access", icon: KeyRound, pro: true },
+  // Hotfix 12/03 (7B): Crew Access = temp links (Approve hours) or QR codes
+  // (Create / edit employees); hidden + direct URL blocked with neither.
+  { href: "/dashboard/crew-access", label: "Crew Access", icon: KeyRound, pro: true, anyPerm: ["approveHours", "employees"] as const },
   // Billing is filtered out below for non-owners - only the owner has
   // Stripe access.
   { href: "/dashboard/billing", label: "Billing", icon: CreditCard, perm: "billing" as const },
   { href: "/dashboard/settings", label: "Settings", icon: SettingsIcon, perm: "settings" as const },
 ];
+
+type NavItem = (typeof NAV_ITEMS)[number];
+// A menu item's permission gate: one permission (perm) or any of several (anyPerm).
+function navAllowed(item: NavItem, can: (key: PermissionKey) => boolean): boolean {
+  if ("perm" in item && item.perm && !can(item.perm)) return false;
+  if ("anyPerm" in item && item.anyPerm && !item.anyPerm.some((k) => can(k))) return false;
+  return true;
+}
 
 export default function DashboardLayout({ children }: { children: ReactNode }) {
   const { currentUser, userData, loading } = useAuth();
@@ -99,9 +110,7 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
       router.push("/403");
       return;
     }
-    const blocked = NAV_ITEMS.find(
-      (item) => "perm" in item && item.perm && pathname.startsWith(item.href) && !adminAccess.can(item.perm)
-    );
+    const blocked = NAV_ITEMS.find((item) => item.href !== "/dashboard" && pathname.startsWith(item.href) && !navAllowed(item, adminAccess.can));
     if (!loading && userData && blocked) router.push("/dashboard");
   }, [loading, currentUser, userData, pathname, router, adminAccess]);
 
@@ -198,7 +207,7 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
         </div>
 
         <nav className={`flex-1 space-y-1 py-5 ${sidebarCollapsed ? "lg:px-2" : "px-4"}`}>
-          {NAV_ITEMS.filter((item) => !adminAccess.noAccess && (!("perm" in item) || !item.perm || adminAccess.can(item.perm))).map((item) => {
+          {NAV_ITEMS.filter((item) => !adminAccess.noAccess && navAllowed(item, adminAccess.can)).map((item) => {
             const isActive =
               item.href === "/dashboard"
                 ? pathname === "/dashboard"

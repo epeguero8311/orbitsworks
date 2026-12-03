@@ -1,8 +1,9 @@
 // Scheduling V1 Step 1 - firestore.rules for companies/{c}/shifts.
 // Run (from functions/): firebase emulators:exec --only firestore "node --test test/shiftsRules.test.js"
 //
-// Covers: every admin/owner of the company reads (incl. site-limited and
-// no-Scheduling admins - decisions 2 + 6); only Scheduling writes (owner,
+// Covers: every admin/owner of the company reads (no-Scheduling admins -
+// decision 2; site-limited admins only their sites' shifts - hotfix 12/03,
+// replaces decision 6); only Scheduling writes (site-limited: their sites) (owner,
 // Full, admin with 'sch'); legacy admin can't write (decision 5); other
 // companies, supervisors and employees get nothing; shape + audit checks.
 const test = require("node:test");
@@ -10,7 +11,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { initializeTestEnvironment, assertFails, assertSucceeds } = require("@firebase/rules-unit-testing");
-const { setDoc, doc, updateDoc, getDoc, deleteDoc, collection, getDocs, serverTimestamp, Timestamp } = require("firebase/firestore");
+const { setDoc, doc, updateDoc, getDoc, deleteDoc, collection, getDocs, query, where, serverTimestamp, Timestamp, writeBatch } = require("firebase/firestore");
 
 const A = "companyA";
 const B = "companyB";
@@ -38,6 +39,12 @@ test.beforeEach(async () => {
     await setDoc(doc(db, "companies", A), { name: "Company A" });
     await setDoc(doc(db, "companies", A, "shifts", "s1"), seeded);
     await setDoc(doc(db, "companies", B, "shifts", "b1"), { ...seeded, companyId: B });
+    // Hotfix 12/03: site-limited admins' site lists (users/{uid}.adminAccess).
+    await setDoc(doc(db, "companies", A, "shifts", "c1"), { ...seeded, siteId: "siteC" });
+    const limited = (sites, perms) => ({ role: "admin", companyId: A, adminAccess: { level: "admin", sites, permissions: perms } });
+    await setDoc(doc(db, "users", "uidSch"), limited(["siteA"], { scheduling: true }));
+    await setDoc(doc(db, "users", "uidNo"), limited(["siteA"], { approveHours: true }));
+    await setDoc(doc(db, "users", "uidStale"), limited("all", { scheduling: true }));
   });
 });
 
@@ -51,6 +58,7 @@ const supervisor = () => ctxFor("uidSup", { role: "supervisor", employeeId: "sup
 const employee = () => ctxFor("uidEmp", { role: "employee", employeeId: "emp1" });
 const otherCompanyOwner = () => ctxFor("uidB", { role: "owner" }, B);
 
+const softDel = (uid, extra = {}) => ({ deletedAt: serverTimestamp(), deletedBy: uid, deletedByName: "Sam", updatedBy: uid, updatedAt: serverTimestamp(), ...extra });
 const ref = (db, id, c = A) => doc(db, "companies", c, "shifts", id);
 const newShift = (uid, extra = {}) => ({
   companyId: A, employeeId: "emp1", siteId: "siteA", jobId: "cook", day: "2026-12-01", start: 1320, end: 1800, breakMin: 0,
@@ -58,10 +66,50 @@ const newShift = (uid, extra = {}) => ({
 });
 
 test("read: owner, Full, scheduler, admin without Scheduling, legacy admin", async () => {
-  for (const db of [owner(), full(), scheduler(), noSch(), legacy()]) {
+  for (const db of [owner(), full(), legacy()]) {
     await assertSucceeds(getDoc(ref(db, "s1")));
     await assertSucceeds(getDocs(collection(db, "companies", A, "shifts")));
   }
+  // Site-limited (hotfix 12/03, 1B): their sites only, queried by site.
+  for (const db of [scheduler(), noSch()]) {
+    await assertSucceeds(getDoc(ref(db, "s1")));
+    await assertSucceeds(getDocs(query(collection(db, "companies", A, "shifts"), where("siteId", "in", ["siteA"]), where("day", ">=", "2026-11-30"))));
+  }
+});
+
+test("hotfix 12/03 (1B): a site-limited admin can't read another site's shifts", async () => {
+  for (const db of [scheduler(), noSch()]) {
+    await assertFails(getDoc(ref(db, "c1")));
+    await assertFails(getDocs(collection(db, "companies", A, "shifts")));
+    await assertFails(getDocs(query(collection(db, "companies", A, "shifts"), where("day", ">=", "2026-11-30"))));
+    await assertFails(getDocs(query(collection(db, "companies", A, "shifts"), where("siteId", "in", ["siteA", "siteC"]))));
+    await assertSucceeds(getDocs(query(collection(db, "companies", A, "shifts"), where("employeeId", "==", "emp1"), where("siteId", "in", ["siteA"]), where("day", ">=", "2026-11-01"))));
+  }
+  // A token that still says "limited" while the doc says All sites (stale claims): allowed by the doc.
+  const stale = ctxFor("uidStale", { role: "admin", lvl: "admin", allSites: false, perms: ["sch"] });
+  await assertSucceeds(getDoc(ref(stale, "c1")));
+  // No user doc at all = nothing.
+  const ghost = ctxFor("uidGhost", { role: "admin", lvl: "admin", allSites: false, perms: ["sch"] });
+  await assertFails(getDoc(ref(ghost, "s1")));
+});
+
+test("hotfix 12/03 (2B): a site-limited scheduler writes only at their sites", async () => {
+  const db = scheduler();
+  await assertSucceeds(setDoc(ref(db, "h1"), newShift("uidSch")));
+  await assertFails(setDoc(ref(db, "h2"), newShift("uidSch", { siteId: "siteC" })));
+  // Moving one of their shifts to another site, or editing another site's shift: no.
+  await assertFails(updateDoc(ref(db, "s1"), { siteId: "siteC", updatedBy: "uidSch", updatedAt: serverTimestamp() }));
+  await assertFails(updateDoc(ref(db, "c1"), { start: 600, updatedBy: "uidSch", updatedAt: serverTimestamp() }));
+  await assertFails(updateDoc(ref(db, "c1"), softDel("uidSch")));
+  await assertFails(updateDoc(ref(db, "c1"), { siteId: "siteA", updatedBy: "uidSch", updatedAt: serverTimestamp() }));
+  await assertSucceeds(updateDoc(ref(db, "s1"), softDel("uidSch")));
+  // Copy last week = one batch of many shifts (one site-list lookup for the lot).
+  const batch = writeBatch(db);
+  for (let i = 0; i < 60; i++) batch.set(ref(db, `copy${i}`), newShift("uidSch", { day: "2026-12-02", start: i, end: i + 60 }));
+  await assertSucceeds(batch.commit());
+  // Owner / Full: any site.
+  await assertSucceeds(setDoc(ref(owner(), "h3"), newShift("uidOwner", { siteId: "siteC" })));
+  await assertSucceeds(updateDoc(ref(full(), "c1"), { start: 600, updatedBy: "uidFull", updatedAt: serverTimestamp() }));
 });
 
 test("read: never supervisors, employees, or another company", async () => {
@@ -112,8 +160,6 @@ test("hard delete: never, not even Scheduling or the owner (soft delete only)", 
   await assertFails(deleteDoc(ref(scheduler(), "s1")));
   await assertFails(deleteDoc(ref(owner(), "s1")));
 });
-
-const softDel = (uid, extra = {}) => ({ deletedAt: serverTimestamp(), deletedBy: uid, deletedByName: "Sam", updatedBy: uid, updatedAt: serverTimestamp(), ...extra });
 
 test("soft delete: Scheduling only, stamped with the caller + request time", async () => {
   await assertFails(updateDoc(ref(noSch(), "s1"), softDel("uidNo")));

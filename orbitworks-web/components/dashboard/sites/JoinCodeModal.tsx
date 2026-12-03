@@ -3,6 +3,7 @@
 import { useState, FormEvent } from "react";
 import { AddressAutocomplete, type PickedAddress } from "@/components/dashboard/sites/AddressAutocomplete";
 import { AddressNotVerifiedError, type PickedLocation } from "@/lib/hooks/useSites";
+import { useAdminAccess } from "@/lib/hooks/useAdminAccess";
 import { jobSiteSchema, type JobSiteInput } from "@/lib/validators/site";
 import { joinCodeCreateSchema, joinCodeUpdateSchema, withActiveCap, type JoinCodeCreateInput } from "@/lib/validators/joinCode";
 import { companyLocalToIso, msToCompanyLocal } from "@/lib/joinCodes/time";
@@ -28,10 +29,17 @@ interface JoinCodeModalProps {
   onClose: () => void;
 }
 
-export function JoinCodeModal({ code, sites, subcontractors, activeCap, seatsLeft, addSite, updateSite, onSave, onClose }: JoinCodeModalProps) {
+export function JoinCodeModal({ code, sites: allSites, subcontractors, activeCap, seatsLeft, addSite, updateSite, onSave, onClose }: JoinCodeModalProps) {
+  // Hotfix 12/03 (4A/7B): a site-limited admin picks only their sites ("No
+  // job site" only with "Unassigned"); a new site or a site's geofence needs
+  // Settings (the same rules as the Jobs page). The API checks it too.
+  const { can, canSite } = useAdminAccess();
+  const sites = allSites.filter((s) => canSite(s.id));
+  const noSiteOk = canSite(null);
+  const canEditSites = can("settings");
   const [name, setName] = useState(code?.name ?? "");
-  // NO_SITE = "No job site" (the default for a new code).
-  const [siteId, setSiteId] = useState(code?.siteId ?? NO_SITE);
+  // NO_SITE = "No job site" (the default for a new code; else their first site).
+  const [siteId, setSiteId] = useState(code?.siteId ?? (noSiteOk ? NO_SITE : (sites.find((s) => s.active)?.id ?? NO_SITE)));
   const [newSiteName, setNewSiteName] = useState("");
   const [newSiteAddress, setNewSiteAddress] = useState("");
   const [newSiteLocation, setNewSiteLocation] = useState<PickedLocation | null>(null);
@@ -114,7 +122,7 @@ export function JoinCodeModal({ code, sites, subcontractors, activeCap, seatsLef
 
     setSaving(true);
     try {
-      if (siteId !== NEW_SITE && pickedSite) await saveSiteGeofence(pickedSite);
+      if (siteId !== NEW_SITE && pickedSite && canEditSites) await saveSiteGeofence(pickedSite);
       const finalSiteId = siteId === NEW_SITE ? await createSiteInline() : draft.siteId;
       await onSave({ ...draft, siteId: finalSiteId }, code?.token ?? null);
       onClose();
@@ -148,11 +156,11 @@ export function JoinCodeModal({ code, sites, subcontractors, activeCap, seatsLef
           <div>
             <label htmlFor="jcSite" className={labelClass}>Job site (optional)</label>
             <select id="jcSite" value={siteId} onChange={(e) => pickSite(e.target.value)} className={inputClass}>
-              <option value={NO_SITE}>No job site</option>
+              {noSiteOk && <option value={NO_SITE}>No job site</option>}
               {siteOptions.map((s) => (
                 <option key={s.id} value={s.id}>{s.name}{s.active ? "" : " (inactive)"}</option>
               ))}
-              <option value={NEW_SITE}>+ New job site</option>
+              {canEditSites && <option value={NEW_SITE}>+ New job site</option>}
             </select>
             {(siteId === NO_SITE || siteId === "") && (
               <p className="mt-1 text-xs text-gray-600">People who join get no assigned job site. You can assign one later on the Employees page.</p>
@@ -200,7 +208,7 @@ export function JoinCodeModal({ code, sites, subcontractors, activeCap, seatsLef
             )}
           </fieldset>
 
-          {siteId !== "" && siteId !== NO_SITE && (
+          {siteId !== "" && siteId !== NO_SITE && canEditSites && (
             <JoinCodeGeofence
               draft={geofence}
               onChange={setGeofence}

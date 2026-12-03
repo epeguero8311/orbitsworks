@@ -47,6 +47,12 @@ export function EmployeeModal({
 }) {
   const m = useEmployeeModal({ employee, jobs, subcontractors, companyName, companyId, onClose });
   const adminAccess = useAdminAccess();
+  // Hotfix 12/03 (7B): without Create / edit employees the modal is view
+  // only; the account type / admin toggles need Invite admins / supervisors
+  // (D19); the employee's own rate needs Edit pay (D22). Server + rules check too.
+  const canEmployees = adminAccess.can("employees");
+  const canInvites = adminAccess.can("invites");
+  const canEditPay = adminAccess.can("editPay");
 
   return (
     <div
@@ -70,6 +76,12 @@ export function EmployeeModal({
           </button>
         </div>
 
+        {!canEmployees && (
+          <p className="mb-4 rounded-md bg-gray-50 px-3 py-2 text-xs text-gray-600">
+            View only - you need the Create / edit employees permission to change this employee.
+          </p>
+        )}
+        <fieldset disabled={!canEmployees} className="m-0 min-w-0 border-0 p-0">
         <EmployeePhotoAndPin
           employeeName={employee.name}
           photoPreview={m.photoPreview}
@@ -115,7 +127,12 @@ export function EmployeeModal({
           onPromoteToSupervisorChange={m.setPromoteToSupervisor}
           promoteEmail={m.promoteEmail}
           onPromoteEmailChange={m.setPromoteEmail}
+          canEditPay={canEditPay}
           accountTypeSlot={
+            <fieldset disabled={!canInvites} className="m-0 min-w-0 border-0 p-0">
+            {!canInvites && (
+              <p className="mb-2 text-xs text-gray-600">Changing the account type needs the Invite admins / supervisors permission.</p>
+            )}
             <AccountTypeField
               appType={m.appType}
               onAppTypeChange={m.setAppType}
@@ -129,6 +146,7 @@ export function EmployeeModal({
               alreadyKiosk={employee.kiosk === true}
               loginEmail={m.promoteEmail}
             />
+            </fieldset>
           }
           dob={m.dob}
           onDobChange={m.setDob}
@@ -169,11 +187,13 @@ export function EmployeeModal({
           onConfirm={m.handleConfirmCompanyChange}
           onCancel={m.handleCancelCompanyChange}
         />
+        </fieldset>
 
         {m.error && <p className="mt-4 text-sm text-red-600">{m.error}</p>}
         {m.success && <p className="mt-4 text-sm text-green-700">{m.success}</p>}
 
         <div className="mt-6 flex items-center justify-between gap-3">
+          {canEmployees ? (
           <EmployeeDeleteSection
             employeeName={employee.name}
             confirmingDelete={m.confirmingDelete}
@@ -184,6 +204,9 @@ export function EmployeeModal({
             onDelete={m.handleDelete}
             isLinked={m.isLinked}
           />
+          ) : (
+            <span />
+          )}
 
           <div className="flex gap-3">
             <button
@@ -192,6 +215,7 @@ export function EmployeeModal({
             >
               Cancel
             </button>
+            {canEmployees && (
             <button
               onClick={m.handleSave}
               disabled={m.isSaving}
@@ -199,6 +223,7 @@ export function EmployeeModal({
             >
               {m.isSaving ? "Saving..." : "Save changes"}
             </button>
+            )}
           </div>
         </div>
       </div>

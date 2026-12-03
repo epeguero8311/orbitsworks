@@ -12,6 +12,7 @@ import {
   scheduledMinutes,
   weekDays,
   weekStartOf,
+  type ShiftLike,
 } from "@/lib/scheduling";
 import {
   actionableCount,
@@ -69,6 +70,7 @@ import type { Employee, Job, JobSite, Shift } from "@/lib/types";
 import type { ShiftInput } from "@/lib/validators/shift";
 import { ConfirmDialog } from "@/components/dashboard/sites/ConfirmDialog";
 import { ShiftModal, type ShiftModalSettings } from "./ShiftModal";
+import { useScheduleBusy } from "@/lib/hooks/useScheduleBusy";
 import { ScheduleHeader } from "./ScheduleHeader";
 import { ScheduleToolbar, type ScheduleViewMode } from "./ScheduleToolbar";
 import { ScheduleFiltersPanel } from "./ScheduleFiltersPanel";
@@ -146,6 +148,11 @@ export function ScheduleView({
   // follows the shown day, so the day before (overnight "(cont.)") is
   // always loaded too.
   const api = useShifts({ from: addDays(weekStart, -7), to: weekEnd });
+  // Hotfix 12/03 (1B): a site-limited admin's api.shifts = their sites only;
+  // the other sites' shifts come as times only, for hours / OT / modal
+  // warnings (never drawn, never in Issues / Copy / PDF). Empty otherwise.
+  const busyRange = useMemo(() => ({ from: weekStart, to: weekEnd }), [weekStart, weekEnd]);
+  const busyApi = useScheduleBusy(busyRange);
 
   // Clock events + approvals for the same range, one day of margin each
   // side (early clock-ins, overnight shifts, next-day clock-outs).
@@ -367,6 +374,12 @@ export function ScheduleView({
       if (!deletedByEmp.has(s.employeeId)) deletedByEmp.set(s.employeeId, []);
       deletedByEmp.get(s.employeeId)!.push(s);
     }
+    const busyByEmp = new Map<string, ShiftLike[]>();
+    for (const b of busyApi.busy) {
+      if (b.day < weekStart || b.day > weekEnd) continue;
+      if (!busyByEmp.has(b.employeeId)) busyByEmp.set(b.employeeId, []);
+      busyByEmp.get(b.employeeId)!.push(b);
+    }
     const workedByEmp = new Map<string, WorkedItem[]>();
     for (const w of weekWorked) {
       if (!workedByEmp.has(w.employeeId)) workedByEmp.set(w.employeeId, []);
@@ -381,8 +394,9 @@ export function ScheduleView({
         for (const s of [...mine, ...(deletedByEmp.get(e.id) ?? [])].sort((a, b) => a.start - b.start)) (cells[s.day] ??= []).push(s);
         const workedCells: Record<string, WorkedItem[]> = {};
         for (const w of workedByEmp.get(e.id) ?? []) (workedCells[w.day] ??= []).push(w);
-        // Answer 4: hours + OT count ALL their shifts, whatever the site filter.
-        const minutes = scheduledMinutes(mine);
+        // Answer 4: hours + OT count ALL their shifts, whatever the site filter
+        // (hotfix 12/03: incl. other sites' times for a site-limited admin).
+        const minutes = scheduledMinutes([...mine, ...(busyByEmp.get(e.id) ?? [])]);
         return {
           employee: e,
           role: titleOf(e) ?? noJobLabel(e.hourlyRate),
@@ -395,7 +409,7 @@ export function ScheduleView({
         };
       }),
     }));
-  }, [rows, weekShifts, weekDeleted, weekWorked, titleOf, settings.weeklyOvertimeHours, showWorked, workedDay, days, allIssues]);
+  }, [rows, weekShifts, weekDeleted, weekWorked, titleOf, settings.weeklyOvertimeHours, showWorked, workedDay, days, allIssues, busyApi.busy, weekStart, weekEnd]);
 
   const chipInfo = useCallback(
     (s: Shift, e: Employee): ChipInfo => {
@@ -476,9 +490,23 @@ export function ScheduleView({
     [filters.siteIds, api.shifts, settings.fallbackTimes],
   );
 
+  // Hotfix 12/03 (1B): the modal's warnings also see other sites' times
+  // (site-limited admins; siteId OTHER_SITE = "another job site"). Never
+  // edited or drawn. Stable (useCallback): the modal's read effect keys on it.
+  const { loadEmployeeShifts: loadOwnShifts } = api;
+  const { loadEmployeeBusy } = busyApi;
+  const loadEmployeeShiftsWithBusy = useCallback(
+    async (employeeId: string, fromDay: string, toDay: string): Promise<Shift[]> => {
+      const [mine, other] = await Promise.all([loadOwnShifts(employeeId, fromDay, toDay), loadEmployeeBusy(employeeId, fromDay, toDay)]);
+      return [...mine, ...(other as Shift[])];
+    },
+    [loadOwnShifts, loadEmployeeBusy],
+  );
+
   // The modal's writes; a delete in the Day view keeps that person's column.
   const modalApi: ShiftsApi = {
     ...api,
+    loadEmployeeShifts: loadEmployeeShiftsWithBusy,
     deleteShifts: async (ids) => {
       const gone = api.shifts.filter((s) => ids.includes(s.id)).map((s) => s.employeeId);
       if (view === "day") setKept((k) => ({ day, ids: new Set([...(k.day === day ? k.ids : []), ...gone]) }));

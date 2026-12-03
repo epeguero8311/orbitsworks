@@ -22,6 +22,7 @@ export function SessionTips({
   lastEditedByName,
   onSave,
   locked = false,
+  lockedTitle = APPROVED_LOCKED_TITLE,
 }: {
   clockInEventId: string;
   tipCents: number;
@@ -29,6 +30,8 @@ export function SessionTips({
   onSave: (amountCents: number) => Promise<void>;
   // Approved = locked (Nov 29): read-only until the shift is set to Pending.
   locked?: boolean;
+  // Hotfix 12/03 (7B): why it's read-only (approved, or no Edit pay permission).
+  lockedTitle?: string;
 }) {
   const [value, setValue] = useState(tipCents > 0 ? (tipCents / 100).toFixed(2) : "");
   const [saving, setSaving] = useState(false);
@@ -86,7 +89,7 @@ export function SessionTips({
               if (e.key === "Enter" && !unchanged && !saving) handleSave();
             }}
             disabled={locked}
-            title={locked ? APPROVED_LOCKED_TITLE : undefined}
+            title={locked ? lockedTitle : undefined}
             className="w-full bg-transparent px-1 py-1.5 text-sm text-gray-950 outline-none disabled:cursor-not-allowed disabled:text-gray-500"
           />
         </div>

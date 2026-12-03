@@ -4,6 +4,7 @@ import { useState } from "react";
 import { httpsCallable } from "firebase/functions";
 import { functions } from "@/lib/firebase";
 import { useAuth, isAdminOrOwner } from "@/lib/AuthContext";
+import { useAdminAccess } from "@/lib/hooks/useAdminAccess";
 import { useEmployees } from "@/lib/hooks/useEmployees";
 import { ClockEvent } from "@/lib/types";
 import {
@@ -32,6 +33,10 @@ export function useClockEventDetail({
 }) {
   const { userData } = useAuth();
   const isAdmin = isAdminOrOwner(userData?.role);
+  // Hotfix 12/03 (7B): time edits + reassign = Approve hours (D10); the
+  // callables check it too. Without it the modal is read-only.
+  const canApprove = useAdminAccess().can("approveHours");
+  const canEdit = isAdmin && canApprove;
   const { employees } = useEmployees();
 
   const liveEvent = allEvents.find((e) => e.id === event.id) ?? event;
@@ -164,6 +169,7 @@ export function useClockEventDetail({
 
   return {
     isAdmin,
+    canEdit,
     liveEvent,
     clockInEvent,
     clockOutEvent,

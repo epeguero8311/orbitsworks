@@ -570,3 +570,28 @@ test("temp links: a restricted admin can't generate, revoke or list another site
   assert.equal(ownerHist.length, 39);
   assert.equal((await run("listActiveTempClockLinks", {}, { uid: "owner", token: u.owner.token })).links.length, 38);
 });
+
+// ---- Hotfix 12/03 (site access, 1B): getScheduleBusy ----
+test("getScheduleBusy: a site-limited admin gets OTHER sites' shifts as times only; every-site admins get none", async () => {
+  const u = await seed();
+  const sh = (id, site, day, start, end, extra = {}) =>
+    company().collection("shifts").doc(id).set({ companyId: C, employeeId: "juan", siteId: site, jobId: "cook", day, start, end, breakMin: 30, repeatGroupId: "g1", createdBy: "owner", ...extra });
+  await sh("a1", "siteA", "2026-12-01", 480, 780);
+  await sh("c1", "siteC", "2026-12-01", 840, 1380);
+  await sh("c2", "siteC", "2026-12-02", 840, 1380, { deletedAt: new Date() });
+  await sh("c3", "siteC", "2026-12-20", 840, 1380);
+  const busy = (data, auth) => run("getScheduleBusy", data, auth);
+  const r = await busy({ fromDay: "2026-11-30", toDay: "2026-12-06" }, u.restricted);
+  // Only the live site C shift in range; no id / site / job / group / author.
+  assert.deepEqual(r.busy, [{ employeeId: "juan", day: "2026-12-01", start: 840, end: 1380, breakMin: 30 }]);
+  const one = await busy({ fromDay: "2026-11-30", toDay: "2026-12-31", employeeId: "juan" }, u.restricted);
+  assert.equal(one.busy.length, 2);
+  for (const who of [u.owner, u.full, u.legacy, u.plain]) {
+    assert.deepEqual((await busy({ fromDay: "2026-11-30", toDay: "2026-12-06" }, who)).busy, []);
+  }
+  // No access yet: every site is "other" - times only, still no details.
+  assert.equal((await busy({ fromDay: "2026-11-30", toDay: "2026-12-06" }, u.nothing)).busy.length, 2);
+  await assert.rejects(busy({ fromDay: "2026-01-01", toDay: "2026-12-31" }, u.restricted), (e) => e.code === "invalid-argument");
+  await assert.rejects(busy({ fromDay: "Dec 1", toDay: "2026-12-31" }, u.restricted), (e) => e.code === "invalid-argument");
+  await assert.rejects(busy({ fromDay: "2026-11-30", toDay: "2026-12-06" }, { uid: "emp", token: { role: "employee", companyId: C } }), denied);
+});

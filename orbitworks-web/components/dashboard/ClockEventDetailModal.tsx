@@ -39,7 +39,7 @@ export default function ClockEventDetailModal({
                 {d.liveEvent.employeeName}
               </h2>
               <DeletedAppAccountTag deleted={d.appAccountDeleted} />
-              {d.isAdmin && (
+              {d.canEdit && (
                 <EmployeeReassignDropdown
                   currentEmployeeId={d.liveEvent.employeeId}
                   employees={d.activeEmployees}
@@ -114,6 +114,7 @@ export default function ClockEventDetailModal({
             label="Clock in"
             event={d.clockInEvent}
             isAdmin={d.isAdmin}
+            canEdit={d.canEdit}
             adjustingId={d.adjustingId}
             onStartAdjust={d.handleStartAdjust}
             onCancelAdjust={d.handleCancelAdjust}
@@ -131,6 +132,7 @@ export default function ClockEventDetailModal({
             label="Clock out"
             event={d.clockOutEvent}
             isAdmin={d.isAdmin}
+            canEdit={d.canEdit}
             adjustingId={d.adjustingId}
             onStartAdjust={d.handleStartAdjust}
             onCancelAdjust={d.handleCancelAdjust}

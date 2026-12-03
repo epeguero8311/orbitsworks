@@ -1,5 +1,6 @@
 "use client";
 
+import { useAdminAccess } from "@/lib/hooks/useAdminAccess";
 import { useState, FormEvent } from "react";
 import { doc, updateDoc } from "firebase/firestore";
 import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
@@ -21,6 +22,8 @@ export function AddEmployeeForm({
   subcontractors: Subcontractor[];
   companyName: string;
 }) {
+  // Hotfix 12/03 (7B): a typed rate needs Edit pay (rules: hourlyRate needs pay).
+  const canEditPay = useAdminAccess().can("editPay");
   const { userData } = useAuth();
   const [name, setName] = useState("");
   const [jobId, setJobId] = useState<string | null>(null);
@@ -195,8 +198,10 @@ export function AddEmployeeForm({
               min="0"
               value={customHourlyRate}
               onChange={(e) => setCustomHourlyRate(e.target.value)}
-              className="w-full rounded-lg border border-gray-200 px-3.5 py-2.5 text-sm text-gray-950 outline-none focus:border-accent focus:ring-1 focus:ring-accent"
-              placeholder="e.g. 22.50"
+              disabled={!canEditPay}
+              title={!canEditPay ? "Needs the Edit pay rates & wages permission" : undefined}
+              className="w-full rounded-lg border border-gray-200 px-3.5 py-2.5 text-sm text-gray-950 outline-none focus:border-accent focus:ring-1 focus:ring-accent disabled:bg-gray-50 disabled:text-gray-500"
+              placeholder={canEditPay ? "e.g. 22.50" : "Needs Edit pay"}
             />
           )}
           {selectedJob && (

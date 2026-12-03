@@ -18,6 +18,20 @@ import { shiftInputSchema, type ShiftInput } from "@/lib/validators/shift";
 import type { Shift } from "@/lib/types";
 import { BATCH_LIMIT, chunk } from "@/lib/scheduleWeek";
 import { isDeletedShift } from "@/lib/scheduleStatus";
+import { useAdminAccess } from "@/lib/hooks/useAdminAccess";
+import { UNASSIGNED_SITE } from "@/lib/adminAccess";
+
+// Hotfix 12/03 (site access, 1B/2B): an Admin limited to some sites may only
+// read shifts AT their sites (firestore.rules adminSiteOk), so every read
+// filters siteId in [their sites] (Firestore "in" takes up to 30 values ->
+// one query per 30 sites). null = every site (no filter). A shift always has
+// a site, so "unassigned" never matches one.
+const IN_LIMIT = 30;
+const NO_SHIFTS: Shift[] = [];
+function siteChunksOf(sites: "all" | string[], limited: boolean): string[][] | null {
+  if (!limited || sites === "all") return null;
+  return chunk([...new Set(sites.filter((s) => s !== UNASSIGNED_SITE))].sort(), IN_LIMIT);
+}
 
 // Scheduling V1: the ONE listener on companies/{c}/shifts for a day range
 // (inclusive YYYY-MM-DD, company time zone), plus the writes. Writes go
@@ -40,6 +54,12 @@ function newGroupId(): string {
 export function useShifts(range: { from: string; to: string } | null) {
   const { userData, currentUser } = useAuth();
   const companyId = userData?.companyId ?? null;
+  const { serverReads, access } = useAdminAccess();
+  // Stable key for the effect below ("" = limited to no site at all).
+  const siteKey = (() => {
+    const chunks = siteChunksOf(access.sites, serverReads);
+    return chunks === null ? null : chunks.map((c) => c.join(",")).join("|");
+  })();
   // `shifts` = live shifts only (everything that counts); `deletedShifts` =
   // soft-deleted ones, for display on the grid only.
   const [shifts, setShifts] = useState<Shift[]>([]);
@@ -50,25 +70,42 @@ export function useShifts(range: { from: string; to: string } | null) {
 
   useEffect(() => {
     if (!companyId || !from || !to) return;
-    const q = query(
-      collection(db, "companies", companyId, "shifts").withConverter(shiftConverter),
-      where("day", ">=", from),
-      where("day", "<=", to)
+    const base = collection(db, "companies", companyId, "shifts").withConverter(shiftConverter);
+    const chunks: (string[] | null)[] = siteKey === null ? [null] : siteKey === "" ? [] : siteKey.split("|").map((c) => c.split(","));
+    if (chunks.length === 0) return; // limited to no site: nothing to read (see noSites below)
+    // One listener per site chunk (one for every-site admins), merged.
+    const parts = new Map<number, Shift[]>();
+    const publish = () => {
+      if (parts.size < chunks.length) return; // wait for every chunk's first snapshot
+      const all = [...parts.values()].flat();
+      setShifts(all.filter((s) => !isDeletedShift(s)));
+      setDeletedShifts(all.filter(isDeletedShift));
+      setLoading(false);
+    };
+    const unsubs = chunks.map((sites, i) =>
+      onSnapshot(
+        sites === null
+          ? query(base, where("day", ">=", from), where("day", "<=", to))
+          : query(base, where("siteId", "in", sites), where("day", ">=", from), where("day", "<=", to)),
+        (snap) => {
+          parts.set(i, snap.docs.map((d) => d.data()));
+          publish();
+        },
+        (err) => {
+          console.error("Shifts listener error:", err);
+          setLoading(false);
+        }
+      )
     );
-    return onSnapshot(
-      q,
-      (snap) => {
-        const all = snap.docs.map((d) => d.data());
-        setShifts(all.filter((s) => !isDeletedShift(s)));
-        setDeletedShifts(all.filter(isDeletedShift));
-        setLoading(false);
-      },
-      (err) => {
-        console.error("Shifts listener error:", err);
-        setLoading(false);
-      }
-    );
-  }, [companyId, from, to]);
+    return () => unsubs.forEach((u) => u());
+  }, [companyId, from, to, siteKey]);
+
+  // Extra where() for the one-off reads below: none, or one query per chunk.
+  const siteFilters = useCallback((): (string[] | null)[] => {
+    if (siteKey === null) return [null];
+    if (siteKey === "") return [];
+    return siteKey.split("|").map((c) => c.split(","));
+  }, [siteKey]);
 
   const col = useCallback(() => {
     if (!companyId) throw new Error("No company.");
@@ -86,25 +123,42 @@ export function useShifts(range: { from: string; to: string } | null) {
   // (functions/src/shiftJobMatch.ts employeeShiftsQuery).
   const loadEmployeeShifts = useCallback(
     async (employeeId: string, fromDay: string, toDay: string): Promise<Shift[]> => {
-      const snap = await getDocs(
-        query(
-          col().withConverter(shiftConverter),
-          where("employeeId", "==", employeeId),
-          where("day", ">=", fromDay),
-          where("day", "<=", toDay)
+      const snaps = await Promise.all(
+        siteFilters().map((sites) =>
+          getDocs(
+            sites === null
+              ? query(col().withConverter(shiftConverter), where("employeeId", "==", employeeId), where("day", ">=", fromDay), where("day", "<=", toDay))
+              : query(
+                  col().withConverter(shiftConverter),
+                  where("employeeId", "==", employeeId),
+                  where("siteId", "in", sites),
+                  where("day", ">=", fromDay),
+                  where("day", "<=", toDay)
+                )
+          )
         )
       );
-      return snap.docs.map((d) => d.data()).filter((s) => !isDeletedShift(s));
+      return snaps.flatMap((snap) => snap.docs.map((d) => d.data())).filter((s) => !isDeletedShift(s));
     },
-    [col]
+    [col, siteFilters]
   );
 
   const loadRepeatGroup = useCallback(
     async (repeatGroupId: string): Promise<Shift[]> => {
-      const snap = await getDocs(query(col().withConverter(shiftConverter), where("repeatGroupId", "==", repeatGroupId)));
-      return snap.docs.map((d) => d.data()).filter((s) => !isDeletedShift(s));
+      // Site-limited: only the group's shifts at their sites ("This and
+      // following" never touches another site's shift).
+      const snaps = await Promise.all(
+        siteFilters().map((sites) =>
+          getDocs(
+            sites === null
+              ? query(col().withConverter(shiftConverter), where("repeatGroupId", "==", repeatGroupId))
+              : query(col().withConverter(shiftConverter), where("repeatGroupId", "==", repeatGroupId), where("siteId", "in", sites))
+          )
+        )
+      );
+      return snaps.flatMap((snap) => snap.docs.map((d) => d.data())).filter((s) => !isDeletedShift(s));
     },
-    [col]
+    [col, siteFilters]
   );
 
   // The one add path: every input parsed by shiftInputSchema, same doc
@@ -199,7 +253,13 @@ export function useShifts(range: { from: string; to: string } | null) {
     [col, uid, userData?.name, currentUser?.email]
   );
 
-  return { shifts, deletedShifts, loading, addShifts, addShiftInputs, updateShift, updateShifts, deleteShifts, loadEmployeeShifts, loadRepeatGroup };
+  // An admin limited to no site at all reads nothing.
+  const noSites = siteKey === "";
+  return {
+    shifts: noSites ? NO_SHIFTS : shifts,
+    deletedShifts: noSites ? NO_SHIFTS : deletedShifts,
+    loading: noSites ? false : loading,
+    addShifts, addShiftInputs, updateShift, updateShifts, deleteShifts, loadEmployeeShifts, loadRepeatGroup };
 }
 
 export type ShiftsApi = ReturnType<typeof useShifts>;

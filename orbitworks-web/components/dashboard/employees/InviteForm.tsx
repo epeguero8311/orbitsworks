@@ -1,5 +1,6 @@
 "use client";
 
+import { useAdminAccess } from "@/lib/hooks/useAdminAccess";
 import { useState, type FormEvent } from "react";
 import { useCompanySettings } from "@/lib/hooks/useCompanySettings";
 import { useStaffInviteSend } from "@/lib/hooks/useStaffInviteSend";
@@ -33,7 +34,14 @@ interface InviteFormProps {
 export function InviteForm({ sites, createAppInvite }: InviteFormProps) {
   const { canUseInvites, pastDue, seatsLeft, activeCap, loading, isPro } = useCompanySettings();
   const staff = useStaffInviteSend();
-  const [role, setRole] = useState<InviteRole>("employee");
+  // Hotfix 12/03 (7B): an employee invite = Create / edit employees; a staff
+  // invite (supervisor / admin / kiosk) = Invite admins / supervisors.
+  const { can } = useAdminAccess();
+  const permBlock = (r: InviteRole): string | null =>
+    r === "employee"
+      ? can("employees") ? null : "You need the Create / edit employees permission to invite employees."
+      : can("invites") ? null : "You need the Invite admins / supervisors permission for this role.";
+  const [role, setRole] = useState<InviteRole>(() => (can("employees") ? "employee" : "supervisor"));
   const [email, setEmail] = useState("");
   const [fullName, setFullName] = useState("");
   const [siteId, setSiteId] = useState("");
@@ -42,7 +50,7 @@ export function InviteForm({ sites, createAppInvite }: InviteFormProps) {
   const [message, setMessage] = useState<{ text: string; isError: boolean } | null>(null);
 
   const plan = { canUseAppInvites: canUseInvites, pastDue, seatsLeft, isPro };
-  const block = loading ? null : inviteRoleBlock(role, plan);
+  const block = permBlock(role) ?? (loading ? null : inviteRoleBlock(role, plan));
   const showSeats = seatsText(seatsLeft, activeCap);
   const busy = sending || staff.sending;
 
@@ -88,10 +96,11 @@ export function InviteForm({ sites, createAppInvite }: InviteFormProps) {
           <label htmlFor="inviteRole" className={labelClass}>Role</label>
           <select id="inviteRole" value={role} onChange={(e) => { setRole(e.target.value as InviteRole); setMessage(null); }} className={inputClass}>
             {INVITE_ROLES.filter((r) => r.role !== "kiosk" || KIOSK_ENABLED).map((r) => {
-              const why = loading ? null : inviteRoleBlock(r.role, plan);
+              const noPerm = permBlock(r.role);
+              const why = noPerm ?? (loading ? null : inviteRoleBlock(r.role, plan));
               return (
                 <option key={r.role} value={r.role} disabled={!!why && r.role !== role}>
-                  {r.label}{why ? " (not available)" : ""}
+                  {r.label}{noPerm ? " (no permission)" : why ? " (not available)" : ""}
                 </option>
               );
             })}

@@ -19,6 +19,7 @@ export function EventSide({
   label,
   event,
   isAdmin,
+  canEdit,
   adjustingId,
   onStartAdjust,
   onCancelAdjust,
@@ -35,6 +36,8 @@ export function EventSide({
   label: string;
   event: ClockEvent | null;
   isAdmin: boolean;
+  // Hotfix 12/03 (7B): Adjust time needs Approve hours.
+  canEdit: boolean;
   adjustingId: string | null;
   onStartAdjust: (event: ClockEvent) => void;
   onCancelAdjust: () => void;
@@ -149,7 +152,7 @@ export function EventSide({
         <AdjustmentHistoryList history={event.adjustmentHistory!} />
       )}
 
-      {isAdmin && (
+      {canEdit && (
         <AdjustTimeControl
           event={event}
           adjustingId={adjustingId}

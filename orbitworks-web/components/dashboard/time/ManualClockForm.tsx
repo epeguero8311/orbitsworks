@@ -3,6 +3,7 @@
 import { useEffect, useState, FormEvent } from "react";
 import { useEmployees } from "@/lib/hooks/useEmployees";
 import { useSites } from "@/lib/hooks/useSites";
+import { useAdminAccess } from "@/lib/hooks/useAdminAccess";
 import {
   useClockEvents,
   type ClockDirection,
@@ -22,7 +23,9 @@ export default function ManualClockForm() {
   // inactive employee is never "eligible" for "in"/"breakStart" since
   // their last known status can't be "out" while their session is open.
   const employees = allEmployees.filter((e) => e.active || statusOf(e.id) !== "out");
-  const sites = allSites.filter((s) => s.active);
+  // Hotfix 12/03 (7B): a site-limited admin picks only their sites.
+  const { canSite } = useAdminAccess();
+  const sites = allSites.filter((s) => s.active && canSite(s.id));
 
   const [employeeId, setEmployeeId] = useState("");
   const [siteId, setSiteId] = useState("");

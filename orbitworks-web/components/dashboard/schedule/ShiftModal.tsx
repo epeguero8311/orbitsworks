@@ -21,6 +21,7 @@ import {
   type ShiftLike,
 } from "@/lib/scheduling";
 import type { ShiftsApi } from "@/lib/hooks/useShifts";
+import { OTHER_SITE, OTHER_SITE_NAME } from "@/lib/hooks/useScheduleBusy";
 import type { ShiftStatusKind } from "@/lib/scheduleStatus";
 import type { Employee, Job, JobSite, Shift, ShiftBreakMinutes } from "@/lib/types";
 import { statusChip } from "./shiftColors";
@@ -157,7 +158,7 @@ export function ShiftModal({
             candidates,
             others,
             employee,
-            siteName: (id) => siteById.get(id)?.name ?? "this job site",
+            siteName: (id) => (id === OTHER_SITE ? OTHER_SITE_NAME : siteById.get(id)?.name ?? "this job site"),
             weeklyOvertimeHours: settings.weeklyOvertimeHours,
             weekStartsOn: settings.weekStartsOn,
             minRestHours: settings.minRestHours,

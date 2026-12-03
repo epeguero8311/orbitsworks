@@ -7,6 +7,7 @@ import { db } from "@/lib/firebase";
 import { useAuth } from "@/lib/AuthContext";
 import { useEmployees } from "@/lib/hooks/useEmployees";
 import { useSites } from "@/lib/hooks/useSites";
+import { useAdminAccess } from "@/lib/hooks/useAdminAccess";
 import { useCompanySettings } from "@/lib/hooks/useCompanySettings";
 import { useEmployeeTimesheet } from "@/lib/hooks/useEmployeeTimesheet";
 import { useClockEvents } from "@/lib/hooks/useClockEvents";
@@ -40,7 +41,11 @@ export default function ClockEventLookup() {
   // leave, so restricting this list to active employees would make a
   // departed employee's history permanently unreachable from this tool.
   const employees = allEmployees;
-  const sites = allSites.filter((s) => s.active);
+  // Hotfix 12/03 (7B): their sites only (the data already is); the Excel
+  // download = Export payroll (D21).
+  const { canSite, can } = useAdminAccess();
+  const canExport = can("exportPayroll");
+  const sites = allSites.filter((s) => s.active && canSite(s.id));
 
   const [lookupEmployeeId, setLookupEmployeeId] = useState("");
   const [lookupSiteId, setLookupSiteId] = useState("");
@@ -289,7 +294,7 @@ export default function ClockEventLookup() {
             <h2 className="text-sm font-semibold text-gray-950">
               Search results
             </h2>
-            {lookupEmployeeId && (
+            {lookupEmployeeId && canExport && (
               <button
                 type="button"
                 onClick={handleExportEmployeeExcel}

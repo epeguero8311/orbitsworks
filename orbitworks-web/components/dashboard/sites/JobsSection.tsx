@@ -8,8 +8,11 @@ import { ShowMoreButton } from "@/components/dashboard/ShowMoreButton";
 import { EditJobModal } from "@/components/dashboard/sites/EditJobModal";
 import { isBelowOvertimeFloor, overtimeRateFloor, parseOvertimeRateInput } from "@/lib/jobOvertimeRate";
 import { toastIfPermissionDenied } from "@/lib/permissionErrors";
+import { useAdminAccess } from "@/lib/hooks/useAdminAccess";
 
 export default function JobsSection() {
+  // Hotfix 12/03 (7B): titles & pay = Edit pay rates & wages (D11).
+  const canEditPay = useAdminAccess().can("editPay");
   const {
     jobs,
     loading: jobsLoading,
@@ -84,6 +87,7 @@ export default function JobsSection() {
         updates pay for everyone currently assigned to it.
       </p>
 
+      {canEditPay && (
       <form
         onSubmit={handleAddJob}
         className="mt-4 flex flex-col gap-3 rounded-lg border border-gray-200 bg-white p-4 sm:flex-row sm:items-end"
@@ -141,6 +145,7 @@ export default function JobsSection() {
           {isSubmittingJob ? "Adding..." : "Add title"}
         </button>
       </form>
+      )}
       {addFormOtWarning && <p className="mt-2 text-sm text-amber-700">{addFormOtWarning}</p>}
       {jobError && <p className="mt-2 text-sm text-red-600">{jobError}</p>}
 
@@ -189,9 +194,11 @@ export default function JobsSection() {
                     </span>
                   </td>
                   <td className="px-4 py-2.5 text-right">
-                    <button onClick={() => setEditingJobId(job.id)} className="text-sm font-medium text-accent hover:underline">
-                      Edit
-                    </button>
+                    {canEditPay && (
+                      <button onClick={() => setEditingJobId(job.id)} className="text-sm font-medium text-accent hover:underline">
+                        Edit
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}

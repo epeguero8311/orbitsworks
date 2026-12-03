@@ -1,5 +1,6 @@
 "use client";
 
+import { useAdminAccess } from "@/lib/hooks/useAdminAccess";
 import { DeletedAppAccountTag } from "@/components/time/DeletedAppAccountTag";
 import { useMemo, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
@@ -46,6 +47,8 @@ export function EmployeesTable({
   // Phase 3B: each row's latest Employee App invite (status pill).
   invitesByEmployee?: Map<string, EmployeeInvite>;
 }) {
+  // Hotfix 12/03 (7B): Deactivate / Reactivate = Create / edit employees.
+  const canEmployees = useAdminAccess().can("employees");
   const [showUpgradeToast, setShowUpgradeToast] = useState(false);
   const [showPastDueToast, setShowPastDueToast] = useState(false);
   // Filter button: Tag, Job, Company, Status, Job site (lib/employeeFilters.ts).
@@ -210,15 +213,17 @@ export function EmployeesTable({
                   </AnimatePresence>
                 </td>
                 <td className="px-6 py-4 text-right">
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      toggleActive(employee);
-                    }}
-                    className="text-sm font-medium text-accent hover:underline"
-                  >
-                    {employee.active ? "Deactivate" : "Reactivate"}
-                  </button>
+                  {canEmployees && (
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleActive(employee);
+                      }}
+                      className="text-sm font-medium text-accent hover:underline"
+                    >
+                      {employee.active ? "Deactivate" : "Reactivate"}
+                    </button>
+                  )}
                 </td>
               </motion.tr>
             ))}

@@ -4,10 +4,13 @@ import { useState, FormEvent } from "react";
 import { useSubcontractors, SubcontractorInputError } from "@/lib/hooks/useSubcontractors";
 import type { Subcontractor } from "@/lib/types";
 import { toastIfPermissionDenied } from "@/lib/permissionErrors";
+import { useAdminAccess } from "@/lib/hooks/useAdminAccess";
 
 // Available on every plan. Removing a subcontractor is Deactivate
 // (active: false) - never a hard delete, so old records keep the name.
 export default function SubcontractorsSection() {
+  // Hotfix 12/03 (7B): subcontractors = Create / edit employees (rules hasPerm('em')).
+  const canEditSubs = useAdminAccess().can("employees");
   const {
     subcontractors,
     loading: subcontractorsLoading,
@@ -126,6 +129,7 @@ export default function SubcontractorsSection() {
         split out into a separate sheet per subcontractor.
       </p>
 
+      {canEditSubs && (
       <form
         onSubmit={handleAddSubcontractor}
         className="mt-4 rounded-lg border border-gray-200 bg-white p-4"
@@ -206,6 +210,7 @@ export default function SubcontractorsSection() {
           {isSubmittingSub ? "Adding..." : "Add subcontractor"}
         </button>
       </form>
+      )}
       {subError && <p className="mt-2 text-sm text-red-600">{subError}</p>}
       {toggleError && <p className="mt-2 text-sm text-red-600">{toggleError}</p>}
 
@@ -316,6 +321,7 @@ export default function SubcontractorsSection() {
                           </span>
                         </td>
                         <td className="px-4 py-2.5 align-top text-right">
+                          {canEditSubs && (
                           <div className="flex items-center justify-end gap-3">
                             <button
                               onClick={() => startEditSub(sub)}
@@ -330,6 +336,7 @@ export default function SubcontractorsSection() {
                               {sub.active ? "Deactivate" : "Reactivate"}
                             </button>
                           </div>
+                          )}
                         </td>
                       </>
                     )}

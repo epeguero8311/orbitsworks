@@ -26,6 +26,7 @@ export function EmployeeDetailsFields({
   promoteEmail,
   onPromoteEmailChange,
   accountTypeSlot,
+  canEditPay = true,
   dob,
   onDobChange,
 }: {
@@ -52,6 +53,8 @@ export function EmployeeDetailsFields({
   onPromoteEmailChange: (value: string) => void;
   // Task 5 v2 (A): AccountTypeField for a linked login.
   accountTypeSlot: React.ReactNode;
+  // Hotfix 12/03 (7B): the employee's own rate needs Edit pay (D22).
+  canEditPay?: boolean;
   dob: string;
   onDobChange: (value: string) => void;
 }) {
@@ -112,7 +115,9 @@ export function EmployeeDetailsFields({
             min="0"
             value={customHourlyRate}
             onChange={(e) => onCustomHourlyRateChange(e.target.value)}
-            className="w-full rounded-lg border border-gray-200 px-3.5 py-2.5 text-sm text-gray-950 outline-none focus:border-accent focus:ring-1 focus:ring-accent"
+            disabled={!canEditPay}
+            title={!canEditPay ? "Needs the Edit pay rates & wages permission" : undefined}
+            className="w-full rounded-lg border border-gray-200 px-3.5 py-2.5 text-sm text-gray-950 outline-none focus:border-accent focus:ring-1 focus:ring-accent disabled:bg-gray-50 disabled:text-gray-500"
           />
         )}
         {selectedJob && (

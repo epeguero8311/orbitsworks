@@ -1,4 +1,5 @@
 "use client";
+import { useAdminAccess } from "@/lib/hooks/useAdminAccess";
 import { useEffect, useState } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import { useAuth } from "@/lib/AuthContext";
@@ -54,6 +55,11 @@ export function EmployeesPageView() {
   useEffect(() => {
     if (openEmployeeId && !loading) router.replace("/dashboard/employees");
   }, [openEmployeeId, loading, router]);
+  // Hotfix 12/03 (7B): add / edit = Create / edit employees; staff invites =
+  // Invite admins / supervisors (the server checks both).
+  const { can } = useAdminAccess();
+  const canEmployees = can("employees");
+  const canInvite = canEmployees || can("invites");
   const employeeForModal = selectedId ? employees.find((e) => e.id === selectedId) ?? null : null;
   return (
     <div>
@@ -62,9 +68,11 @@ export function EmployeesPageView() {
         Add employees, assign job sites, and upload a reference photo for
         face matching.
       </p>
-      <div className="mt-8">
-        <AddEmployeeForm sites={activeSites} jobs={jobs} subcontractors={subcontractors} companyName={companyName} />
-      </div>
+      {canEmployees && (
+        <div className="mt-8">
+          <AddEmployeeForm sites={activeSites} jobs={jobs} subcontractors={subcontractors} companyName={companyName} />
+        </div>
+      )}
       <div className="mt-6">
         <EmployeesTable
           employees={employees}
@@ -80,9 +88,11 @@ export function EmployeesPageView() {
         />
       </div>
       {/* Phase 9 (H1 a): one invite form with a role dropdown. */}
-      <div className="mt-10">
-        <InviteForm sites={activeSites} createAppInvite={appInvites.create} />
-      </div>
+      {canInvite && (
+        <div className="mt-10">
+          <InviteForm sites={activeSites} createAppInvite={appInvites.create} />
+        </div>
+      )}
       {/* Task 5 v2 (2): one merged, collapsible Invites section. */}
       <div className="mt-10">
         <InvitesSection api={appInvites} employees={employees} sites={activeSites} subcontractors={subcontractors} />

@@ -34,7 +34,7 @@ function reassignErrorText(err: unknown): string {
 export function useSessionReview(row: ApprovalRow, status: "pending" | "approved") {
   const detail = useClockEventDetail({ event: row.clockInEvent, allEvents: row.employeeEvents });
   const isApproved = status === "approved";
-  const canEdit = detail.isAdmin && !isApproved;
+  const canEdit = detail.canEdit && !isApproved;
 
   const [pendingEmployeeId, setPendingEmployeeId] = useState<string | null>(null);
   const [reassignReason, setReassignReason] = useState("");

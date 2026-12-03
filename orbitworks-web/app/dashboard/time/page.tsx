@@ -2,8 +2,11 @@
 
 import ManualClockForm from "@/components/dashboard/time/ManualClockForm";
 import ClockEventLookup from "@/components/dashboard/time/ClockEventLookup";
+import { useAdminAccess } from "@/lib/hooks/useAdminAccess";
 
 export default function TimeTrackingPage() {
+  // Hotfix 12/03 (7B): manual clock in / out / break = Approve hours (adminClockAction).
+  const canApprove = useAdminAccess().can("approveHours");
   return (
     <div>
       <h1 className="text-xl font-semibold text-gray-950">Time Tracking</h1>
@@ -12,7 +15,7 @@ export default function TimeTrackingPage() {
         break when the normal selfie or app flow isn't available.
       </p>
 
-      <ManualClockForm />
+      {canApprove && <ManualClockForm />}
       <ClockEventLookup />
     </div>
   );

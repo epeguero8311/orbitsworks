@@ -49,6 +49,10 @@ export default function SitesSection() {
   const [siteName, setSiteName] = useState("");
   // Task 4: the new site's "which admins can see this" picker.
   const adminAccess = useAdminAccess();
+  // Hotfix 12/03 (6A/7B): add a site = Settings; edit / deactivate / delete a
+  // site = Settings + that site is one of theirs (the rules check both).
+  const canAddSite = adminAccess.can("settings");
+  const canEditSite = (siteId: string) => canAddSite && adminAccess.canSite(siteId);
   const [newSiteForPicker, setNewSiteForPicker] = useState<{ id: string; name: string } | null>(null);
   const closeSitePicker = useCallback(() => setNewSiteForPicker(null), []);
   const [siteAddress, setSiteAddress] = useState("");
@@ -133,6 +137,7 @@ export default function SitesSection() {
         The locations employees can be assigned to.
       </p>
 
+      {canAddSite && (
       <form
         onSubmit={handleAddSite}
         className="mt-4 flex flex-col gap-4 rounded-lg border border-gray-200 bg-white p-4"
@@ -223,6 +228,7 @@ export default function SitesSection() {
           </button>
         </div>
       </form>
+      )}
       {siteError && <p className="mt-2 text-sm text-red-600">{siteError}</p>}
 
       {hasMixedGeofencing && (
@@ -289,6 +295,7 @@ export default function SitesSection() {
                       : "Off"}
                   </td>
                   <td className="px-4 py-2.5 text-right">
+                    {canEditSite(site.id) && (
                     <div className="flex items-center justify-end gap-3">
                       <button
                         onClick={() => setEditingSiteRef(site)}
@@ -303,6 +310,7 @@ export default function SitesSection() {
                         {site.active ? "Deactivate" : "Reactivate"}
                       </button>
                     </div>
+                    )}
                   </td>
                 </tr>
               ))}

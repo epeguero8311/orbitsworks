@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { adminAuth, adminDb } from "@/lib/firebase/admin";
 import { isProPlan } from "@/lib/stripe/tiers";
+import { canAccessSite, hasPermission, resolveAdminAccess, type AdminAccess } from "@/lib/adminAccess";
 import {
   joinCodeCreateSchema,
   joinCodeTokenField,
@@ -49,6 +50,8 @@ export interface ProAdminCaller {
   uid: string;
   companyId: string;
   seats: Seats;
+  // Hotfix 12/03 (4A): the caller's access, from users/{uid} (never claims).
+  access: AdminAccess;
 }
 
 export class ApiError extends Error {
@@ -132,12 +135,32 @@ export async function requireProAdmin(request: NextRequest): Promise<ProAdminCal
     throw new ApiError(403, "Not authorized.");
   }
 
+  // Hotfix 12/03 (4A): QR codes sign people up as employees, so they need
+  // the Employees permission, and a site-limited admin only sees and
+  // manages codes for their own sites (siteId null = "unassigned"). The
+  // users doc is authoritative, like the callables' loadAdminCaller.
+  const userSnap = await adminDb.collection("users").doc(decoded.uid).get();
+  const user = (userSnap.data() ?? {}) as { role?: string; companyId?: string; adminAccess?: unknown };
+  const docHasRole = userSnap.exists && typeof user.role === "string";
+  if (docHasRole && (user.companyId !== companyId || !ADMIN_ROLES.has(user.role as string))) {
+    throw new ApiError(403, "Not authorized.");
+  }
+  const access = resolveAdminAccess(docHasRole ? user.role : role, user.adminAccess);
+  if (!hasPermission(access, "employees")) {
+    throw new ApiError(403, "You don't have the \"Create / edit employees\" permission.");
+  }
+
   const companySnap = await adminDb.collection("companies").doc(companyId).get();
   const company = (companySnap.data() ?? {}) as CompanyPlanFields;
   if (!companySnap.exists || !isProPlan(company.planTier)) {
     throw new ApiError(403, "QR codes are a Pro feature.");
   }
-  return { uid: decoded.uid, companyId, seats: await liveSeats(companyId, company) };
+  return { uid: decoded.uid, companyId, seats: await liveSeats(companyId, company), access };
+}
+
+// 4A: a code (or the site picked for it) outside the caller's sites.
+function siteOrThrow(caller: ProAdminCaller, siteId: string | null | undefined) {
+  if (!canAccessSite(caller.access, siteId ?? null)) throw new ApiError(403, "That job site isn't one of your sites.");
 }
 
 export function generateJoinToken(): string {
@@ -172,7 +195,9 @@ export async function listJoinCodes(caller: ProAdminCaller): Promise<JoinCodeLis
   // is the one with no replacedByToken.
   const docs = snap.docs
     .map((d) => ({ token: d.id, data: d.data() as JoinCodeDoc }))
-    .filter((d) => !d.data.replacedByToken);
+    .filter((d) => !d.data.replacedByToken)
+    // 4A: a site-limited admin never gets another site's code (its token = the join link).
+    .filter((d) => canAccessSite(caller.access, d.data.siteId ?? null));
 
   const siteNames = await namesById(caller.companyId, "jobSites", docs.flatMap((d) => (d.data.siteId ? [d.data.siteId] : [])));
   const subNames = await namesById(caller.companyId, "subcontractors", docs.flatMap((d) => d.data.subcontractorIds ?? []));
@@ -231,6 +256,7 @@ function toExpiry(iso: string | null): Timestamp | null {
 
 export async function createJoinCode(caller: ProAdminCaller, body: unknown): Promise<{ token: string }> {
   const input = parseOrThrow(withActiveCap(joinCodeCreateSchema, caller.seats.activeCap).safeParse(body));
+  siteOrThrow(caller, input.siteId);
   await assertReferences(caller.companyId, input.siteId, input.subcontractorIds);
 
   const token = generateJoinToken();
@@ -270,9 +296,11 @@ export async function updateJoinCode(caller: ProAdminCaller, body: unknown): Pro
   const token = tokenFromBody(body);
   const ref = codesRef().doc(token);
   const existing = ownedOrThrow(await ref.get(), caller.companyId);
+  siteOrThrow(caller, existing.siteId);
   liveOrThrow(existing);
 
   const input = parseOrThrow(withActiveCap(joinCodeUpdateSchema, caller.seats.activeCap).safeParse(body));
+  siteOrThrow(caller, input.siteId);
   await assertReferences(caller.companyId, input.siteId, input.subcontractorIds, existing);
 
   await ref.update({
@@ -300,6 +328,7 @@ export async function regenerateJoinCode(caller: ProAdminCaller, body: unknown):
   const newToken = generateJoinToken();
   await adminDb.runTransaction(async (tx) => {
     const old = ownedOrThrow(await tx.get(oldRef), caller.companyId);
+    siteOrThrow(caller, old.siteId);
     liveOrThrow(old);
     const now = FieldValue.serverTimestamp();
     tx.create(codesRef().doc(newToken), {
@@ -327,6 +356,7 @@ export async function revokeJoinCode(caller: ProAdminCaller, body: unknown): Pro
   const ref = codesRef().doc(tokenFromBody(body));
   await adminDb.runTransaction(async (tx) => {
     const code = ownedOrThrow(await tx.get(ref), caller.companyId);
+    siteOrThrow(caller, code.siteId);
     liveOrThrow(code);
     const now = FieldValue.serverTimestamp();
     tx.update(ref, { status: "revoked", revokedAt: now, updatedAt: now });
