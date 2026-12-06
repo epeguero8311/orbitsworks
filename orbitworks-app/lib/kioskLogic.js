@@ -174,16 +174,30 @@ function toChunks(text, size = SECURE_CHUNK_CHARS) {
 }
 
 // ---- sync outcome of one queued kiosk punch ----
-// "retry"  = signal/server trouble, try again later (stop this run)
-// "wait"   = the kiosk is locked server-side for a moment (stop this run)
-// "failed" = the server refused it for good (shown in Kiosk Settings)
-const PERMANENT_REASONS = ["wrongPin", "inactive", "wrongAccount", "invalid", "notPro", "notKiosk", "syncBlocked", "badTime", "photo", "kioskOff"];
+// Punch capture fix (12/06): no punch is ever refused for good on the
+// tablet. The server records any queued punch it can tie to WHO + WHEN and
+// flags what it couldn't capture (wrong / missing PIN, inactive employee,
+// photo, clock). What's left:
+// "retry" = signal/server trouble, try again later (stop this run)
+// "wait"  = the kiosk is locked server-side for a moment (stop this run)
+// "held"  = the server can't confirm WHO / the kiosk isn't allowed to send
+//           (wrongAccount, notKiosk, kioskOff, notPro): kept, long
+//           backoff, the others go on
+// "skip"  = anything else: kept, backoff, the others go on
+const HELD_REASONS = ["wrongAccount", "notKiosk", "kioskOff", "notPro"];
+const NETWORK_CODES = ["timeout", "functions/unavailable", "functions/deadline-exceeded", "functions/internal", "unavailable", "deadline-exceeded", "internal"];
 
 function kioskFailKind(err) {
   const reason = err && err.details && err.details.reason;
+  const code = err && typeof err.code === "string" ? err.code : "";
+  const message = err && typeof err.message === "string" ? err.message : "";
   if (reason === "locked") return "wait";
-  if (PERMANENT_REASONS.includes(reason)) return "failed";
-  return "retry";
+  if (HELD_REASONS.includes(reason)) return "held";
+  if (!reason || reason === "generic") {
+    if (NETWORK_CODES.includes(code) || /network|timed? ?out|internet|offline|fetch/i.test(message)) return "retry";
+    if (!reason && /permission-denied/.test(code)) return "held";
+  }
+  return "skip";
 }
 
 // Storage refused the photo upload because the file is already there (a
@@ -222,16 +236,35 @@ function kioskCommentFor(action, text) {
 }
 
 // ---- Kiosk Settings "Waiting to sync" list (iPad round 1, item 4) ----
-// Read-only. Every punch not yet on the server (waiting / sending) plus the
-// ones the server refused in the last FAILED_SHOWN_MS (with the reason),
-// oldest first. Synced punches never show.
-const FAILED_SHOWN_MS = 7 * 24 * 60 * 60 * 1000;
+// Read-only. Every punch not yet on the server (waiting / sending), oldest
+// first, with a calm note when it's being retried (punch capture fix: no
+// Failed rows, no red). Synced punches never show.
 const ACTION_TEXT = { in: "Clock in", out: "Clock out", breakStart: "Break start", breakEnd: "Break end" };
-const STATUS_TEXT = { waiting: "Waiting", syncing: "Sending", failed: "Failed" };
+const STATUS_TEXT = { waiting: "Waiting", syncing: "Sending", failed: "Waiting" };
+const KIOSK_NOTE_RETRYING = "Saved on this iPad. It will keep trying to send.";
+const KIOSK_NOTE_HELD = "Saved on this iPad. Your admin has been told.";
+
+function kioskNote(item) {
+  if (item.lastErrorKind === "held") return KIOSK_NOTE_HELD;
+  if (item.lastErrorKind === "skip") return KIOSK_NOTE_RETRYING;
+  return "";
+}
+
+// Next due kiosk punch (oldest first), skipping backoffs and the ones
+// already tried this run. null = none due.
+function nextKioskToSend(items, nowMs, tried) {
+  return (
+    (items || [])
+      .filter((i) => i && (i.status === "waiting" || i.status === "syncing" || i.status === "failed"))
+      .filter((i) => !tried || !tried.has(i.requestId))
+      .filter((i) => !i.nextAttemptAtMs || i.nextAttemptAtMs <= nowMs)
+      .sort((a, b) => a.queuedAtMs - b.queuedAtMs)[0] || null
+  );
+}
 
 function kioskSyncRows(items, nowMs) {
   return (items || [])
-    .filter((i) => i && (i.status === "waiting" || i.status === "syncing" || (i.status === "failed" && nowMs - i.queuedAtMs <= FAILED_SHOWN_MS)))
+    .filter((i) => i && (i.status === "waiting" || i.status === "syncing" || i.status === "failed"))
     .sort((a, b) => a.queuedAtMs - b.queuedAtMs)
     .map((i) => ({
       requestId: i.requestId,
@@ -240,7 +273,7 @@ function kioskSyncRows(items, nowMs) {
       queuedAtMs: i.queuedAtMs,
       status: i.status,
       statusText: STATUS_TEXT[i.status],
-      reason: i.status === "failed" ? i.failMessage || "Not recorded. Tell your admin." : "",
+      note: kioskNote(i),
     }));
 }
 
@@ -257,7 +290,10 @@ function agoText(ms, nowMs) {
 }
 
 module.exports = {
-  FAILED_SHOWN_MS,
+  KIOSK_NOTE_RETRYING,
+  KIOSK_NOTE_HELD,
+  kioskNote,
+  nextKioskToSend,
   KIOSK_COMMENT_MAX,
   agoText,
   breakElapsedText,

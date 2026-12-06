@@ -1,7 +1,6 @@
 import * as FileSystem from "expo-file-system/legacy";
 import * as SecureStore from "expo-secure-store";
 import { getPunchDb, runPunchWrite } from "./punchQueueDb";
-import { removeWithReport } from "./removedReports";
 import { kickPunchSync, notifyPunchQueue } from "./punchQueueEvents";
 import { locationColumns, locationFromRow, pinsToDelete, syncedToDrop } from "./punchQueueLogic";
 
@@ -10,8 +9,9 @@ import { locationColumns, locationFromRow, pinsToDelete, syncedToDrop } from "./
 //
 // The typed PIN of a saved clock in/out goes ONLY into SecureStore (the
 // phone's keychain), under the punch's own key. It is deleted when the
-// punch syncs or fails, or after 24 h - whichever comes first. Never in
-// SQLite, never logged. The photo is copied out of the camera's cache into
+// punch syncs. Never in SQLite, never logged. Punch capture fix (12/06):
+// nothing is ever removed from here by the employee - a punch that can't
+// be sent waits and is retried; its photo can be attached later. The photo is copied out of the camera's cache into
 // the app's own folder so the phone can't clean it up before it's sent.
 
 const PHOTO_DIR = `${FileSystem.documentDirectory}punch-queue/`;
@@ -37,10 +37,15 @@ function toItem(row) {
     photoUploaded: row.photoUploaded === 1,
     hasPin: row.hasPin === 1,
     status: row.status,
-    failKind: row.failKind || null,
-    failReason: row.failReason || null,
-    failMessage: row.failMessage || "",
     attempts: row.attempts,
+    nextAttemptAtMs: Number.isFinite(row.nextAttemptAtMs) ? row.nextAttemptAtMs : null,
+    lastErrorKind: row.lastErrorKind || null,
+    uploadFailures: Number.isFinite(row.uploadFailures) ? row.uploadFailures : 0,
+    captureIssues: parseIssues(row.captureIssues),
+    photoState: row.photoState || null,
+    photoAttempts: Number.isFinite(row.photoAttempts) ? row.photoAttempts : 0,
+    photoCorrupt: Number.isFinite(row.photoCorrupt) ? row.photoCorrupt : 0,
+    nextPhotoAtMs: Number.isFinite(row.nextPhotoAtMs) ? row.nextPhotoAtMs : null,
     createdAt: row.createdAt,
     syncedAt: row.syncedAt || null,
     uptimeAtMs: Number.isFinite(row.uptimeAtMs) ? row.uptimeAtMs : null,
@@ -49,6 +54,16 @@ function toItem(row) {
     sessionId: row.sessionId || null,
     location: locationFromRow(row),
   };
+}
+
+function parseIssues(text) {
+  if (!text) return [];
+  try {
+    const v = JSON.parse(text);
+    return Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
 }
 
 async function deleteFile(uri) {
@@ -145,52 +160,67 @@ export function markPhotoUploaded(requestId) {
   return update(requestId, "photoUploaded = 1", []);
 }
 
-// Back to Waiting after a signal problem (sent again later).
+// Back to Waiting after a signal problem (sent again on the next run).
 export function markWaiting(requestId) {
   return update(requestId, "status = 'waiting'", []);
 }
 
-// Synced: the PIN and the local photo are deleted, the row stays 4 days.
-export async function markSynced(requestId, siteName) {
-  const item = await getPunch(requestId);
-  await deletePin(requestId);
-  await update(requestId, "status = 'synced', syncedAt = ?, hasPin = 0, photoLocalUri = NULL, siteName = COALESCE(?, siteName)", [
-    Date.now(),
-    siteName || null,
-  ]);
-  if (item) await deleteFile(item.photoLocalUri);
+// Punch capture fix: didn't go through for another reason - Waiting until
+// nextAttemptAtMs, skipped meanwhile. kind: "skip" | "held".
+export function markRetryLater(requestId, kind, nextAttemptAtMs) {
+  return update(requestId, "status = 'waiting', lastErrorKind = ?, nextAttemptAtMs = ?", [kind, nextAttemptAtMs]);
 }
 
-// Failed for good (Phase 5: always - there is no Redo): the PIN is
-// deleted; the photo stays until the employee removes the row.
-export async function markFailed(requestId, kind, reason, message) {
-  await deletePin(requestId);
-  await update(requestId, "status = 'failed', failKind = ?, failReason = ?, failMessage = ?, hasPin = 0, photoUploaded = 0", [
-    kind,
-    reason || null,
-    message || "",
-  ]);
-}
-
-// Remove (a Failed row only, after the employee confirms): the punch is
-// never recorded. RC1 follow-up: the admin's report is saved in the SAME
-// transaction that deletes the row - no report, no removal. Then the PIN
-// and the photo go, and the report is sent (lib/removedReportSync.js).
-export async function removePunch(requestId) {
-  const item = await getPunch(requestId);
-  if (!item || item.status !== "failed") return false;
-  await removeWithReport("punch", item, "DELETE FROM punch_queue WHERE requestId = ? AND status = 'failed'");
-  await deletePin(requestId);
-  await deleteFile(item.photoLocalUri);
+// Sync Now: this employee's waiting punches (and photos) are due right away.
+export async function resetBackoff(companyId, employeeId) {
+  const db = await getPunchDb();
+  await runPunchWrite(() =>
+    db.runAsync(
+      "UPDATE punch_queue SET nextAttemptAtMs = NULL, nextPhotoAtMs = NULL WHERE companyId = ? AND employeeId = ? AND (status IN ('waiting','syncing') OR photoState = 'pending')",
+      [companyId, employeeId]
+    )
+  );
   notifyPunchQueue();
-  kickPunchSync();
-  return true;
+}
+
+// One more failed photo upload (PHOTO_MAX_UPLOAD_TRIES = send without it).
+export function markUploadFailed(requestId) {
+  return update(requestId, "uploadFailures = uploadFailures + 1, photoUploaded = 0", []);
+}
+
+// Synced: the PIN is deleted, the row stays 8 days. captureIssues = what
+// the server couldn't capture. photoPending = the server has no usable
+// photo and the phone still has one: the local photo is KEPT and sent
+// later (attachClockPhoto); otherwise it is deleted.
+export async function markSynced(requestId, siteName, { captureIssues = [], photoPending = false } = {}) {
+  const item = await getPunch(requestId);
+  await deletePin(requestId);
+  await update(
+    requestId,
+    `status = 'synced', syncedAt = ?, hasPin = 0, siteName = COALESCE(?, siteName), captureIssues = ?, lastErrorKind = NULL, nextAttemptAtMs = NULL,
+     photoState = ?, nextPhotoAtMs = NULL${photoPending ? "" : ", photoLocalUri = NULL"}`,
+    [Date.now(), siteName || null, captureIssues.length ? JSON.stringify(captureIssues) : null, photoPending ? "pending" : null]
+  );
+  if (item && !photoPending) await deleteFile(item.photoLocalUri);
+}
+
+// After a photo retry (punchQueueLogic photoRetryAfter). attached / gaveUp
+// delete the local photo.
+export async function markPhotoRetry(requestId, next) {
+  const item = await getPunch(requestId);
+  const done = next.photoState !== "pending";
+  await update(
+    requestId,
+    `photoState = ?, photoAttempts = ?, photoCorrupt = ?, nextPhotoAtMs = ?${done ? ", photoLocalUri = NULL" : ""}`,
+    [next.photoState, next.photoAttempts, next.photoCorrupt, next.nextPhotoAtMs]
+  );
+  if (done && item) await deleteFile(item.photoLocalUri);
 }
 
 // Housekeeping for every employee on this phone (signed in or not):
-// deletes PINs that are 24 h old or no longer needed, drops synced rows
-// after 4 days, and (startup only) puts a punch left "Syncing" by a killed
-// app back to Waiting.
+// deletes PINs no longer needed, drops synced rows after 8 days (and a
+// photo still waiting to attach with them), and (startup only) puts a
+// punch left "Syncing" by a killed app back to Waiting.
 export async function cleanupPunchQueue({ resetSyncing = false } = {}) {
   const now = Date.now();
   const items = await listAllPunches();

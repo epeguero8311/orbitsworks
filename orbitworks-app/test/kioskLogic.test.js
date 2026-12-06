@@ -126,11 +126,13 @@ test("chunks stay under the SecureStore size and join back", () => {
   assert.deepEqual(k.toChunks(""), [""]);
 });
 
-test("sync outcomes: lock = wait, refusals = failed, anything else = retry; 403 upload = already there", () => {
+test("sync outcomes: lock = wait, signal = retry, WHO/kiosk not allowed = held, the rest = skip (never Failed); 403 upload = already there", () => {
   assert.equal(k.kioskFailKind({ details: { reason: "locked" } }), "wait");
-  assert.equal(k.kioskFailKind({ details: { reason: "wrongPin" } }), "failed");
-  assert.equal(k.kioskFailKind({ details: { reason: "notPro" } }), "failed");
+  for (const r of ["wrongAccount", "notKiosk", "kioskOff", "notPro"]) assert.equal(k.kioskFailKind({ details: { reason: r } }), "held", r);
+  assert.equal(k.kioskFailKind({ code: "functions/permission-denied" }), "held");
+  for (const r of ["wrongPin", "inactive", "invalid", "badTime", "photo", "syncBlocked", "wrongState"]) assert.equal(k.kioskFailKind({ details: { reason: r } }), "skip", r);
   assert.equal(k.kioskFailKind({ code: "functions/unavailable" }), "retry");
+  assert.equal(k.kioskFailKind({ code: "functions/internal", details: { reason: "generic" } }), "retry");
   assert.equal(k.kioskFailKind(new Error("Network request failed")), "retry");
   assert.equal(k.isAlreadyUploaded(new Error("Photo upload failed with status 403")), true);
   assert.equal(k.isAlreadyUploaded(new Error("Photo upload failed with status 500")), false);
@@ -156,24 +158,26 @@ test("kiosk comment: in/out only, trimmed, blank = none, capped at 500", () => {
   assert.equal(k.kioskCommentFor("in", "y".repeat(600)).length, 500);
 });
 
-test("sync list: waiting/sending + recent failed with reason, oldest first; synced and old failed hidden", () => {
+test("sync list: everything unsent, oldest first, calm notes - no Failed, no red; synced hidden", () => {
   const now = 10 * 24 * 3600 * 1000;
   const rows = k.kioskSyncRows(
     [
       { requestId: "c", employeeName: "Cal", action: "out", queuedAtMs: now - 1000, status: "waiting" },
       { requestId: "a", employeeName: "Ava", action: "in", queuedAtMs: now - 5000, status: "syncing" },
       { requestId: "s", employeeName: "Sy", action: "in", queuedAtMs: now - 3000, status: "synced" },
-      { requestId: "f", employeeName: "Ben", action: "breakStart", queuedAtMs: now - 4000, status: "failed", failMessage: "This employee is inactive." },
-      { requestId: "old", employeeName: "Old", action: "in", queuedAtMs: now - k.FAILED_SHOWN_MS - 1, status: "failed", failMessage: "x" },
+      { requestId: "f", employeeName: "Ben", action: "breakStart", queuedAtMs: now - 4000, status: "waiting", lastErrorKind: "skip" },
+      { requestId: "h", employeeName: "Hal", action: "in", queuedAtMs: now - 30 * 24 * 3600 * 1000, status: "waiting", lastErrorKind: "held" },
     ],
     now
   );
-  assert.deepEqual(rows.map((r) => r.requestId), ["a", "f", "c"]);
-  assert.deepEqual(rows.map((r) => r.statusText), ["Sending", "Failed", "Waiting"]);
-  assert.equal(rows[0].actionText, "Clock in");
-  assert.equal(rows[1].actionText, "Break start");
-  assert.equal(rows[1].reason, "This employee is inactive.");
-  assert.equal(rows[2].reason, "");
+  assert.deepEqual(rows.map((r) => r.requestId), ["h", "a", "f", "c"]);
+  assert.deepEqual(rows.map((r) => r.statusText), ["Waiting", "Sending", "Waiting", "Waiting"]);
+  assert.equal(rows[1].actionText, "Clock in");
+  assert.equal(rows[2].actionText, "Break start");
+  assert.equal(rows[0].note, "Saved on this iPad. Your admin has been told.");
+  assert.equal(rows[2].note, "Saved on this iPad. It will keep trying to send.");
+  assert.equal(rows[3].note, "");
+  assert.equal(rows[0].reason, undefined);
   assert.deepEqual(k.kioskSyncRows([], now), []);
 });
 
@@ -184,4 +188,16 @@ test("agoText", () => {
   assert.equal(k.agoText(now - 5 * 60000, now), "5 min ago");
   assert.equal(k.agoText(now - 2 * 3600000, now), "2 h ago");
   assert.equal(k.agoText(now - 49 * 3600000, now), "2 days ago");
+});
+
+test("punch capture fix: next kiosk punch skips backoffs and ones tried this run - never blocks the others", () => {
+  const now = 1000000;
+  const a = { requestId: "a", queuedAtMs: 1, status: "waiting", nextAttemptAtMs: now + 60000 };
+  const b = { requestId: "b", queuedAtMs: 2, status: "failed" }; // older build's failed row
+  const c = { requestId: "c", queuedAtMs: 3, status: "waiting" };
+  const s = { requestId: "s", queuedAtMs: 0, status: "synced" };
+  assert.equal(k.nextKioskToSend([a, b, c, s], now).requestId, "b");
+  assert.equal(k.nextKioskToSend([a, b, c, s], now, new Set(["b"])).requestId, "c");
+  assert.equal(k.nextKioskToSend([a, b, c, s], now, new Set(["b", "c"])), null);
+  assert.equal(k.nextKioskToSend([a], now + 60000).requestId, "a");
 });

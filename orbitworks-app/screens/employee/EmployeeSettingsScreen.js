@@ -84,7 +84,7 @@ export default function EmployeeSettingsScreen() {
   // Everything still on the phone, even saved a second ago (no badge
   // delay), read fresh when Log out is tapped.
   const countNow = useCallback(() => countEmployeeUnsent(companyId, employeeId), [companyId, employeeId]);
-  const sendNow = useCallback(() => syncPunchQueue(companyId, employeeId), [companyId, employeeId]);
+  const sendNow = useCallback(() => syncPunchQueue(companyId, employeeId, { now: true }), [companyId, employeeId]);
   const unsent = useLogoutUnsent({ countNow, sendNow, logOut });
   const onLogout = () => unsent.start();
 

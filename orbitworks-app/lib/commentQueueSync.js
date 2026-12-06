@@ -2,27 +2,28 @@ import { auth } from "./firebase";
 import { isOnline } from "./employeeClockApi";
 import { listAllPunches } from "./punchQueue";
 import { withTimeout } from "./punchQueueLogic";
-import { commentsToSend, runCommentSend } from "./commentQueueLogic";
+import { commentRetryAtMs, commentsToSend, runCommentSend } from "./commentQueueLogic";
 import {
   cleanupCommentQueue,
   listAllComments,
-  markCommentFailed,
+  markCommentRetryLater,
   markCommentSynced,
   markCommentSyncing,
   markCommentWaiting,
 } from "./commentQueue";
 import { commentExistsOnServer, createShiftComment, readClockInFromServer } from "./shiftCommentApi";
+import { reportPunchIssue } from "./punchSentry";
 
 // Employee App Phase 5 - sends the signed-in employee's saved shift
 // comments. Called by syncPunchQueue (lib/punchQueueSync.js) right after
-// the punches, in the same run - even when the punch queue is paused.
+// the punches, in the same run.
 //
 // Per comment, oldest first:
 //   clock-in still on the phone      -> left Waiting (next run)
-//   clock-in failed for good         -> Not synced
 //   then the send steps in runCommentSend (lib/commentQueueLogic.js):
-//   synced / Not synced / back to Waiting (signal - stop this run)
-// A Not synced comment never stops the others or the punches.
+//   synced / refused (punch capture fix: Waiting with a backoff, skipped -
+//   never Not synced) / back to Waiting (signal - stop this run)
+// A refused comment never stops the others or the punches.
 
 const CALL_TIMEOUT_MS = 20000;
 // Safety stop for one run.
@@ -32,12 +33,8 @@ export async function drainComments(companyId, employeeId) {
   await cleanupCommentQueue().catch(() => {});
   const uid = auth.currentUser && auth.currentUser.uid;
   if (!uid) return;
-  const list = commentsToSend(await listAllComments(), await listAllPunches(), companyId, employeeId);
-  for (const { comment, gate } of list.slice(0, MAX_PER_RUN)) {
-    if (gate === "fail") {
-      await markCommentFailed(comment.requestId, "clockInFailed");
-      continue;
-    }
+  const list = commentsToSend(await listAllComments(), await listAllPunches(), companyId, employeeId, Date.now());
+  for (const { comment } of list.slice(0, MAX_PER_RUN)) {
     if (!(await isOnline())) return;
     const keepGoing = await sendOne(comment, uid);
     if (!keepGoing) return;
@@ -60,8 +57,9 @@ async function sendOne(comment, uid) {
     await markCommentSynced(requestId);
     return true;
   }
-  if (out.result === "failed") {
-    await markCommentFailed(requestId, out.reason);
+  if (out.result === "refused") {
+    await markCommentRetryLater(requestId, out.reason, commentRetryAtMs(comment, Date.now()));
+    reportPunchIssue("employeeComment", "skipped", { companyId, requestId, action: "comment", reason: out.reason, attempts: comment.attempts + 1 });
     return true;
   }
   await markCommentWaiting(requestId);

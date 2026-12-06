@@ -243,7 +243,8 @@ function mine(rows, companyId, employeeId) {
 // ends: [{ row, gate: "send" | "fail" }]. A start waits for its 2 min
 // (notBeforeMs); an end waits while its start is still on the phone; every
 // row waits while its clock-in punch is still on the phone (same gate as
-// shift comments). A clock-in that failed for good fails its rows.
+// shift comments). Punch capture fix (12/06): a clock-in never fails for
+// good any more, so its rows just wait until it is sent.
 function siteExitsToSend(rows, punches, companyId, employeeId, nowMs) {
   const list = mine(rows, companyId, employeeId);
   const startWaiting = new Set(list.filter((r) => r.phase === "start" && (r.status === "waiting" || r.status === "syncing")).map((r) => r.exitId));

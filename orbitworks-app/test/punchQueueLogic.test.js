@@ -1,5 +1,6 @@
 // Employee App Phase 4 - offline punch queue rules (lib/punchQueueLogic.js):
-// error sorting, sync order, pausing, the 24 h PIN cleanup and how queued
+// error sorting, sync order (skip + backoff, punch capture fix), the PIN
+// cleanup, the photo retry and how queued
 // punches show on Home. Run: node --test test/punchQueueLogic.test.js
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -25,8 +26,7 @@ function item(fields) {
     status: "waiting",
     hasPin: false,
     syncedAt: null,
-    failKind: null,
-    siteName: "",
+        siteName: "",
     ...fields,
   };
 }
@@ -36,29 +36,36 @@ const err = (reason, code = "functions/failed-precondition", message = "x") => (
 
 // Phase 5: no Redo. The server already accepts the PIN that was right at
 // the punch's time, so a wrong PIN at sync is a lost punch like any other.
-test("error sorting: wrong PIN at sync -> Couldn't sync (no Redo)", () => {
-  assert.equal(q.failKind(err("wrongPin")), "couldntSync");
-  assert.equal(q.failKind(err("wrongPin", "functions/permission-denied")), "couldntSync");
+// Punch capture fix (12/06): no Failed state. The server records a queued
+// punch whenever WHO + WHEN are known, so on the phone a send that didn't
+// go through is only ever "signal" (stop this run), "held" (WHO
+// unconfirmed - long backoff) or "skip" (backoff, the others go on).
+test("error sorting: signal, timeout and server hiccups stop the run (stay Waiting)", () => {
+  assert.equal(q.sendErrorKind({ code: "timeout", message: "timed out" }), "signal");
+  assert.equal(q.sendErrorKind({ code: "functions/unavailable", message: "unavailable" }), "signal");
+  assert.equal(q.sendErrorKind({ code: "functions/internal", message: "internal" }), "signal");
+  assert.equal(q.sendErrorKind(err("generic", "functions/internal")), "signal");
+  assert.equal(q.sendErrorKind(new Error("Network request failed")), "signal");
 });
 
-test("error sorting: photo, older than 24 h, later punch already in -> Not recorded", () => {
-  for (const r of ["photo", "tooOld", "superseded"]) assert.equal(q.failKind(err(r)), "notRecorded", r);
-});
-
-test("error sorting: other permanent errors -> Couldn't sync", () => {
-  for (const r of ["inactive", "wrongAccount", "invalid", "wrongState", "badTime", "syncBlocked", "locked"]) {
-    assert.equal(q.failKind(err(r)), "couldntSync", r);
+test("error sorting: a login that no longer matches = held; anything else = skip (never Failed)", () => {
+  assert.equal(q.sendErrorKind(err("wrongAccount", "functions/permission-denied")), "held");
+  assert.equal(q.sendErrorKind({ code: "functions/permission-denied", message: "denied" }), "held");
+  for (const r of ["wrongPin", "photo", "tooOld", "superseded", "inactive", "invalid", "wrongState", "badTime", "syncBlocked", "locked", "notSignedIn"]) {
+    assert.equal(q.sendErrorKind(err(r)), "skip", r);
   }
-  assert.equal(q.failKind({ code: "functions/permission-denied", message: "denied" }), "couldntSync");
+  assert.equal(q.sendErrorKind(new Error("Photo upload failed with status 403")), "skip");
+  assert.equal(q.sendErrorKind(null), "skip");
+  assert.equal(q.failKind, undefined);
+  assert.equal(q.NOT_RECORDED_MESSAGE, undefined);
+  assert.equal(q.COULDNT_SYNC_MESSAGE, undefined);
 });
 
-test("error sorting: signal, timeout and server hiccups stay Waiting", () => {
-  assert.equal(q.failKind({ code: "timeout", message: "timed out" }), "retry");
-  assert.equal(q.failKind({ code: "functions/unavailable", message: "unavailable" }), "retry");
-  assert.equal(q.failKind({ code: "functions/internal", message: "internal" }), "retry");
-  assert.equal(q.failKind(err("generic", "functions/internal")), "retry");
-  assert.equal(q.failKind(new Error("Network request failed")), "retry");
-  assert.equal(q.failKind(null), "retry");
+test("backoff: 30 s, 1, 2, 5, 15, 30 min, then hourly; held waits at least 15 min", () => {
+  const S = 1000;
+  assert.deepEqual([1, 2, 3, 4, 5, 6, 7, 20].map((n) => q.backoffMs(n)), [30 * S, MIN, 2 * MIN, 5 * MIN, 15 * MIN, 30 * MIN, HOUR, HOUR]);
+  assert.equal(q.backoffMs(1, "held"), 15 * MIN);
+  assert.equal(q.backoffMs(7, "held"), HOUR);
 });
 
 test("signal errors save the online punch; real errors don't", () => {
@@ -71,22 +78,51 @@ test("signal errors save the online punch; real errors don't", () => {
   assert.equal(q.isSignalError(err("notSignedIn", "functions/unauthenticated")), false);
 });
 
-test("messages and the one action per Failed row", () => {
-  assert.equal(q.failMessage("notRecorded"), "Not recorded, tell your admin.");
-  assert.equal(q.failMessage("couldntSync"), "Couldn't sync, please speak to your supervisor.");
-  assert.equal(q.failMessage("redo"), "");
-  assert.equal(q.WRONG_PIN_MESSAGE, undefined);
-  // Remove is the only action - also for a row an older build left as "redo".
-  assert.equal(q.rowAction(item({ status: "failed", failKind: "redo" })), "remove");
-  assert.equal(q.rowAction(item({ status: "failed", failKind: "notRecorded" })), "remove");
-  assert.equal(q.rowAction(item({ status: "failed", failKind: "couldntSync" })), "remove");
-  assert.equal(q.rowAction(item({ status: "waiting" })), null);
-  assert.equal(q.rowAction(item({ status: "synced" })), null);
+test("calm notes: never red, never an action, system-fault wording", () => {
+  assert.equal(q.rowNote(item({ status: "synced", photoState: "pending" })), "Saved. Photo didn't upload - your admin will review.");
+  assert.equal(q.rowNote(item({ status: "synced", photoState: "gaveUp" })), "Saved. Photo didn't upload - your admin will review.");
+  assert.equal(q.rowNote(item({ status: "synced", captureIssues: ["pinNotVerified"] })), "Saved. Your admin will review this punch.");
+  assert.equal(q.rowNote(item({ status: "synced", captureIssues: [] })), "");
+  assert.equal(q.rowNote(item({ status: "waiting", lastErrorKind: "skip" })), "Saved on this phone. It will keep trying to send.");
+  assert.equal(q.rowNote(item({ status: "waiting", lastErrorKind: "held" })), "Saved on this phone. Your admin has been told.");
+  assert.equal(q.rowNote(item({ status: "waiting" })), "");
+  for (const n of [q.NOTE_PHOTO_PENDING, q.NOTE_REVIEW, q.NOTE_RETRYING, q.NOTE_HELD]) assert.doesNotMatch(n, /tell your admin|not recorded|not synced|failed|wrong/i);
+  // An older build's "failed" row shows as Waiting, orange - never red.
+  assert.equal(q.STATUS_LABELS.failed, "Waiting");
+  assert.equal(q.STATUS_TONES.failed, "orange");
+  assert.ok(!Object.values(q.STATUS_TONES).includes("red"));
+  assert.equal(q.rowAction, undefined);
+});
+
+test("photo retry: only when the server has no usable photo and the phone still has one", () => {
+  assert.equal(q.needsPhotoRetry(["photoUploadFailed"], true), true);
+  assert.equal(q.needsPhotoRetry(["imageCorrupted", "pinNotVerified"], true), true);
+  assert.equal(q.needsPhotoRetry(["photoUploadFailed"], false), false);
+  assert.equal(q.needsPhotoRetry(["photoTooOld"], true), false, "the punch already has its photo");
+  assert.equal(q.needsPhotoRetry(["pinNotVerified"], true), false);
+  assert.equal(q.needsPhotoRetry([], true), false);
+  assert.equal(q.PHOTO_MAX_UPLOAD_TRIES, 3);
+});
+
+test("photo retry: due rows only, backoff after a miss, gives up after too many tries or damaged files", () => {
+  const due = item({ status: "synced", photoState: "pending", photoLocalUri: "file://a.jpg", queuedAtMs: NOW - 2 * HOUR });
+  const later = item({ status: "synced", photoState: "pending", photoLocalUri: "file://b.jpg", nextPhotoAtMs: NOW + MIN });
+  const done = item({ status: "synced", photoState: "attached", photoLocalUri: null });
+  const noFile = item({ status: "synced", photoState: "pending", photoLocalUri: null });
+  const other = item({ employeeId: "emp2", status: "synced", photoState: "pending", photoLocalUri: "file://c.jpg" });
+  assert.deepEqual(q.photosToRetry([due, later, done, noFile, other], C, E, NOW).map((i) => i.requestId), [due.requestId]);
+
+  assert.deepEqual(q.photoRetryAfter(item({ photoAttempts: 0 }), "attached", NOW), { photoState: "attached", photoAttempts: 1, photoCorrupt: 0, nextPhotoAtMs: null });
+  const miss = q.photoRetryAfter(item({ photoAttempts: 1 }), "failed", NOW);
+  assert.equal(miss.photoState, "pending");
+  assert.equal(miss.nextPhotoAtMs, NOW + q.backoffMs(2));
+  assert.equal(q.photoRetryAfter(item({ photoAttempts: q.PHOTO_RETRY_MAX - 1 }), "failed", NOW).photoState, "gaveUp");
+  assert.equal(q.photoRetryAfter(item({ photoCorrupt: q.PHOTO_CORRUPT_MAX - 1 }), "corrupted", NOW).photoState, "gaveUp");
 });
 
 test("Home error text knows the new server reasons", () => {
-  const e = { code: "functions/failed-precondition", message: "Not recorded, tell your admin.", details: { reason: "tooOld" } };
-  assert.equal(h.clockErrorMessage(e, true), "Not recorded, tell your admin.");
+  const e = { code: "functions/failed-precondition", message: "The server's own text.", details: { reason: "tooOld" } };
+  assert.equal(h.clockErrorMessage(e, true), "The server's own text.");
 });
 
 // ---- sync order ----
@@ -110,14 +146,25 @@ test("sync order: a punch left Syncing (app killed) is sent again first", () => 
   assert.equal(q.nextToSend([b, a], C, E).requestId, a.requestId);
 });
 
-test("sync order: a punch that failed for good pauses everything behind it", () => {
-  const a = item({ status: "failed", failKind: "couldntSync", queuedAtMs: NOW - 2 * HOUR });
+test("sync order: a punch that can't be sent waits out its backoff and is SKIPPED - never blocks the ones after it", () => {
+  const a = item({ queuedAtMs: NOW - 2 * HOUR, nextAttemptAtMs: NOW + 5 * MIN, lastErrorKind: "skip" });
+  const b = item({ action: "breakStart", queuedAtMs: NOW - HOUR });
+  const c = item({ action: "breakEnd", queuedAtMs: NOW - 30 * MIN });
+  assert.equal(q.nextToSend([a, b, c], C, E, NOW).requestId, b.requestId);
+  b.status = "synced";
+  assert.equal(q.nextToSend([a, b, c], C, E, NOW).requestId, c.requestId);
+  c.status = "synced";
+  assert.equal(q.nextToSend([a, b, c], C, E, NOW), null);
+  // Once due it goes again (still oldest first).
+  assert.equal(q.nextToSend([a, b, c], C, E, NOW + 6 * MIN).requestId, a.requestId);
+  assert.equal(q.isPaused, undefined);
+  assert.equal(q.nextAttemptDueMs([a, b, c], C, E, NOW), NOW + 5 * MIN);
+});
+
+test("sync order: an older build's Failed row is sent again like a Waiting one", () => {
+  const a = item({ status: "failed", queuedAtMs: NOW - 2 * HOUR });
   const b = item({ queuedAtMs: NOW - HOUR });
-  assert.equal(q.nextToSend([a, b], C, E), null);
-  assert.equal(q.isPaused([a, b], C, E), true);
-  // Removed (row deleted) -> the queue carries on.
-  assert.equal(q.nextToSend([b], C, E).requestId, b.requestId);
-  assert.equal(q.isPaused([b], C, E), false);
+  assert.equal(q.nextToSend([a, b], C, E, NOW).requestId, a.requestId);
 });
 
 test("sync order: only the signed-in employee's punches are sent", () => {
@@ -126,16 +173,13 @@ test("sync order: only the signed-in employee's punches are sent", () => {
   const mineItem = item({ queuedAtMs: NOW - HOUR });
   assert.equal(q.nextToSend([other, otherCo, mineItem], C, E).requestId, mineItem.requestId);
   assert.equal(q.nextToSend([other, otherCo], C, E), null);
-  // Another employee's failed punch never pauses this one.
-  other.status = "failed";
-  assert.equal(q.isPaused([other, mineItem], C, E), false);
 });
 
-test("badge counts Waiting + Syncing + Failed; new punches queue behind them", () => {
+test("badge counts Waiting + Syncing (an older build's Failed row counts as Waiting)", () => {
   const items = [
     item({ status: "waiting" }),
     item({ status: "syncing" }),
-    item({ status: "failed", failKind: "notRecorded" }),
+    item({ status: "failed" }),
     item({ status: "synced", syncedAt: NOW - MIN }),
     item({ employeeId: "emp2" }),
   ];
@@ -144,7 +188,7 @@ test("badge counts Waiting + Syncing + Failed; new punches queue behind them", (
   assert.equal(q.hasQueueAhead([item({ status: "synced", syncedAt: NOW })], C, E), false);
 });
 
-test("Sync tab: newest first, synced rows for THIS WEEK only (Monday, company zone); failed always", () => {
+test("Sync tab: newest first, synced rows for THIS WEEK only (Monday, company zone); unsent always", () => {
   // NOW = Sun Nov 1 2026, 10:00 AM in Chicago -> the week started Mon Oct 26.
   const TZ = "America/Chicago";
   assert.equal(q.syncWindowStartKey(NOW, TZ), "2026-10-26");
@@ -152,8 +196,8 @@ test("Sync tab: newest first, synced rows for THIS WEEK only (Monday, company zo
   const sunLate = item({ status: "synced", queuedAtMs: Date.parse("2026-10-26T04:30:00Z"), syncedAt: NOW - 140 * HOUR }); // Sun Oct 25 11:30 PM CT
   const recent = item({ status: "synced", queuedAtMs: NOW - 3 * HOUR, syncedAt: NOW - 2 * HOUR });
   const waiting = item({ queuedAtMs: NOW - MIN });
-  const oldFailed = item({ status: "failed", failKind: "notRecorded", queuedAtMs: NOW - 30 * 24 * HOUR });
-  const lastWeekFailed = item({ status: "failed", failKind: "couldntSync", queuedAtMs: Date.parse("2026-10-20T15:00:00Z") });
+  const oldFailed = item({ status: "waiting", lastErrorKind: "skip", queuedAtMs: NOW - 30 * 24 * HOUR });
+  const lastWeekFailed = item({ status: "waiting", lastErrorKind: "held", queuedAtMs: Date.parse("2026-10-20T15:00:00Z") });
   const oldWaiting = item({ status: "waiting", queuedAtMs: NOW - 9 * 24 * HOUR });
   const rows = q.visibleItems([monEarly, sunLate, recent, waiting, oldFailed, lastWeekFailed, oldWaiting], C, E, NOW, TZ);
   assert.deepEqual(
@@ -175,18 +219,18 @@ test("cleanup keeps synced rows 8 days, so nothing the Sync tab shows is deleted
   const old = item({ status: "synced", queuedAtMs: NOW - 194 * HOUR, syncedAt: NOW - 193 * HOUR });
   const kept = item({ status: "synced", queuedAtMs: NOW - 7 * 24 * HOUR, syncedAt: NOW - 7 * 24 * HOUR });
   const waiting = item({ queuedAtMs: NOW - MIN });
-  const failed = item({ status: "failed", failKind: "notRecorded", queuedAtMs: NOW - 40 * 24 * HOUR });
-  assert.deepEqual(q.syncedToDrop([old, kept, waiting, failed], NOW), [old.requestId]);
+  const backedOff = item({ status: "waiting", lastErrorKind: "skip", queuedAtMs: NOW - 40 * 24 * HOUR });
+  assert.deepEqual(q.syncedToDrop([old, kept, waiting, backedOff], NOW), [old.requestId]);
   assert.ok(q.SYNCED_KEEP_MS >= (q.SYNC_TAB_DAYS + 1) * 24 * HOUR - 1);
 });
 
 // ---- 24 h PIN cleanup ----
 
-test("saved PIN: deleted once synced or failed", () => {
+test("saved PIN: deleted once synced - kept while it still has to send (even backed off)", () => {
   const synced = item({ hasPin: true, status: "synced", createdAt: NOW - MIN });
-  const failed = item({ hasPin: true, status: "failed", createdAt: NOW - MIN });
+  const backedOff = item({ hasPin: true, status: "waiting", lastErrorKind: "skip", createdAt: NOW - MIN });
   const waiting = item({ hasPin: true, status: "waiting", createdAt: NOW - MIN });
-  assert.deepEqual(q.pinsToDelete([synced, failed, waiting], NOW), [synced.requestId, failed.requestId]);
+  assert.deepEqual(q.pinsToDelete([synced, backedOff, waiting], NOW), [synced.requestId]);
 });
 
 test("saved PIN: B - kept at any age until the punch is sent (the server takes it at any age)", () => {
@@ -257,12 +301,12 @@ test("Home: a punch the server already has is not counted twice", () => {
   assert.equal(q.foldQueuedEvents([], [b], C, E, NOW).length, 0);
 });
 
-test("Home: a Failed clock-in still counts until removed; other employees never", () => {
-  const failed = item({ action: "in", status: "failed", failKind: "couldntSync" });
+test("Home: a backed-off clock-in still counts until it is sent; other employees never", () => {
+  const backedOff = item({ action: "in", status: "waiting", lastErrorKind: "skip", nextAttemptAtMs: NOW + HOUR });
   const other = item({ action: "in", employeeId: "emp2" });
-  const events = q.foldQueuedEvents([], [failed, other], C, E, NOW);
-  assert.deepEqual(events.map((e) => e.id), [failed.requestId]);
-  assert.equal(events[0].localStatus, "failed");
+  const events = q.foldQueuedEvents([], [backedOff, other], C, E, NOW);
+  assert.deepEqual(events.map((e) => e.id), [backedOff.requestId]);
+  assert.equal(events[0].localStatus, "waiting");
 });
 
 test("Sync tab / Last synced time text", () => {
@@ -272,7 +316,7 @@ test("Sync tab / Last synced time text", () => {
   assert.equal(q.formatWhen(NOW - 55 * MIN, NOW, TZ), "Today, 8:05 AM");
   assert.equal(q.formatWhen(NOW - 24 * HOUR, NOW, TZ), "Oct 31, 10:00 AM");
   assert.equal(q.STATUS_LABELS.waiting, "Waiting");
-  assert.equal(q.STATUS_TONES.failed, "red");
+  assert.equal(q.STATUS_TONES.failed, "orange");
 });
 
 test("offline Home copy: timestamps saved as millis, Home reads them the same", () => {
@@ -353,15 +397,16 @@ test("T15: clock set back, offline punch, app killed -> no fast wait, expected t
   assert.ok(punch.expectedAtMs - punch.queuedAtMs > 2 * MIN);
 });
 
-test("badge: a Waiting/Syncing punch counts only once 10 s old; Failed always; next change time", () => {
+test("badge: a Waiting/Syncing punch counts only once 10 s old (no Failed special case); next change time", () => {
   const items = [
     item({ status: "waiting", createdAt: NOW - 2 * SEC }),
     item({ status: "syncing", createdAt: NOW - 20 * SEC }),
-    item({ status: "failed", failKind: "couldntSync", createdAt: NOW - SEC }),
+    item({ status: "waiting", lastErrorKind: "skip", createdAt: NOW - SEC }),
   ];
-  assert.equal(q.badgeCount(items, C, E, NOW), 2);
+  assert.equal(q.badgeCount(items, C, E, NOW), 1);
   assert.equal(q.badgeCount(items, C, E), 3);
   assert.equal(q.nextBadgeChangeMs(items, C, E, NOW), NOW + 8 * SEC);
+  assert.equal(q.nextBadgeChangeMs([items[2]], C, E, NOW), NOW + 9 * SEC);
   assert.equal(q.nextBadgeChangeMs([item({ status: "synced", syncedAt: NOW })], C, E, NOW), null);
 });
 

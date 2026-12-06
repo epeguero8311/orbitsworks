@@ -7,6 +7,7 @@ import { useAuth } from "@/lib/AuthContext";
 import { SiteExitsNote } from "@/components/time/SiteExitsNote";
 import { lateLabel } from "@/lib/syncedLate";
 import { replacedSourceText } from "@/lib/punchFlags";
+import { CORRUPTION_ERROR_LABEL } from "@/lib/captureIssues";
 import { siteExitTone } from "@/lib/siteExits";
 import { formatGeofenceDistance } from "@/lib/geo";
 import { formatMinutesAsTime } from "@/lib/reportUtils";
@@ -320,6 +321,21 @@ function renderWarning(
       return (
         <AlertCard key={key} severity={w.severity} title="Punch needs a look">
           <Detail>{w.punches.map((p) => `${PUNCH_WORD[p.type] ?? p.type} ${whenLabel(p.atMs)}: ${p.items.join(", ")}`).join("; ")}</Detail>
+        </AlertCard>
+      );
+    case "captureIssue":
+      return (
+        <AlertCard key={key} severity={w.severity} title={CORRUPTION_ERROR_LABEL}>
+          <Detail>
+            Recorded, but the system couldn&apos;t capture everything.{" "}
+            {w.punches.map((p) => `${PUNCH_WORD[p.type] ?? p.type} ${whenLabel(p.atMs)}: ${p.items.join(", ")}`).join("; ")}
+          </Detail>
+        </AlertCard>
+      );
+    case "breakNoClockIn":
+      return (
+        <AlertCard key={key} severity={w.severity} title="Break with no clock-in">
+          <Detail>No clock-in was recorded before this break. Add the missing clock-in in Time Tracking, then approve the shift.</Detail>
         </AlertCard>
       );
     case "punchReplaced":

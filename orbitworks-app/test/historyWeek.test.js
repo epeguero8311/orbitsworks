@@ -188,7 +188,7 @@ test("items: every punch and break in order, lowercase company-time times", () =
   );
 });
 
-test("tags: Will sync / Synced late / Not synced from real events and the phone's queue", () => {
+test("tags: Will sync / Synced late (no Not synced - punch capture fix) from real events and the phone's queue", () => {
   const C = "co1";
   const E = "emp1";
   const qi = (requestId, action, local, status, failKind) => ({
@@ -224,21 +224,20 @@ test("tags: Will sync / Synced late / Not synced from real events and the phone'
   assert.equal(tags.s3, null);
   assert.equal(tags.q1, "willSync");
   assert.equal(tags.q2, "willSync");
-  assert.equal(tags.q3, "notSynced", "failed for good");
-  assert.equal(tags.q4, "notSynced", "a failed punch is always Not synced");
-  assert.equal(tags.q6, "notSynced", "an older build's Redo row too");
+  assert.equal(tags.q3, "willSync", "an older build's failed row will be sent again");
+  assert.equal(tags.q4, "willSync");
+  assert.equal(tags.q6, "willSync", "an older build's Redo row too");
   assert.equal(tags.q5, null, "just synced, server list not caught up");
-  assert.deepEqual(hist.TAG_LABELS, { willSync: "Will sync", syncedLate: "Synced late", notSynced: "Not synced" });
+  assert.deepEqual(hist.TAG_LABELS, { willSync: "Will sync", syncedLate: "Synced late" });
   // Tag colors (decided 2026-11-03): StatusPill tones.
-  assert.deepEqual(hist.TAG_TONES, { willSync: "blue", syncedLate: "neutral", notSynced: "red" });
+  assert.deepEqual(hist.TAG_TONES, { willSync: "blue", syncedLate: "neutral" });
 
   const mon = dayOf(week, "2026-11-02");
   const tue = dayOf(week, "2026-11-03");
   const wed = dayOf(week, "2026-11-04");
-  assert.deepEqual([mon.syncedLate, mon.willSync, mon.notSynced], [true, false, false]);
-  assert.deepEqual([tue.syncedLate, tue.willSync, tue.notSynced], [false, true, true]);
-  // Wednesday's failed punches are Not synced (no Redo), nothing will sync.
-  assert.deepEqual([wed.willSync, wed.notSynced, wed.inProgress], [false, true, true]);
+  assert.deepEqual([mon.syncedLate, mon.willSync, mon.notSynced], [true, false, undefined]);
+  assert.deepEqual([tue.syncedLate, tue.willSync], [false, true]);
+  assert.deepEqual([wed.willSync, wed.inProgress], [true, true]);
 });
 
 test("tags: a queued clock-in and clock-out made offline count as a closed shift (same as Home)", () => {
@@ -281,7 +280,6 @@ test("day card pills: what needs attention first, each with its color", () => {
     [
       { label: "Missing clock-out", tone: "orange" },
       { label: "In progress", tone: "green" },
-      { label: "Not synced", tone: "red" },
       { label: "Will sync", tone: "blue" },
       { label: "Synced late", tone: "neutral" },
     ]
@@ -362,10 +360,10 @@ test("my hours list: an open shift (0 counted until clock-out) still shows - In 
   ]);
 });
 
-test("my hours list: a day whose only punch failed to sync still shows; a 0-hour day with nothing to fix doesn't", () => {
-  const base = { workedMs: 0, inProgress: false, missingClockOut: false, notSynced: false };
+test("my hours list: a day whose only punch is still on the phone shows; a 0-hour day with nothing to fix doesn't", () => {
+  const base = { workedMs: 0, inProgress: false, missingClockOut: false, willSync: false };
   const days = [
-    { ...base, key: "a", notSynced: true },
+    { ...base, key: "a", willSync: true },
     { ...base, key: "b", hasActivity: true },
     { ...base, key: "c", workedMs: MIN },
   ];

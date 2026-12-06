@@ -53,15 +53,10 @@ test("gate: clock-in still waiting or syncing -> wait", () => {
 });
 
 // Phase 5: no Redo - a failed clock-in never syncs, whatever the reason.
-test("gate: a failed clock-in means the comment is Not synced (wrong PIN too)", () => {
-  assert.equal(c.commentGate(comment(), [punch({ status: "failed", failKind: "couldntSync", failReason: "wrongPin" })]), "fail");
-  // A row an older build left as "redo" can't be sent any more either.
-  assert.equal(c.commentGate(comment(), [punch({ status: "failed", failKind: "redo" })]), "fail");
-});
-
-test("gate: clock-in failed for good -> fail (Not synced)", () => {
-  assert.equal(c.commentGate(comment(), [punch({ status: "failed", failKind: "notRecorded" })]), "fail");
-  assert.equal(c.commentGate(comment(), [punch({ status: "failed", failKind: "couldntSync" })]), "fail");
+// Punch capture fix (12/06): there is no Failed clock-in - an older
+// build's failed row goes back to Waiting and is sent, so the comment waits.
+test("gate: an older build's failed clock-in just waits (it will be sent)", () => {
+  assert.equal(c.commentGate(comment(), [punch({ status: "failed" })]), "wait");
 });
 
 // ---- send order ----
@@ -73,35 +68,26 @@ test("to send: this employee's waiting comments, oldest first, waiting-on-clock-
   const other = comment({ employeeId: "emp2" });
   const otherCo = comment({ companyId: "co2" });
   const synced = comment({ status: "synced" });
-  const failed = comment({ status: "failed" });
+  const backedOff = comment({ madeAtMs: NOW - 55 * MIN, nextAttemptAtMs: NOW + MIN });
+  const oldFailed = comment({ madeAtMs: NOW - 20 * MIN, status: "failed" });
   const punches = [punch({ requestId: "in1" }), punch({ requestId: "in2", status: "waiting" })];
-  const out = c.commentsToSend([a, b, waitingOnPunch, other, otherCo, synced, failed], punches, CO, E);
+  const out = c.commentsToSend([a, b, waitingOnPunch, other, otherCo, synced, backedOff, oldFailed], punches, CO, E, NOW);
   assert.deepEqual(
     out.map((x) => [x.comment.requestId, x.gate]),
     [
       [b.requestId, "send"],
       [a.requestId, "send"],
+      [oldFailed.requestId, "send"],
     ]
   );
+  // Once its backoff is over it goes again.
+  assert.equal(c.commentsToSend([backedOff], punches, CO, E, NOW + 2 * MIN).length, 1);
+  assert.equal(c.commentRetryAtMs(comment({ attempts: 0 }), NOW), NOW + 30 * 1000);
 });
 
-test("to send: a comment whose clock-in failed for good comes back as fail, the rest still send", () => {
-  const dead = comment({ madeAtMs: NOW - 50 * MIN, clockEventId: "inDead" });
-  const ok = comment({ madeAtMs: NOW - 40 * MIN, clockEventId: "in1" });
-  const punches = [punch({ requestId: "in1" }), punch({ requestId: "inDead", status: "failed", failKind: "notRecorded" })];
-  const out = c.commentsToSend([ok, dead], punches, CO, E);
-  assert.deepEqual(
-    out.map((x) => [x.comment.requestId, x.gate]),
-    [
-      [dead.requestId, "fail"],
-      [ok.requestId, "send"],
-    ]
-  );
-});
-
-test("to send: a paused punch queue doesn't hold back a comment on a synced shift", () => {
+test("to send: a backed-off punch doesn't hold back a comment on a synced shift", () => {
   const ok = comment({ clockEventId: "in1" });
-  const punches = [punch({ requestId: "in1" }), punch({ requestId: "out9", action: "out", status: "failed", failKind: "couldntSync" })];
+  const punches = [punch({ requestId: "in1" }), punch({ requestId: "out9", action: "out", status: "waiting", nextAttemptAtMs: NOW + HOUR })];
   assert.equal(c.commentsToSend([ok], punches, CO, E).length, 1);
 });
 
@@ -270,14 +256,14 @@ test("send: fast phone clock -> refused with the time, lands without it on the o
   assert.equal(calls.exists, 1, "'already there?' checked before the retry");
 });
 
-test("send: refused for another reason (other employee's shift) -> retry also refused -> Not synced, exactly one retry", async () => {
+test("send: refused for another reason (other employee's shift) -> retry also refused -> refused (backoff, never Not synced), exactly one retry", async () => {
   const { io, calls } = fakeIo({ creates: [refused()], exists: [false] });
   const out = await c.runCommentSend(comment(), io);
-  assert.deepEqual(out, { result: "failed", reason: "refused" });
+  assert.deepEqual(out, { result: "refused", reason: "refused" });
   assert.equal(calls.create.length, 2, "exactly one retry");
   assert.equal("madeAtMs" in calls.create[0], true);
   assert.equal("madeAtMs" in calls.create[1], false);
-  assert.equal(calls.exists, 2, "checked before the retry and before Not synced");
+  assert.equal(calls.exists, 2, "checked before the retry and before giving up this run");
 });
 
 test("send: refused, but the first try had landed -> synced, no retry", async () => {
@@ -292,9 +278,9 @@ test("send: refused, the retry's reply lost but it landed -> synced", async () =
   assert.equal(calls.create.length, 2);
 });
 
-test("send: refused with no comment time -> no retry, Not synced", async () => {
+test("send: refused with no comment time -> no retry, refused (backoff)", async () => {
   const { io, calls } = fakeIo({ creates: [refused()], exists: [false] });
-  assert.deepEqual(await c.runCommentSend(comment({ madeAtMs: null }), io), { result: "failed", reason: "refused" });
+  assert.deepEqual(await c.runCommentSend(comment({ madeAtMs: null }), io), { result: "refused", reason: "refused" });
   assert.equal(calls.create.length, 1);
 });
 
@@ -319,15 +305,15 @@ test("send: signal problems -> waiting (create, the check, the retry, the clock-
   assert.deepEqual(await c.runCommentSend(comment({ attempts: 2 }), r.io), { result: "waiting" });
 });
 
-test("send: clock-in not on the server -> Not synced, nothing created", async () => {
+test("send: clock-in not on the server (yet) -> refused (backoff), nothing created", async () => {
   const { io, calls } = fakeIo({ clockIn: null });
-  assert.deepEqual(await c.runCommentSend(comment(), io), { result: "failed", reason: "clockInMissing" });
+  assert.deepEqual(await c.runCommentSend(comment(), io), { result: "refused", reason: "clockInMissing" });
   assert.equal(calls.create.length, 0);
 });
 
-test("send: saved note no longer valid -> Not synced, nothing created", async () => {
+test("send: saved note no longer valid -> refused (backoff), nothing created", async () => {
   const { io, calls } = fakeIo();
-  assert.deepEqual(await c.runCommentSend(comment({ note: "  " }), io), { result: "failed", reason: "invalid" });
+  assert.deepEqual(await c.runCommentSend(comment({ note: "  " }), io), { result: "refused", reason: "invalid" });
   assert.equal(calls.create.length, 0);
 });
 
@@ -340,7 +326,7 @@ test("send: the written doc has the server clock-in's site and this login's uid"
 
 // ---- cleanup ----
 
-test("cleanup: synced comments drop 4 days after syncing; waiting and Not synced stay", () => {
+test("cleanup: synced comments drop after SYNCED_KEEP_MS; unsent ones always stay", () => {
   const old = comment({ status: "synced", syncedAt: NOW - SYNCED_KEEP_MS });
   const fresh = comment({ status: "synced", syncedAt: NOW - DAY });
   const waiting = comment({ status: "waiting", createdAt: NOW - 30 * DAY });

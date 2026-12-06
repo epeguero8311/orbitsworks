@@ -19,7 +19,7 @@ import { computeApprovalsOvertime, type ApprovalOvertimeInfo } from "@/lib/appro
 import { useSites } from "@/lib/hooks/useSites";
 import { localDateKey, dateKey, startOfWeek } from "@/lib/reportUtils";
 import { applyAutoBreak } from "@/lib/autoBreak";
-import { evaluateSessionWarnings, type SessionWarning } from "@/lib/sessionWarnings";
+import { breakNoClockInWarnings, evaluateSessionWarnings, type SessionWarning } from "@/lib/sessionWarnings";
 import { useSiteExitsByClockIn } from "@/lib/hooks/useSiteExitsByClockIn";
 import { useShiftCommentsByClockIn } from "@/lib/hooks/useShiftCommentsByClockIn";
 import { clockInIds } from "@/lib/shiftComments";
@@ -93,6 +93,11 @@ export type ApprovalRow = {
   approvedByName: string | null;
   approvedAtMs: number | null;
   tipUpdatedAt: Date | null;
+  // Punch capture fix (12/06): a break with no clock-in before it (e.g.
+  // the clock-in is still on the phone, or was never recorded). Shown so
+  // it isn't lost; it can't be approved (there is no clock-in to hold the
+  // approval) - add the missing clock-in in Time Tracking. hours null.
+  missingClockIn?: boolean;
 };
 
 type EventWithId = Omit<ClockEvent, "id"> & { id: string };
@@ -339,10 +344,71 @@ export function useTimesheetApprovals(startDate: string, endDate: string = start
       // The widened fetch query above guarantees `empEvents` always spans
       // one full calendar week, in both Day and Week mode.
       let cumulativeWeekHours = 0;
+      // Punch capture fix: breaks with no clock-in before them get their
+      // own (not approvable) row instead of being dropped.
+      let orphanStart: EventWithId | null = null;
+      const pushOrphanBreak = (start: EventWithId | null, end: EventWithId | null) => {
+        const first = (start ?? end)!;
+        const firstTs = (first.adjustedTimestamp ?? first.timestamp)!.toDate();
+        const clockInEvent: ClockEvent = { ...first };
+        const clockOutEvent: ClockEvent = { ...(end ?? first) };
+        const sessionEvents: ClockEvent[] = [start, end].filter((e): e is EventWithId => !!e);
+        allRows.push({
+          key: `orphanBreak-${first.id}`,
+          employeeId: employee.id,
+          employeeName: employee.name,
+          companyName,
+          isSubcontractor,
+          date: localDateKey(firstTs),
+          siteName: first.siteName || "Not specified",
+          siteId: first.siteId ?? null,
+          hours: null,
+          breakHours: null,
+          regularHours: null,
+          overtimeHours: null,
+          status: "pending",
+          eventId: first.id,
+          clockInEvent,
+          clockOutEvent,
+          sessionEventIds: sessionEvents.map((e) => e.id),
+          isClockedInNow: false,
+          flags: [],
+          warnings: breakNoClockInWarnings(sessionEvents),
+          sessionEvents,
+          employeeEvents: empEvents,
+          comments: [],
+          siteExits: [],
+          punchComments: [],
+          jobId: null,
+          defaultJobId: employee.jobId ?? null,
+          defaultCustomRate: employee.jobId ? null : employee.hourlyRate ?? null,
+          tipCents: 0,
+          tipUpdatedByName: null,
+          approvedByName: null,
+          approvedAtMs: null,
+          tipUpdatedAt: null,
+          missingClockIn: true,
+        });
+      };
 
       for (const ev of empEvents) {
         const ts = (ev.adjustedTimestamp ?? ev.timestamp)?.toDate();
         if (!ts) continue;
+
+        if (!pendingIn && (ev.type === "breakStart" || ev.type === "breakEnd")) {
+          if (ev.type === "breakStart") {
+            if (orphanStart) pushOrphanBreak(orphanStart, null);
+            orphanStart = ev;
+          } else {
+            pushOrphanBreak(orphanStart, ev);
+            orphanStart = null;
+          }
+          continue;
+        }
+        if (orphanStart) {
+          pushOrphanBreak(orphanStart, null);
+          orphanStart = null;
+        }
 
         if (ev.type === "in") {
           pendingIn = ev;
@@ -491,6 +557,7 @@ export function useTimesheetApprovals(startDate: string, endDate: string = start
           sessionIds = [];
         }
       }
+      if (orphanStart) pushOrphanBreak(orphanStart, null);
     });
 
     // The events query above fetches one buffer day past endDate so an

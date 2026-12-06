@@ -88,3 +88,19 @@ test("12/02 early clock-out: from the clock-out's shiftCheck; more than Early cl
   assert.deepEqual(types(W.evaluateSessionWarnings(base)), ["shiftEarlyClockOut"]);
   assert.deepEqual(types(W.evaluateSessionWarnings({ ...base, earlyClockOutAfterMin: 120 })), []);
 });
+
+// ---- punch capture fix (12/06): a break with no clock-in ----
+
+test("break with no clock-in: red warning, plus a Corruption Error when its punches have capture issues", async () => {
+  const { breakNoClockInWarnings, WARNING_SEVERITY } = await import("../lib/sessionWarnings.ts");
+  const at = (ms) => ({ toMillis: () => ms });
+  const plain = breakNoClockInWarnings([{ id: "b1", type: "breakStart", timestamp: at(1) }]);
+  assert.deepEqual(plain, [{ type: "breakNoClockIn", severity: "red" }]);
+  const flagged = breakNoClockInWarnings([
+    { id: "b1", type: "breakStart", timestamp: at(1) },
+    { id: "b2", type: "breakEnd", timestamp: at(2), captureIssues: ["pinNotVerified"] },
+  ]);
+  assert.deepEqual(flagged.map((w) => w.type), ["breakNoClockIn", "captureIssue"]);
+  assert.equal(flagged[1].punches[0].id, "b2");
+  assert.equal(WARNING_SEVERITY.captureIssue, "red");
+});

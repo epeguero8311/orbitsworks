@@ -11,6 +11,7 @@ import { faceCheckLabel } from "@/lib/clockStatus";
 import { EventLocation } from "@/components/time/EventLocation";
 import { GeofenceDetail } from "@/components/time/GeofenceDetail";
 import { ClockPhotoBlock } from "@/components/time/ClockPhotoBlock";
+import { CorruptionErrorBadge } from "@/components/time/CorruptionErrorBadge";
 import { AdjustTimeControl } from "@/components/dashboard/clockEventDetail/AdjustTimeControl";
 import { AdjustmentHistoryList } from "@/components/dashboard/clockEventDetail/AdjustmentHistoryList";
 import { ShiftCommentsNote } from "@/components/time/ShiftCommentsNote";
@@ -92,15 +93,18 @@ export function EventSide({
         <p className="text-xs font-medium uppercase tracking-wide text-gray-600">
           {label}
         </p>
-        {(isAdjusted || hasHistory) && (
-          <button
-            type="button"
-            onClick={() => onToggleHistory(isShowingHistory ? null : event.id)}
-            className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700 hover:bg-amber-100"
-          >
-            Adjusted
-          </button>
-        )}
+        <div className="flex items-center gap-1.5">
+          <CorruptionErrorBadge event={event} />
+          {(isAdjusted || hasHistory) && (
+            <button
+              type="button"
+              onClick={() => onToggleHistory(isShowingHistory ? null : event.id)}
+              className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700 hover:bg-amber-100"
+            >
+              Adjusted
+            </button>
+          )}
+        </div>
       </div>
 
       <ClockPhotoBlock event={event} label={label} showReferenceCompare={showReferenceCompare} />

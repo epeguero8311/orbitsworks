@@ -5,6 +5,7 @@ import type { ClockEvent } from "@/lib/types";
 import { effectiveDate } from "@/lib/clockEventDetailUtils";
 import { sessionFaceTag, sessionPhotoView, sessionSourceTag } from "@/lib/sessionReview";
 import { ClockPhotoBlock } from "@/components/time/ClockPhotoBlock";
+import { CorruptionErrorBadge } from "@/components/time/CorruptionErrorBadge";
 import { AdjustTimeControl, type AdjustTimeProps } from "@/components/dashboard/clockEventDetail/AdjustTimeControl";
 import { AdjustmentHistoryList } from "@/components/dashboard/clockEventDetail/AdjustmentHistoryList";
 
@@ -38,15 +39,18 @@ export function SessionPhotoCard({
     <div className="rounded-lg border border-gray-200 p-4">
       <div className="flex items-center justify-between">
         <p className="text-xs font-medium uppercase tracking-wide text-gray-600">{label}</p>
-        {(event.adjustedTimestamp || history.length > 0) && (
-          <button
-            type="button"
-            onClick={() => setShowHistory((v) => !v)}
-            className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700 hover:bg-amber-100"
-          >
-            Adjusted
-          </button>
-        )}
+        <div className="flex items-center gap-1.5">
+          <CorruptionErrorBadge event={event} />
+          {(event.adjustedTimestamp || history.length > 0) && (
+            <button
+              type="button"
+              onClick={() => setShowHistory((v) => !v)}
+              className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700 hover:bg-amber-100"
+            >
+              Adjusted
+            </button>
+          )}
+        </div>
       </div>
 
       {view.kind === "placeholder" && !revealPhoto ? (

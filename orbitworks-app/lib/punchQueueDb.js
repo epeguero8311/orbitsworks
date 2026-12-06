@@ -7,15 +7,28 @@ import * as SQLite from "expo-sqlite";
 //
 // punch_queue: one row per saved punch. requestId is also the server's
 // event id, so a resend can never write a second event.
-//   status: waiting | syncing | synced | failed
-//   failKind: notRecorded | couldntSync (when failed; builds before Phase 5
-//             also wrote "redo" - treated like couldntSync, Remove only)
+//   status: waiting | syncing | synced (punch capture fix 12/06: no
+//           Failed state - an older build's "failed" rows are turned back
+//           into "waiting" on open, photoUploaded = 0, see below)
+//   failKind / failReason / failMessage: older builds only, cleared
 //   photoUploaded: 1 once the photo is in Storage for this attempt
+//   nextAttemptAtMs: a punch that didn't go through waits until then
+//                    (backoff) and is skipped meanwhile
+//   lastErrorKind: "skip" | "held" (punchQueueLogic sendErrorKind) - the
+//                  calm note on the Sync tab
+//   uploadFailures: failed photo uploads; at PHOTO_MAX_UPLOAD_TRIES the
+//                   punch is sent without its photo
+//   captureIssues: JSON list of what the server couldn't capture
+//   photoState: pending | attached | gaveUp - a photo still to attach to
+//               the recorded punch (attachClockPhoto), with photoAttempts,
+//               photoCorrupt and nextPhotoAtMs
 // punch_meta: small key/value rows (Last synced per employee).
 // comment_queue (Phase 5): one row per shift comment (lib/commentQueue.js).
 // requestId is also the shiftNotes doc id, so a resend can never write a
 // second comment.
-//   status: waiting | syncing | synced | failed (failed = Not synced)
+//   status: waiting | syncing | synced (punch capture fix: an older
+//   build's "failed" = Not synced rows go back to "waiting"; a comment that
+//   can't be sent waits with a backoff - nextAttemptAtMs, lastErrorKind)
 // site_fence (Phase 8): one row per tracked shift (clockInEventId), its
 // state as JSON (lib/siteExitLogic.js). Holds the site's place and radius,
 // never the worker's own trail.
@@ -167,5 +180,36 @@ async function openDb() {
   ]) {
     if (!have.has(name)) await db.execAsync(`ALTER TABLE punch_queue ADD COLUMN ${name} ${type}`);
   }
+  // Punch capture fix (12/06): backoff + skip, photo sent later.
+  for (const [name, type] of [
+    ["nextAttemptAtMs", "INTEGER"],
+    ["lastErrorKind", "TEXT"],
+    ["uploadFailures", "INTEGER NOT NULL DEFAULT 0"],
+    ["captureIssues", "TEXT"],
+    ["photoState", "TEXT"],
+    ["photoAttempts", "INTEGER NOT NULL DEFAULT 0"],
+    ["photoCorrupt", "INTEGER NOT NULL DEFAULT 0"],
+    ["nextPhotoAtMs", "INTEGER"],
+  ]) {
+    if (!have.has(name)) await db.execAsync(`ALTER TABLE punch_queue ADD COLUMN ${name} ${type}`);
+  }
+  const commentCols = new Set((await db.getAllAsync("PRAGMA table_info(comment_queue)")).map((c) => c.name));
+  for (const [name, type] of [
+    ["nextAttemptAtMs", "INTEGER"],
+    ["lastErrorKind", "TEXT"],
+  ]) {
+    if (!commentCols.has(name)) await db.execAsync(`ALTER TABLE comment_queue ADD COLUMN ${name} ${type}`);
+  }
+  // Punch capture fix migration: no punch or comment is ever Failed for
+  // good any more. Rows an older build failed go back to Waiting; a punch's
+  // photo is uploaded again (its local file was kept). Its PIN was deleted
+  // when it failed, so it is sent with pinNotVerified (the server records
+  // it and flags it). Runs on every open - a no-op once there are none.
+  await db.execAsync(`
+    UPDATE punch_queue SET status = 'waiting', photoUploaded = 0, failKind = NULL, failReason = NULL, failMessage = NULL,
+      nextAttemptAtMs = NULL, lastErrorKind = NULL WHERE status = 'failed';
+    UPDATE comment_queue SET status = 'waiting', failReason = NULL, failMessage = NULL,
+      nextAttemptAtMs = NULL, lastErrorKind = NULL WHERE status = 'failed';
+  `);
   return db;
 }

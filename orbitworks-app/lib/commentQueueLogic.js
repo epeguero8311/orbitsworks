@@ -10,20 +10,21 @@
 // by firestore.rules (isValidEmployeeShiftNoteCreate):
 //   - sent only once its clock-in is on the server
 //   - a resend first checks if the comment is already there (no duplicates)
-//   - a comment whose clock-in failed for good, or that the rules refuse,
-//     ends "Not synced" - it never stops punches or other comments
+//   - punch capture fix (12/06): a comment the server refuses (or whose
+//     clock-in isn't there yet) waits with a backoff and is tried again -
+//     never "Not synced", never removed, never stops punches or other
+//     comments
 //   - a comment refused because of its time (fast phone clock) is sent
 //     once more without the time (runCommentSend)
 
 const { dayKey, toMs } = require("./employeeHome");
-const { SYNCED_KEEP_MS, syncWindowStartKey } = require("./punchQueueLogic");
+const { SYNCED_KEEP_MS, backoffMs, syncWindowStartKey } = require("./punchQueueLogic");
 const { TAG_LABELS, TAG_TONES } = require("./historyDays");
 const { validateShiftComment } = require("./validators/shiftComment");
 
 const COMMENT_SOURCE = "employeeApp";
-const COMMENT_NOT_SYNCED_MESSAGE = "Not synced, tell your admin.";
-
-// status: "waiting" | "syncing" | "synced" | "failed" (failed = Not synced)
+// status: "waiting" | "syncing" | "synced" ("failed" = an older build's
+// Not synced row, turned back into "waiting" when the store opens)
 
 function mine(items, companyId, employeeId) {
   return items.filter((i) => i.companyId === companyId && i.employeeId === employeeId);
@@ -32,22 +33,21 @@ function mine(items, companyId, employeeId) {
 // What the comment's clock-in allows right now:
 //   "send" - the clock-in is on the server: its punch synced, or it isn't
 //            on the phone at all (made online and already cleaned up)
-//   "wait" - the clock-in is still on the phone: waiting or syncing
-//   "fail" - the clock-in failed (for good - there is no Redo; it can only
-//            be removed), so the comment can never sync
+//   "wait" - the clock-in is still on the phone (punch capture fix: it
+//            always gets sent in the end - there is no Failed clock-in)
 function commentGate(comment, punches) {
   const clockIn = punches.find((p) => p.requestId === comment.clockEventId);
   if (!clockIn || clockIn.status === "synced") return "send";
-  if (clockIn.status === "failed") return "fail";
   return "wait";
 }
 
-// This employee's waiting comments that can be handled now, oldest first:
-// [{ comment, gate: "send" | "fail" }]. Comments still waiting on their
-// clock-in are left for a later run.
-function commentsToSend(comments, punches, companyId, employeeId) {
+// This employee's waiting comments that can be sent now, oldest first:
+// [{ comment, gate: "send" }]. Comments still waiting on their clock-in,
+// or on their backoff (nowMs given), are left for a later run.
+function commentsToSend(comments, punches, companyId, employeeId, nowMs) {
   return mine(comments, companyId, employeeId)
-    .filter((i) => i.status === "waiting")
+    .filter((i) => i.status === "waiting" || i.status === "failed")
+    .filter((i) => typeof nowMs !== "number" || !i.nextAttemptAtMs || i.nextAttemptAtMs <= nowMs)
     .sort((a, b) => (a.madeAtMs || 0) - (b.madeAtMs || 0) || a.createdAt - b.createdAt)
     .map((comment) => ({ comment, gate: commentGate(comment, punches) }))
     .filter((x) => x.gate !== "wait");
@@ -58,7 +58,8 @@ function commentsToSend(comments, punches, companyId, employeeId) {
 // hiccups, a sign-in token refresh) is tried again later.
 const REFUSED_CODES = ["permission-denied", "invalid-argument", "failed-precondition", "not-found", "already-exists"];
 
-//   "refused" - check if the comment is already there; if not, Not synced
+//   "refused" - check if the comment is already there; if not, wait with a
+//               backoff and try again later (punch capture fix)
 //   "retry"   - back to Waiting, stop this run
 function commentErrorKind(err) {
   const raw = err && typeof err.code === "string" ? err.code : "";
@@ -110,27 +111,28 @@ function commentDoc(comment, { uid, clockIn }) {
 //   exists()       - is the comment's doc already on the server?
 //   readClockIn()  - the clock-in as the server has it, or null
 //   create(fields) - create the comment's doc (always the same doc id)
-// Returns { result: "synced", timeDropped } | { result: "failed", reason }
-// | { result: "waiting" } (signal problem - try again later).
+// Returns { result: "synced", timeDropped } | { result: "refused", reason }
+// (try again after a backoff) | { result: "waiting" } (signal problem -
+// try again on the next run).
 //
 // Fast phone clock: the rule refuses a comment time more than 2 min ahead
 // of the server. So when a comment WITH a time is refused (and isn't
 // already there), it is sent ONCE more without the time - same doc id. If
-// that is refused too, it is Not synced for good (e.g. not the employee's
-// shift). "Already there?" is checked before the retry and before Not
-// synced, so a lost reply never makes a duplicate or a false Not synced.
+// that is refused too, it waits with a backoff (punch capture fix - never
+// Not synced). "Already there?" is checked before every retry, so a lost
+// reply never makes a duplicate.
 async function runCommentSend(comment, io) {
   try {
     // A resend: an earlier try may have landed with its reply lost.
     if (comment.attempts > 0 && (await io.exists())) return { result: "synced", timeDropped: false };
     const clockIn = await io.readClockIn();
-    if (!clockIn) return { result: "failed", reason: "clockInMissing" };
+    if (!clockIn) return { result: "refused", reason: "clockInMissing" };
     let fields;
     try {
       fields = commentDoc(comment, { uid: io.uid, clockIn });
     } catch {
       // The saved note no longer passes the checks - it never will.
-      return { result: "failed", reason: "invalid" };
+      return { result: "refused", reason: "invalid" };
     }
 
     try {
@@ -142,7 +144,7 @@ async function runCommentSend(comment, io) {
     // Refused. A create on an id that is already there counts as an
     // update, which the rules never allow - so check first.
     if (await io.exists()) return { result: "synced", timeDropped: false };
-    if (!("madeAtMs" in fields)) return { result: "failed", reason: "refused" };
+    if (!("madeAtMs" in fields)) return { result: "refused", reason: "refused" };
 
     // The one retry, without the comment time.
     const withoutTime = { ...fields };
@@ -154,11 +156,16 @@ async function runCommentSend(comment, io) {
       if (commentErrorKind(err) !== "refused") return { result: "waiting" };
     }
     if (await io.exists()) return { result: "synced", timeDropped: true };
-    return { result: "failed", reason: "refused" };
+    return { result: "refused", reason: "refused" };
   } catch {
     // exists() / readClockIn() couldn't reach the server.
     return { result: "waiting" };
   }
+}
+
+// Punch capture fix: when a refused comment is tried again.
+function commentRetryAtMs(comment, nowMs) {
+  return nowMs + backoffMs((comment.attempts || 0) + 1);
 }
 
 // The checked fields of a new comment (the Comments screen's input).
@@ -171,8 +178,8 @@ function newCommentFields(input, nowMs) {
   return checked.value;
 }
 
-// Synced comments to drop from the phone (any employee): 4 days after
-// syncing, same as punches. Waiting and Not synced comments stay.
+// Synced comments to drop from the phone (any employee): 8 days after
+// syncing, same as punches. Waiting comments stay.
 function commentsToDrop(comments, nowMs) {
   return comments.filter((i) => i.status === "synced" && nowMs - (i.syncedAt || 0) >= SYNCED_KEEP_MS).map((i) => i.requestId);
 }
@@ -181,8 +188,7 @@ function commentsToDrop(comments, nowMs) {
 
 // A comment's sync pill, same words and colors as History's tags.
 function commentTag(status) {
-  if (status === "waiting" || status === "syncing") return { label: TAG_LABELS.willSync, tone: TAG_TONES.willSync };
-  if (status === "failed") return { label: TAG_LABELS.notSynced, tone: TAG_TONES.notSynced };
+  if (status === "waiting" || status === "syncing" || status === "failed") return { label: TAG_LABELS.willSync, tone: TAG_TONES.willSync };
   return null;
 }
 
@@ -262,7 +268,7 @@ module.exports = {
   notePreview,
   syncTabRows,
   COMMENT_SOURCE,
-  COMMENT_NOT_SYNCED_MESSAGE,
+  commentRetryAtMs,
   commentGate,
   commentsToSend,
   commentErrorKind,

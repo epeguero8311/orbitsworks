@@ -1,8 +1,7 @@
 import * as Crypto from "expo-crypto";
 import { getPunchDb, runPunchWrite } from "./punchQueueDb";
-import { removeWithReport } from "./removedReports";
 import { kickPunchSync, notifyPunchQueue } from "./punchQueueEvents";
-import { COMMENT_NOT_SYNCED_MESSAGE, commentsToDrop, newCommentFields } from "./commentQueueLogic";
+import { commentsToDrop, newCommentFields } from "./commentQueueLogic";
 
 // Employee App Phase 5 - saving, reading and updating shift comments kept
 // on the phone (comment_queue in employee_punches.db). Same pattern as
@@ -19,9 +18,9 @@ function toItem(row) {
     madeAtMs: row.madeAtMs,
     createdByName: row.createdByName || "",
     status: row.status,
-    failReason: row.failReason || null,
-    failMessage: row.failMessage || "",
     attempts: row.attempts,
+    nextAttemptAtMs: Number.isFinite(row.nextAttemptAtMs) ? row.nextAttemptAtMs : null,
+    lastErrorKind: row.lastErrorKind || null,
     createdAt: row.createdAt,
     syncedAt: row.syncedAt || null,
   };
@@ -70,27 +69,15 @@ export function markCommentWaiting(requestId) {
   return update(requestId, "status = 'waiting'", []);
 }
 
-// Synced: the row stays 4 days (Sync tab), then cleanup drops it.
+// Synced: the row stays 8 days (Sync tab), then cleanup drops it.
 export function markCommentSynced(requestId) {
-  return update(requestId, "status = 'synced', syncedAt = ?, failReason = NULL, failMessage = NULL", [Date.now()]);
+  return update(requestId, "status = 'synced', syncedAt = ?, failReason = NULL, failMessage = NULL, nextAttemptAtMs = NULL, lastErrorKind = NULL", [Date.now()]);
 }
 
-// Not synced, for good. reason: clockInFailed | clockInMissing | refused | invalid.
-export function markCommentFailed(requestId, reason) {
-  return update(requestId, "status = 'failed', failReason = ?, failMessage = ?", [reason || null, COMMENT_NOT_SYNCED_MESSAGE]);
-}
-
-// Remove (a Not synced row only, after the employee confirms). RC1
-// follow-up: the admin's report is saved in the same transaction.
-export async function removeComment(requestId) {
-  const db = await getPunchDb();
-  const row = await db.getFirstAsync("SELECT * FROM comment_queue WHERE requestId = ?", [requestId]);
-  const item = row ? toItem(row) : null;
-  if (!item || item.status !== "failed") return false;
-  await removeWithReport("comment", item, "DELETE FROM comment_queue WHERE requestId = ? AND status = 'failed'");
-  notifyPunchQueue();
-  kickPunchSync();
-  return true;
+// Punch capture fix (12/06): refused - Waiting again, tried after a
+// backoff (never Not synced, never removed). reason is kept for Sentry.
+export function markCommentRetryLater(requestId, reason, nextAttemptAtMs) {
+  return update(requestId, "status = 'waiting', failReason = ?, lastErrorKind = 'skip', nextAttemptAtMs = ?", [reason || null, nextAttemptAtMs]);
 }
 
 // Housekeeping for every employee on this phone: drops synced comments

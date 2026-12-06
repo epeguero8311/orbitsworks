@@ -66,19 +66,19 @@ function formatEventTime(ms, timeZone) {
 // ---- Phase 5: this week from real clock events ----
 
 // Sync tags on a punch (decided 2026-11-03):
-//   willSync   - still on the phone: Waiting or Syncing
-//   notSynced  - failed on the phone (always for good - no Redo; it can
-//                only be removed)
+//   willSync   - still on the phone: Waiting or Syncing (punch capture
+//                fix 12/06: there is no "Not synced" any more - a punch
+//                that can't be sent yet keeps trying; an older build's
+//                failed row is Will sync too)
 //   syncedLate - the server's syncedLate flag (arrived 5+ min late)
-// Tones are StatusPill tones: Will sync blue, Synced late gray (neutral),
-// Not synced red; In progress green, Missing clock-out orange.
-const TAG_LABELS = { willSync: "Will sync", syncedLate: "Synced late", notSynced: "Not synced" };
-const TAG_TONES = { willSync: "blue", syncedLate: "neutral", notSynced: "red" };
+// Tones are StatusPill tones: Will sync blue, Synced late gray (neutral);
+// In progress green, Missing clock-out orange.
+const TAG_LABELS = { willSync: "Will sync", syncedLate: "Synced late" };
+const TAG_TONES = { willSync: "blue", syncedLate: "neutral" };
 
 function punchTag(event) {
   if (event.queued && event.localStatus) {
-    if (event.localStatus === "waiting" || event.localStatus === "syncing") return "willSync";
-    if (event.localStatus === "failed") return "notSynced";
+    if (event.localStatus === "waiting" || event.localStatus === "syncing" || event.localStatus === "failed") return "willSync";
     return null;
   }
   return event.syncedLate === true ? "syncedLate" : null;
@@ -118,7 +118,7 @@ function weekDayKeys(nowMs, timeZone) {
 // Punches whose clock-in isn't in the list show on their own day, no hours.
 //   -> { days: [{ key, label, dateLabel, workedMs, breakMs, shiftMs,
 //        hasActivity, inProgress, missingClockOut, willSync, syncedLate,
-//        notSynced, items: [{ id, type, label, tone, time, tag }] }] }
+//        items: [{ id, type, label, tone, time, tag }] }] }
 function buildWeekHistory(events, nowMs, timeZone, breaks) {
   const { shifts, orphans } = walkShifts(events.filter((e) => EVENT_LABELS[e.type]), breaks);
   const last = shifts[shifts.length - 1];
@@ -136,7 +136,6 @@ function buildWeekHistory(events, nowMs, timeZone, breaks) {
     missingClockOut: false,
     willSync: false,
     syncedLate: false,
-    notSynced: false,
     items: [],
     sortMs: [],
   }));
@@ -189,7 +188,6 @@ function buildWeekHistory(events, nowMs, timeZone, breaks) {
 const DAY_BADGES = [
   ["missingClockOut", "Missing clock-out", "orange"],
   ["inProgress", "In progress", "green"],
-  ["notSynced", TAG_LABELS.notSynced, TAG_TONES.notSynced],
   ["willSync", TAG_LABELS.willSync, TAG_TONES.willSync],
   ["syncedLate", TAG_LABELS.syncedLate, TAG_TONES.syncedLate],
 ];
@@ -218,11 +216,11 @@ function timelineRows(day) {
 // a day off has no row). A day with an open shift has 0 counted hours
 // until the clock-out (closed shifts only, same as Home), so it stays
 // listed while it's In progress or has a Missing clock-out; so does a day
-// with a punch that failed to sync. Never changes the hours themselves.
+// with a punch still on the phone (Will sync). Never changes the hours themselves.
 // days = buildWeekHistory's days, order kept.
 function workedDays(days) {
   if (!Array.isArray(days)) return [];
-  return days.filter((d) => d.workedMs > 0 || d.inProgress || d.missingClockOut || d.notSynced);
+  return days.filter((d) => d.workedMs > 0 || d.inProgress || d.missingClockOut || d.willSync);
 }
 
 // One day of this week by its "YYYY-MM-DD" key, or null (e.g. a day from

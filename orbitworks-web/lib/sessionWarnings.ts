@@ -2,7 +2,7 @@ import type { Timestamp } from "firebase/firestore";
 import type { ClockEvent, SiteExit } from "@/lib/types";
 import { redSiteExits } from "@/lib/siteExits";
 import { syncedLatePunches, type SyncedLatePunch } from "@/lib/syncedLate";
-import { punchProblems, replacedPunches, type FlaggedPunch, type ReplacedPunch } from "@/lib/punchFlags";
+import { captureProblems, punchProblems, replacedPunches, type FlaggedPunch, type ReplacedPunch } from "@/lib/punchFlags";
 import type { Alerts, FaceVerificationSettings } from "@/lib/hooks/useCompanySettings";
 import { faceWarningType, FACE_LOW_CONFIDENCE_FLOOR } from "@/lib/faceWarnings";
 
@@ -44,6 +44,13 @@ export type SessionWarningType =
   // real queued punch that replaced auto / hand-entered events (yellow).
   | "punchProblem"
   | "punchReplaced"
+  // Punch capture fix (12/06): a punch recorded although the system
+  // couldn't capture everything (ClockEvent.captureIssues) - "Corruption
+  // Error", red, never blocks approval.
+  | "captureIssue"
+  // Punch capture fix: a break with no clock-in before it (its own row,
+  // not approvable until the clock-in is there).
+  | "breakNoClockIn"
   // Overtime (Task 1) rule 11: an approved shift's frozen OT no longer
   // matches what an edit elsewhere in the week now gives - re-approve.
   | "overtimeChanged"
@@ -86,6 +93,8 @@ export const WARNING_SEVERITY: Record<SessionWarningType, WarningSeverity> = {
   syncedLate: "yellow",
   punchProblem: "red",
   punchReplaced: "yellow",
+  captureIssue: "red",
+  breakNoClockIn: "red",
   overtimeChanged: "yellow",
   shiftEarlyClockIn: "yellow",
   shiftWrongSite: "red",
@@ -127,6 +136,8 @@ export type SessionWarning =
   | { type: "syncedLate"; severity: WarningSeverity; punches: SyncedLatePunch[] }
   | { type: "punchProblem"; severity: WarningSeverity; punches: FlaggedPunch[] }
   | { type: "punchReplaced"; severity: WarningSeverity; punches: ReplacedPunch[] }
+  | { type: "captureIssue"; severity: WarningSeverity; punches: FlaggedPunch[] }
+  | { type: "breakNoClockIn"; severity: WarningSeverity }
   | {
       type: "autoClockOut";
       severity: WarningSeverity;
@@ -366,6 +377,9 @@ export function evaluateSessionWarnings(input: EvaluateSessionWarningsInput): Se
   const sessionEvents = input.sessionEvents ?? [clockInEvent, clockOutEvent];
   const problems = punchProblems(sessionEvents);
   if (problems.length > 0) warnings.push(withSeverity("punchProblem", { punches: problems }));
+  // Punch capture fix - not gated by a toggle (about the record itself).
+  const capture = captureProblems(sessionEvents);
+  if (capture.length > 0) warnings.push(withSeverity("captureIssue", { punches: capture }));
   const replaced = replacedPunches(sessionEvents);
   if (replaced.length > 0) warnings.push(withSeverity("punchReplaced", { punches: replaced }));
 
@@ -385,6 +399,15 @@ export function evaluateSessionWarnings(input: EvaluateSessionWarningsInput): Se
     if (type) warnings.push(withSeverity(type, { direction, event }));
   }
 
+  return warnings;
+}
+
+// Punch capture fix (12/06): the warnings on an Approvals row for a break
+// with no clock-in - that, plus any Corruption Error on its punches.
+export function breakNoClockInWarnings(events: ClockEvent[]): SessionWarning[] {
+  const warnings: SessionWarning[] = [{ type: "breakNoClockIn", severity: WARNING_SEVERITY.breakNoClockIn }];
+  const capture = captureProblems(events);
+  if (capture.length > 0) warnings.push({ type: "captureIssue", severity: WARNING_SEVERITY.captureIssue, punches: capture });
   return warnings;
 }
 

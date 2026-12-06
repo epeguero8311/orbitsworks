@@ -18,6 +18,7 @@ import { withAnchor } from "./clockAnchor";
 
 const punchFn = httpsCallable(functions, "employeeClockPunch", { timeout: 30000 });
 const homeSiteFn = httpsCallable(functions, "getEmployeeHomeSite", { timeout: 15000 });
+const attachPhotoFn = httpsCallable(functions, "attachClockPhoto", { timeout: 30000 });
 
 
 // One id per punch attempt. Reused for retries of the same punch, so a reply
@@ -52,7 +53,10 @@ export async function uploadClockPhoto({ companyId, employeeId, requestId, local
 // phone expected it to be (phoneClockOff). See employeeClockQueued.ts.
 // B (2026-11-21): lastServerMs = the phone's last server contact before the
 // punch; photoMissing = a queued clock in/out sent without its lost photo.
-export async function sendPunch({ action, requestId, pin, photoPath, queuedAtMs, waitMs, expectedAtMs, lastServerMs, photoMissing, location }) {
+// Punch capture fix (12/06): pin / photoPath may be missing on a queued
+// punch; captureIssues = what the phone couldn't capture (photoUploadFailed,
+// pinNotVerified) - the server records it and flags it.
+export async function sendPunch({ action, requestId, pin, photoPath, queuedAtMs, waitMs, expectedAtMs, lastServerMs, photoMissing, location, captureIssues }) {
   const data = { action, requestId };
   if (pin) data.pin = pin;
   if (photoPath) data.photoPath = photoPath;
@@ -62,10 +66,19 @@ export async function sendPunch({ action, requestId, pin, photoPath, queuedAtMs,
     if (Number.isFinite(expectedAtMs)) data.expectedAtMs = Math.round(expectedAtMs);
     if (Number.isFinite(lastServerMs) && lastServerMs > 0) data.lastServerMs = Math.round(lastServerMs);
     if (photoMissing === true && !photoPath) data.photoMissing = true;
+    if (Array.isArray(captureIssues) && captureIssues.length > 0) data.captureIssues = captureIssues;
   }
   // Phase 6: null = no fix; undefined (a row saved before Phase 6) = no field.
   if (location !== undefined) data.location = location;
   const res = await withAnchor(() => punchFn(data));
+  return res.data;
+}
+
+// Punch capture fix: attach a photo that uploaded after its punch was
+// recorded. -> { status: "attached" | "already" | "corrupted" }; throws
+// (reason noEvent / noPhoto, or a signal problem) = try again later.
+export async function attachClockPhoto(requestId) {
+  const res = await withAnchor(() => attachPhotoFn({ requestId }));
   return res.data;
 }
 

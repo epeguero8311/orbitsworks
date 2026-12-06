@@ -124,7 +124,7 @@ test("appStoppedGapStart: the later of last alive and boot", () => {
   assert.equal(L.appStoppedGapStart({ lastAliveMs: 100, nowMs: 1000, uptimeMs: null }), 100);
 });
 
-test("queue gate: 2 min wait, start before end, clock-in still on the phone waits, failed clock-in fails", () => {
+test("queue gate: 2 min wait, start before end, clock-in still on the phone waits, an older build's failed clock-in waits (punch capture fix)", () => {
   const row = (o) => ({ requestId: o.exitId + o.phase, companyId: "c", employeeId: "e", clockInEventId: "shift1", status: "waiting", kind: "left", ...o });
   const rows = [
     row({ exitId: "a", phase: "start", atMs: 10, notBeforeMs: 10 + 2 * MIN }),
@@ -138,7 +138,7 @@ test("queue gate: 2 min wait, start before end, clock-in still on the phone wait
   const startSent = rows.map((r) => (r.exitId === "b" && r.phase === "start" ? { ...r, status: "synced" } : r));
   assert.deepEqual(ids(L.siteExitsToSend(startSent, synced, "c", "e", 3 * MIN)), ["b:end", "a:start"]);
   assert.deepEqual(L.siteExitsToSend(rows, [{ requestId: "shift1", action: "in", status: "waiting" }], "c", "e", 100), []);
-  assert.deepEqual(L.siteExitsToSend(rows, [{ requestId: "shift1", action: "in", status: "failed" }], "c", "e", 100).map((x) => x.gate), ["fail"]);
+  assert.deepEqual(L.siteExitsToSend(rows, [{ requestId: "shift1", action: "in", status: "failed" }], "c", "e", 100), []);
 });
 
 test("counts, drop, made on this phone, notification text", () => {

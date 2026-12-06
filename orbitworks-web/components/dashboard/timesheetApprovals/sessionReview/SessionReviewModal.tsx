@@ -264,8 +264,8 @@ function SessionReviewBody({
       <div className="mt-4 grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_300px]">
         <div className="min-w-0">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <SessionPhotoCard label="Clock in" event={row.clockInEvent} canEdit={r.canEdit} adjust={adjust} />
-            <SessionPhotoCard label="Clock out" event={row.clockOutEvent} canEdit={r.canEdit} adjust={adjust} />
+            <SessionPhotoCard label={row.missingClockIn ? "Break start" : "Clock in"} event={row.clockInEvent} canEdit={r.canEdit} adjust={adjust} />
+            <SessionPhotoCard label={row.missingClockIn ? "Break end" : "Clock out"} event={row.clockOutEvent} canEdit={r.canEdit} adjust={adjust} />
           </div>
 
           {breaks.length > 0 && (

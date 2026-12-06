@@ -191,18 +191,18 @@ export default function KioskSettingsScreen({ navigation }) {
                 <Text style={[styles.syncSub, { color: colors.subtext }]}>
                   {r.actionText} - {whenText(r.queuedAtMs)}
                 </Text>
-                {r.reason ? <Text style={[styles.syncReason, { color: colors.redStrong }]}>{r.reason}</Text> : null}
+                {r.note ? <Text style={[styles.syncReason, { color: colors.subtext }]}>{r.note}</Text> : null}
               </View>
               <View
                 style={[
                   styles.badge,
-                  { backgroundColor: r.status === "failed" ? "rgba(220,38,38,0.14)" : r.status === "syncing" ? colors.accentSoft : colors.orangeSoft },
+                  { backgroundColor: r.status === "syncing" ? colors.accentSoft : colors.orangeSoft },
                 ]}
               >
                 <Text
                   style={[
                     styles.badgeText,
-                    { color: r.status === "failed" ? colors.redStrong : r.status === "syncing" ? colors.accent : colors.orangeText },
+                    { color: r.status === "syncing" ? colors.accent : colors.orangeText },
                   ]}
                 >
                   {r.statusText}

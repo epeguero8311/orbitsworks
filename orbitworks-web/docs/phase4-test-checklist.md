@@ -144,28 +144,13 @@ You are clocked in from T5.
   - The out event comes before the new in event, both at their original phone times.
   - The in event has `queued: true` (it waited over 2 min behind the failed one).
 
-### T7. Remove a "Not recorded" punch; the queue continues after
+### T7. (removed - punch capture fix 12/06)
 
-You are clocked in from T6. The test needs a clock out and a clock back in 3 minutes apart.
+There is no Failed state and no Remove any more: a punch that doesn't fit
+is recorded and flagged, never blocks the queue. See ios-test-list.md
+Session 3d (PC-3).
 
-- **Tap:**
-  1. Airplane mode on.
-  2. Clock Out (correct PIN). Write down the time (say 10:00).
-  3. Wait 3 minutes. Clock Back In (correct PIN), say 10:03.
-  4. On the dev website: add a clock out for this employee at a time between the two (say 10:01).
-  5. Wifi on.
-  6. Sync tab: tap Remove on the failed row and read the confirm. Then tap Remove.
-- **You should see:**
-  - The Clock out row Failed: "Not recorded, tell your admin." with Remove only.
-  - The Clock in row Waiting behind it.
-  - The confirm box: "Remove this Clock out?" / "This punch will NOT be recorded. Tell your supervisor so they can fix your time." with Remove / Keep it.
-  - After Remove: the row is gone, and the Clock in goes Syncing -> Synced right after.
-- **I check:**
-  - There's no out event from the phone at 10:00 (the website's 10:01 out is the one kept).
-  - The phone's 10:00 photo was deleted from Storage.
-  - The in event landed at 10:03.
-
-### T8. Inactive employee while punches are queued -> fails, Remove only
+### T8. Inactive employee while punches are queued (superseded by ios-test-list PC-4: now recorded + flagged, no Remove)
 
 You are clocked in from T7.
 

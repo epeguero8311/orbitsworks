@@ -42,3 +42,38 @@ test("synced late: carries time not proven and offline since", () => {
   assert.equal(out[1].timeNotProven, false);
   assert.equal(out[1].offlineSinceMs, null);
 });
+
+// ---- punch capture fix (12/06): Corruption Error ----
+
+const { captureProblems } = await import("../lib/punchFlags.ts");
+const { captureIssuesOf, CAPTURE_ISSUE_LABEL, CORRUPTION_ERROR_LABEL } = await import("../lib/captureIssues.ts");
+
+test("capture issues: each punch's issues in Approve Hours wording, known ones only, in a fixed order", () => {
+  const at = (ms) => ({ toMillis: () => ms });
+  const out = captureProblems([
+    { id: "a", type: "in", timestamp: at(1000), captureIssues: ["pinNotVerified", "photoUploadFailed", "bogus", "pinNotVerified"] },
+    { id: "b", type: "out", timestamp: at(2000) },
+    { id: "c", type: "breakStart", timestamp: at(3000), captureIssues: [] },
+    { id: "d", type: "out", timestamp: at(4000), captureIssues: ["timestampIssue"] },
+  ]);
+  assert.deepEqual(out, [
+    { id: "a", type: "in", atMs: 1000, items: [CAPTURE_ISSUE_LABEL.photoUploadFailed, CAPTURE_ISSUE_LABEL.pinNotVerified] },
+    { id: "d", type: "out", atMs: 4000, items: [CAPTURE_ISSUE_LABEL.timestampIssue] },
+  ]);
+  assert.equal(CORRUPTION_ERROR_LABEL, "Corruption Error");
+  assert.deepEqual(captureIssuesOf({ captureIssues: "photoMissing" }), []);
+  assert.deepEqual(captureIssuesOf(null), []);
+});
+
+test("capture issues: a photoMissing capture issue isn't also listed as Punch needs a look", () => {
+  const ev = { id: "a", type: "in", timestamp: null, photoMissing: true, captureIssues: ["photoMissing"] };
+  assert.deepEqual(punchProblems([ev]), []);
+  assert.equal(captureProblems([ev])[0].items[0], CAPTURE_ISSUE_LABEL.photoMissing);
+  assert.equal(punchProblems([{ ...ev, captureIssues: undefined }])[0].items[0], "Photo missing, face not checked");
+});
+
+test("capture issues: wording reads as a system fault, never blames the employee", () => {
+  for (const text of Object.values(CAPTURE_ISSUE_LABEL)) {
+    assert.doesNotMatch(text, /employee (forgot|failed|didn't)|wrong pin|your fault|refused|rejected/i, text);
+  }
+});

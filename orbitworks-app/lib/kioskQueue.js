@@ -12,10 +12,15 @@ import { serializePinProof, storedPinPayload } from "./kioskLogic";
 //
 // A saved punch keeps only its PIN proof ({ salt, hash }, final audit A -
 // never the PIN) in SecureStore under the punch's own key, deleted when it
-// is sent or refused for good. Never in SQLite, never logged. The photo is copied into the app's own
+// is sent. Never in SQLite, never logged. The photo is copied into the app's own
 // folder so iOS can't clean it up first.
 //
-// kiosk_queue.status: waiting | syncing | synced | failed
+// kiosk_queue.status: waiting | syncing | synced (punch capture fix 12/06:
+// no Failed state - an older build's "failed" rows go back to "waiting" on
+// open; their PIN proof and photo were already deleted, so they send
+// flagged pinNotVerified / photoMissing). A punch that can't be sent waits
+// until nextAttemptAtMs (backoff) and is skipped meanwhile; a photo the
+// server didn't get is attached later (photoState pending).
 
 const PHOTO_DIR = `${FileSystem.documentDirectory}kiosk-queue/`;
 const SECURE_OPTS = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
@@ -62,6 +67,22 @@ function getDb() {
       if (!cols.some((c) => c.name === "employeeComment")) {
         await db.execAsync("ALTER TABLE kiosk_queue ADD COLUMN employeeComment TEXT");
       }
+      // Punch capture fix: backoff + skip, photo sent later.
+      for (const [name, type] of [
+        ["nextAttemptAtMs", "INTEGER"],
+        ["lastErrorKind", "TEXT"],
+        ["uploadFailures", "INTEGER NOT NULL DEFAULT 0"],
+        ["captureIssues", "TEXT"],
+        ["photoState", "TEXT"],
+        ["photoAttempts", "INTEGER NOT NULL DEFAULT 0"],
+        ["photoCorrupt", "INTEGER NOT NULL DEFAULT 0"],
+        ["nextPhotoAtMs", "INTEGER"],
+      ]) {
+        if (!cols.some((c) => c.name === name)) await db.execAsync(`ALTER TABLE kiosk_queue ADD COLUMN ${name} ${type}`);
+      }
+      await db.execAsync(
+        "UPDATE kiosk_queue SET status = 'waiting', photoUploaded = 0, failMessage = NULL, nextAttemptAtMs = NULL, lastErrorKind = NULL WHERE status = 'failed'"
+      );
       return db;
     })().catch((e) => {
       dbPromise = null;
@@ -119,8 +140,14 @@ function toItem(row) {
     lastServerMs: Number.isFinite(row.lastServerMs) ? row.lastServerMs : null,
     sessionId: row.sessionId || null,
     status: row.status,
-    failMessage: row.failMessage || "",
     attempts: row.attempts,
+    nextAttemptAtMs: Number.isFinite(row.nextAttemptAtMs) ? row.nextAttemptAtMs : null,
+    lastErrorKind: row.lastErrorKind || null,
+    uploadFailures: Number.isFinite(row.uploadFailures) ? row.uploadFailures : 0,
+    photoState: row.photoState || null,
+    photoAttempts: Number.isFinite(row.photoAttempts) ? row.photoAttempts : 0,
+    photoCorrupt: Number.isFinite(row.photoCorrupt) ? row.photoCorrupt : 0,
+    nextPhotoAtMs: Number.isFinite(row.nextPhotoAtMs) ? row.nextPhotoAtMs : null,
     createdAt: row.createdAt,
     syncedAt: row.syncedAt || null,
   };
@@ -196,23 +223,53 @@ export function markKioskPhotoUploaded(requestId) {
   return update(requestId, "UPDATE kiosk_queue SET photoUploaded = 1 WHERE requestId = ?", []);
 }
 
-export async function markKioskSynced(item) {
+// Synced. photoPending (punch capture fix): the server has no usable photo
+// and the iPad still has one - the photo is KEPT and attached later.
+export async function markKioskSynced(item, { captureIssues = [], photoPending = false } = {}) {
   await SecureStore.deleteItemAsync(pinKey(item.requestId), SECURE_OPTS).catch(() => {});
-  await deleteFile(item.photoLocalUri);
-  await update(item.requestId, "UPDATE kiosk_queue SET status = 'synced', syncedAt = ?, photoLocalUri = NULL WHERE requestId = ?", [Date.now()]);
+  if (!photoPending) await deleteFile(item.photoLocalUri);
+  await update(
+    item.requestId,
+    `UPDATE kiosk_queue SET status = 'synced', syncedAt = ?, captureIssues = ?, lastErrorKind = NULL, nextAttemptAtMs = NULL,
+     photoState = ?${photoPending ? "" : ", photoLocalUri = NULL"} WHERE requestId = ?`,
+    [Date.now(), captureIssues.length ? JSON.stringify(captureIssues) : null, photoPending ? "pending" : null]
+  );
   await setKioskMeta("lastSyncedAtMs", String(Date.now()));
 }
 
-export async function markKioskFailed(item, message) {
-  await SecureStore.deleteItemAsync(pinKey(item.requestId), SECURE_OPTS).catch(() => {});
-  await deleteFile(item.photoLocalUri);
-  await update(item.requestId, "UPDATE kiosk_queue SET status = 'failed', failMessage = ?, photoLocalUri = NULL WHERE requestId = ?", [message || ""]);
+// Punch capture fix: not sent - Waiting until nextAttemptAtMs, skipped
+// meanwhile. kind: "skip" | "held".
+export function markKioskRetryLater(requestId, kind, nextAttemptAtMs) {
+  return update(requestId, "UPDATE kiosk_queue SET status = 'waiting', lastErrorKind = ?, nextAttemptAtMs = ? WHERE requestId = ?", [kind, nextAttemptAtMs]);
 }
 
-// Synced punches are only kept a day (for the local status overlay).
+export function markKioskUploadFailed(requestId) {
+  return update(requestId, "UPDATE kiosk_queue SET uploadFailures = uploadFailures + 1 WHERE requestId = ?", []);
+}
+
+// After a photo retry (punchQueueLogic photoRetryAfter).
+export async function markKioskPhotoRetry(item, next) {
+  const done = next.photoState !== "pending";
+  await update(
+    item.requestId,
+    `UPDATE kiosk_queue SET photoState = ?, photoAttempts = ?, photoCorrupt = ?, nextPhotoAtMs = ?${done ? ", photoLocalUri = NULL" : ""} WHERE requestId = ?`,
+    [next.photoState, next.photoAttempts, next.photoCorrupt, next.nextPhotoAtMs]
+  );
+  if (done) await deleteFile(item.photoLocalUri);
+}
+
+// Synced punches are kept a day (for the local status overlay) - longer
+// (8 days) while their photo still waits to be attached.
 export async function cleanupKioskQueue() {
   const db = await getDb();
-  await runWrite(() => db.runAsync("DELETE FROM kiosk_queue WHERE status = 'synced' AND syncedAt < ?", [Date.now() - SYNCED_KEEP_MS]));
+  const rows = await db.getAllAsync(
+    "SELECT requestId, photoLocalUri FROM kiosk_queue WHERE status = 'synced' AND ((photoState IS NULL OR photoState <> 'pending') AND syncedAt < ? OR syncedAt < ?)",
+    [Date.now() - SYNCED_KEEP_MS, Date.now() - 8 * SYNCED_KEEP_MS]
+  );
+  for (const r of rows) {
+    await deleteFile(r.photoLocalUri);
+    await runWrite(() => db.runAsync("DELETE FROM kiosk_queue WHERE requestId = ?", [r.requestId]));
+  }
 }
 
 export async function kioskUnsentCount(kioskUid) {

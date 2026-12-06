@@ -2,6 +2,9 @@
 
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { APPROVED_LOCKED_TITLE } from "@/lib/approvalLock";
+
+// Punch capture fix (12/06): a break with no clock-in has its own row.
+const MISSING_CLOCK_IN_TITLE = "No clock-in for this break - add the missing clock-in in Time Tracking first";
 import { jobOrNoJobLabel } from "@/lib/jobLabels";
 import { Pencil, Trash2, Plus, ShieldAlert, MessageSquare, Settings2, SlidersHorizontal } from "lucide-react";
 import type { ApprovalRow } from "@/lib/hooks/useTimesheetApprovals";
@@ -190,8 +193,10 @@ export function ApprovalsTable({
     });
   }
 
-  const allSelected = rows.length > 0 && rows.every((r) => selectedKeys.has(r.key));
-  const someSelected = rows.some((r) => selectedKeys.has(r.key));
+  // Punch capture fix: a break with no clock-in can't be approved.
+  const selectableRows = rows.filter((r) => !r.missingClockIn);
+  const allSelected = selectableRows.length > 0 && selectableRows.every((r) => selectedKeys.has(r.key));
+  const someSelected = selectableRows.some((r) => selectedKeys.has(r.key));
 
   useEffect(() => {
     if (headerCheckboxRef.current) {
@@ -209,7 +214,7 @@ export function ApprovalsTable({
   }
 
   function toggleSelectAll() {
-    setSelectedKeys(allSelected ? new Set() : new Set(rows.map((r) => r.key)));
+    setSelectedKeys(allSelected ? new Set() : new Set(selectableRows.map((r) => r.key)));
   }
 
   function cancelSelection() {
@@ -439,8 +444,8 @@ export function ApprovalsTable({
               <select
                 value={displayStatus}
                 onChange={(e) => handleStatusChange(row, e.target.value as "pending" | "approved")}
-                disabled={!canApprove}
-                title={!canApprove ? "Needs the Approve hours permission" : undefined}
+                disabled={!canApprove || row.missingClockIn}
+                title={!canApprove ? "Needs the Approve hours permission" : row.missingClockIn ? MISSING_CLOCK_IN_TITLE : undefined}
                 className={`min-w-[88px] shrink-0 rounded-full border-0 px-2.5 py-1 text-xs font-medium outline-none ${
                   displayStatus === "approved"
                     ? "bg-green-50 text-green-700"
@@ -453,9 +458,9 @@ export function ApprovalsTable({
               <div className="flex shrink-0 items-center gap-1">
                 <button
                   type="button"
-                  onClick={() => displayStatus !== "approved" && setEditingRow(row)}
+                  onClick={() => displayStatus !== "approved" && !row.missingClockIn && setEditingRow(row)}
                   // Read-only without Approve hours: the modal still opens to view.
-                  disabled={canApprove && displayStatus === "approved"}
+                  disabled={(canApprove && displayStatus === "approved") || row.missingClockIn}
                   className="rounded-md p-1 text-gray-600 hover:bg-gray-100 disabled:cursor-not-allowed disabled:text-gray-300 disabled:hover:bg-transparent"
                   aria-label={displayStatus === "approved" ? "Set to Pending to edit" : "Edit timestamp"}
                   title={displayStatus === "approved" ? "Set to Pending to edit" : undefined}
@@ -466,7 +471,7 @@ export function ApprovalsTable({
                   type="button"
                   onClick={() => setDeletingRow(row)}
                   // Approved = locked (Nov 29): set to Pending to delete it.
-                  disabled={!canApprove || displayStatus === "approved"}
+                  disabled={!canApprove || displayStatus === "approved" || row.missingClockIn}
                   title={!canApprove ? "Needs the Approve hours permission" : displayStatus === "approved" ? APPROVED_LOCKED_TITLE : undefined}
                   className="rounded-md p-1 text-gray-600 hover:bg-red-50 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-gray-600"
                   aria-label="Delete session"
@@ -513,7 +518,7 @@ export function ApprovalsTable({
             type="checkbox"
             checked={selectedKeys.has(row.key)}
             onChange={() => toggleRowSelected(row.key)}
-            disabled={!canApprove}
+            disabled={!canApprove || row.missingClockIn}
             aria-label={`Select ${row.employeeName}`}
             className="h-4 w-4 rounded border-gray-300"
           />
@@ -691,8 +696,8 @@ export function ApprovalsTable({
           onSetStatus={(status) => handleStatusChange(reviewRow, status)}
           onAssignSite={(siteId) => onAssignSite(reviewRow.key, reviewRow.sessionEventIds, siteId)}
           tipsEnabled={tipsEnabled}
-          canApprove={canApprove}
-          canTip={canTip}
+          canApprove={canApprove && !reviewRow.missingClockIn}
+          canTip={canTip && !reviewRow.missingClockIn}
           onSaveTip={(amountCents) => onSetTip(reviewRow.eventId, amountCents)}
           onClose={() => setReviewKey(null)}
         />

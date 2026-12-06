@@ -1,10 +1,11 @@
 import { getPunchDb, runPunchWrite } from "./punchQueueDb";
 import { notifyPunchQueue } from "./punchQueueEvents";
-import { buildRemovedReport } from "./removedReportLogic";
 
 // RC1 follow-up - the phone's queue of "the employee removed an unsent punch
 // / comment" reports (removed_report_queue in employee_punches.db). Sent by
 // lib/removedReportSync.js; decisions in lib/removedReportLogic.js.
+// Punch capture fix (12/06): nothing can be removed any more, so no new
+// report is ever saved - this only sends the ones an older build left.
 
 function toRow(r) {
   return {
@@ -22,26 +23,6 @@ function toRow(r) {
     attempts: r.attempts,
     createdAt: r.createdAt,
   };
-}
-
-// Saves the report and deletes the queue row in ONE transaction: if the
-// report can't be saved, nothing is removed (the call throws and the row
-// stays on the Sync tab). deleteSql takes the requestId as its only param.
-export async function removeWithReport(kind, item, deleteSql) {
-  const nowMs = Date.now();
-  const r = buildRemovedReport(kind, item, nowMs);
-  const db = await getPunchDb();
-  await runPunchWrite(() =>
-    db.withTransactionAsync(async () => {
-      await db.runAsync(
-        `INSERT OR REPLACE INTO removed_report_queue
-          (requestId, companyId, employeeId, kind, action, madeAtMs, removedAtMs, failMessage, clockEventId, note, status, attempts, createdAt)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'waiting', 0, ?)`,
-        [r.requestId, r.companyId, r.employeeId, r.kind, r.action, r.madeAtMs, r.removedAtMs, r.failMessage, r.clockEventId, r.note, nowMs]
-      );
-      await db.runAsync(deleteSql, [item.requestId]);
-    })
-  );
 }
 
 export async function listRemovedReports() {

@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { getLastSynced, listAllPunches } from "../punchQueue";
 import { subscribePunchQueue } from "../punchQueueEvents";
-import { badgeCount, isPaused, nextBadgeChangeMs, visibleItems } from "../punchQueueLogic";
+import { badgeCount, nextBadgeChangeMs, visibleItems } from "../punchQueueLogic";
 
-const EMPTY = { all: [], rows: [], badge: 0, open: 0, nextChangeMs: null, paused: false, lastSyncedMs: null, loaded: false };
+const EMPTY = { all: [], rows: [], badge: 0, open: 0, nextChangeMs: null, lastSyncedMs: null, loaded: false };
 
 // Employee App Phase 4: this employee's punches kept on the phone, re-read
 // whenever the queue changes.
@@ -11,10 +11,10 @@ const EMPTY = { all: [], rows: [], badge: 0, open: 0, nextChangeMs: null, paused
 //   rows         - the Sync tab list, newest first: every unsynced punch,
 //                  plus Synced ones from today and the 2 days before in
 //                  timeZone (the company's; undefined = the phone's)
-//   badge        - Failed, plus Waiting + Syncing once 10 s old (Sync tab
-//                  badge - a punch that syncs in a second never shows)
+//   badge        - Waiting + Syncing once 10 s old (Sync tab badge - a
+//                  punch that syncs in a second never shows)
 //   queueAhead   - punches are still waiting on the phone
-//   paused       - the oldest unsent punch failed for good
+// (Punch capture fix 12/06: no "paused" - nothing blocks the queue.)
 //   lastSyncedMs - when the server last accepted a punch from this phone
 export function usePunchQueue(companyId, employeeId, timeZone) {
   const [state, setState] = useState(EMPTY);
@@ -32,7 +32,6 @@ export function usePunchQueue(companyId, employeeId, timeZone) {
         badge: badgeCount(items, companyId, employeeId, nowMs),
         open: badgeCount(items, companyId, employeeId),
         nextChangeMs: nextBadgeChangeMs(items, companyId, employeeId, nowMs),
-        paused: isPaused(items, companyId, employeeId),
         lastSyncedMs,
         loaded: true,
       });

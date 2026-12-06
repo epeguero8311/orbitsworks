@@ -39,12 +39,32 @@ const PIN_KEEP_MS = DAY_MS;
 const SYNC_TAB_DAYS = 7;
 const SYNCED_KEEP_MS = 8 * DAY_MS;
 
-const NOT_RECORDED_MESSAGE = "Not recorded, tell your admin.";
-const COULDNT_SYNC_MESSAGE = "Couldn't sync, please speak to your supervisor.";
 const WILL_SYNC_NOTE = "Will sync when online";
 
-// status: "waiting" | "syncing" | "synced" | "failed"
+// Punch capture fix (12/06): there is no Failed state any more. A punch
+// that can't be sent waits (with a backoff) and is SKIPPED, so the punches
+// after it keep sending; the server records any punch it can tie to WHO +
+// WHEN and flags whatever couldn't be captured (captureIssues). The
+// employee only ever sees a calm note, never red, never an action.
+// status: "waiting" | "syncing" | "synced" ("failed" = rows saved by an
+// older build - punchQueueDb.js turns them back into "waiting" on open,
+// and every rule here treats one like "waiting").
 const OPEN_STATUSES = ["waiting", "syncing", "failed"];
+
+// Photo upload: after this many failed tries the punch is sent without it
+// (photoUploadFailed) and the photo is retried on its own (attachClockPhoto).
+const PHOTO_MAX_UPLOAD_TRIES = 3;
+// The photo retry after the punch is recorded: at most this many tries
+// (backoff between), then it stops - the admin already has the flag.
+const PHOTO_RETRY_MAX = 20;
+// A damaged photo is tried this many times, then left.
+const PHOTO_CORRUPT_MAX = 3;
+
+// Calm notes (never red, never an action - system fault wording).
+const NOTE_PHOTO_PENDING = "Saved. Photo didn't upload - your admin will review.";
+const NOTE_REVIEW = "Saved. Your admin will review this punch.";
+const NOTE_RETRYING = "Saved on this phone. It will keep trying to send.";
+const NOTE_HELD = "Saved on this phone. Your admin has been told.";
 
 // ---- error sorting ----
 
@@ -57,48 +77,91 @@ const NETWORK_CODES = [
   "deadline-exceeded",
   "internal",
 ];
-const NOT_RECORDED_REASONS = ["photo", "tooOld", "superseded"];
-// wrongPin (Phase 5, no Redo): the server already takes the PIN that was
-// right at the punch's time (even after an admin changed it), so a wrong
-// PIN at sync can never be fixed from the phone.
-const COULDNT_SYNC_REASONS = ["inactive", "wrongAccount", "invalid", "wrongState", "badTime", "syncBlocked", "locked", "wrongPin"];
+// The server can't confirm WHO for these (the login no longer matches the
+// employee): the punch is NOT recorded, it stays on the phone and the
+// admin is told (server punchCorruption alert).
+const HELD_REASONS = ["wrongAccount", "notKiosk"];
 const PERMISSION_CODES = ["functions/permission-denied", "permission-denied"];
 
-// What a failed send means:
-//   "retry"       - signal, a timeout or a server hiccup: stays Waiting
-//   "notRecorded" - can never be recorded: "Not recorded, tell your admin" + Remove
-//   "couldntSync" - any other failure for good: "Couldn't sync..." + Remove
-function failKind(err) {
+// What a send that didn't go through means (punch capture fix):
+//   "signal" - no signal, a timeout or a server hiccup: back to Waiting and
+//              stop this run (nothing else would get through either)
+//   "held"   - WHO unconfirmed (wrongAccount / permission-denied with no
+//              reason): Waiting with a long backoff, skipped
+//   "skip"   - anything else: Waiting with a backoff, skipped - the punches
+//              after it keep sending
+function sendErrorKind(err) {
   const reason = err && err.details && err.details.reason;
-  if (NOT_RECORDED_REASONS.includes(reason)) return "notRecorded";
-  if (COULDNT_SYNC_REASONS.includes(reason)) return "couldntSync";
   const code = err && typeof err.code === "string" ? err.code : "";
-  if (PERMISSION_CODES.includes(code)) return "couldntSync";
-  return "retry";
+  if (HELD_REASONS.includes(reason)) return "held";
+  if (!reason && PERMISSION_CODES.includes(code)) return "held";
+  if (isNetworkError(err)) return "signal";
+  return "skip";
+}
+
+function isNetworkError(err) {
+  const reason = err && err.details && err.details.reason;
+  const code = err && typeof err.code === "string" ? err.code : "";
+  const message = err && typeof err.message === "string" ? err.message : "";
+  if (reason && reason !== "generic") return false;
+  return reason === "generic" || NETWORK_CODES.includes(code) || /network|timed? ?out|internet|offline|fetch/i.test(message);
 }
 
 // true = the online punch didn't get through for a signal reason, so the
 // phone saves it instead of showing an error.
 function isSignalError(err) {
-  if (failKind(err) !== "retry") return false;
   const reason = err && err.details && err.details.reason;
   if (reason === "notSignedIn") return false;
-  const code = err && typeof err.code === "string" ? err.code : "";
-  const message = err && typeof err.message === "string" ? err.message : "";
-  return reason === "generic" || NETWORK_CODES.includes(code) || /network|timed? ?out|internet|offline|fetch/i.test(message);
+  return isNetworkError(err);
 }
 
-function failMessage(kind) {
-  if (kind === "notRecorded") return NOT_RECORDED_MESSAGE;
-  if (kind === "couldntSync") return COULDNT_SYNC_MESSAGE;
+// Backoff before the next try of a punch that didn't go through:
+// 30 s, 1, 2, 5, 15, 30 min, then hourly. "held" waits at least 15 min.
+const BACKOFF_STEPS_MS = [30 * SECOND_MS, 60 * SECOND_MS, 2 * 60 * SECOND_MS, 5 * 60 * SECOND_MS, 15 * 60 * SECOND_MS, 30 * 60 * SECOND_MS, HOUR_MS];
+function backoffMs(attempts, kind) {
+  const i = Math.max(0, Math.min(BACKOFF_STEPS_MS.length - 1, (attempts || 1) - 1));
+  const ms = BACKOFF_STEPS_MS[i];
+  return kind === "held" ? Math.max(ms, 15 * 60 * SECOND_MS) : ms;
+}
+
+// ---- capture issues (what the server couldn't capture) ----
+
+const PHOTO_RETRY_ISSUES = ["photoUploadFailed", "imageCorrupted"];
+
+// true = the server recorded the punch without a usable photo, and the
+// phone still has one to send later (attachClockPhoto).
+function needsPhotoRetry(captureIssues, hasLocalPhoto) {
+  return !!hasLocalPhoto && Array.isArray(captureIssues) && captureIssues.some((i) => PHOTO_RETRY_ISSUES.includes(i));
+}
+
+// The calm note under a Sync tab row, or "" (never red, no action).
+function rowNote(item) {
+  if (!item) return "";
+  if (item.status === "synced") {
+    if (item.photoState === "pending" || item.photoState === "gaveUp") return NOTE_PHOTO_PENDING;
+    if (Array.isArray(item.captureIssues) && item.captureIssues.length > 0) return NOTE_REVIEW;
+    return "";
+  }
+  if (item.lastErrorKind === "held") return NOTE_HELD;
+  if (item.lastErrorKind === "skip") return NOTE_RETRYING;
   return "";
 }
 
-// The one button a Failed row offers: "remove" (Phase 5: no Redo - a row
-// an older build left as "redo" is removed the same way).
-function rowAction(item) {
-  if (!item || item.status !== "failed") return null;
-  return "remove";
+// Synced punches whose photo still has to be sent and attached, oldest
+// first, due now.
+function photosToRetry(items, companyId, employeeId, nowMs) {
+  return mine(items, companyId, employeeId)
+    .filter((i) => i.status === "synced" && i.photoState === "pending" && i.photoLocalUri && (!i.nextPhotoAtMs || i.nextPhotoAtMs <= nowMs))
+    .sort(byQueuedTime);
+}
+
+// After a photo retry: "pending" again (with its next time) or "gaveUp".
+function photoRetryAfter(item, outcome, nowMs) {
+  const tries = (item.photoAttempts || 0) + 1;
+  const corrupt = (item.photoCorrupt || 0) + (outcome === "corrupted" ? 1 : 0);
+  if (outcome === "attached") return { photoState: "attached", photoAttempts: tries, photoCorrupt: corrupt, nextPhotoAtMs: null };
+  if (tries >= PHOTO_RETRY_MAX || corrupt >= PHOTO_CORRUPT_MAX) return { photoState: "gaveUp", photoAttempts: tries, photoCorrupt: corrupt, nextPhotoAtMs: null };
+  return { photoState: "pending", photoAttempts: tries, photoCorrupt: corrupt, nextPhotoAtMs: nowMs + backoffMs(tries) };
 }
 
 // ---- time ----
@@ -168,32 +231,30 @@ function mine(items, companyId, employeeId) {
   return items.filter((i) => i.companyId === companyId && i.employeeId === employeeId);
 }
 
-// The next punch to send for this employee, oldest first. null when there
-// is nothing to send, or the queue is paused: the oldest unsent punch
-// failed for good and waits for Remove.
-function nextToSend(items, companyId, employeeId) {
-  const open = mine(items, companyId, employeeId)
+// The next punch to send for this employee, oldest first, skipping any
+// still in its backoff (punch capture fix: nothing ever blocks the punches
+// after it). null = nothing due. With no nowMs every open punch is due.
+function nextToSend(items, companyId, employeeId, nowMs) {
+  const due = mine(items, companyId, employeeId)
     .filter((i) => OPEN_STATUSES.includes(i.status))
+    .filter((i) => typeof nowMs !== "number" || !i.nextAttemptAtMs || i.nextAttemptAtMs <= nowMs)
     .sort(byQueuedTime);
-  const first = open[0];
-  if (!first || first.status === "failed") return null;
-  return first;
+  return due[0] || null;
 }
 
-function isPaused(items, companyId, employeeId) {
-  const open = mine(items, companyId, employeeId)
-    .filter((i) => OPEN_STATUSES.includes(i.status))
-    .sort(byQueuedTime);
-  return !!open[0] && open[0].status === "failed";
+// When the next backed-off punch is due (to wake the sync), or null.
+function nextAttemptDueMs(items, companyId, employeeId, nowMs) {
+  const times = mine(items, companyId, employeeId)
+    .filter((i) => OPEN_STATUSES.includes(i.status) && i.nextAttemptAtMs && i.nextAttemptAtMs > nowMs)
+    .map((i) => i.nextAttemptAtMs);
+  return times.length ? Math.min(...times) : null;
 }
 
-// Sync tab badge: Failed, plus Waiting + Syncing once they are
-// BADGE_DELAY_MS old (with no nowMs, every open punch counts).
+// Sync tab badge: Waiting + Syncing once they are BADGE_DELAY_MS old (with
+// no nowMs, every open punch counts).
 function badgeCount(items, companyId, employeeId, nowMs) {
   return mine(items, companyId, employeeId).filter(
-    (i) =>
-      OPEN_STATUSES.includes(i.status) &&
-      (i.status === "failed" || typeof nowMs !== "number" || nowMs - i.createdAt >= BADGE_DELAY_MS)
+    (i) => OPEN_STATUSES.includes(i.status) && (typeof nowMs !== "number" || nowMs - i.createdAt >= BADGE_DELAY_MS)
   ).length;
 }
 
@@ -201,12 +262,12 @@ function badgeCount(items, companyId, employeeId, nowMs) {
 // or null.
 function nextBadgeChangeMs(items, companyId, employeeId, nowMs) {
   const times = mine(items, companyId, employeeId)
-    .filter((i) => (i.status === "waiting" || i.status === "syncing") && nowMs - i.createdAt < BADGE_DELAY_MS)
+    .filter((i) => OPEN_STATUSES.includes(i.status) && nowMs - i.createdAt < BADGE_DELAY_MS)
     .map((i) => i.createdAt + BADGE_DELAY_MS);
   return times.length ? Math.min(...times) : null;
 }
 
-// true = punches are still waiting on the phone (Waiting, Syncing or Failed).
+// true = punches are still waiting on the phone (Waiting or Syncing).
 function hasQueueAhead(items, companyId, employeeId) {
   return badgeCount(items, companyId, employeeId) > 0;
 }
@@ -228,13 +289,12 @@ function visibleItems(items, companyId, employeeId, nowMs, timeZone) {
 
 // ---- cleanup ----
 
-// Saved PINs to delete now (any employee): the punch synced or failed, or
-// the PIN is 24 h old.
+// Saved PINs to delete now (any employee): the punch synced.
 function pinsToDelete(items, nowMs) {
   return items
-    // B (2026-11-21): kept until the punch is sent (or failed for good) -
-    // the server takes a queued punch at any age, so its PIN must wait too.
-    .filter((i) => i.hasPin && (i.status === "synced" || i.status === "failed"))
+    // B (2026-11-21): kept until the punch is sent - the server takes a
+    // queued punch at any age, so its PIN must wait too.
+    .filter((i) => i.hasPin && i.status === "synced")
     .map((i) => i.requestId);
 }
 
@@ -247,8 +307,8 @@ function syncedToDrop(items, nowMs) {
 
 // Home status, timers and hours count punches still on the phone, so a
 // clock-in made offline shows "Clocked in" right away. Each one becomes an
-// event at its own time (Failed ones too, until removed - Home keeps showing
-// what the employee did until they remove it). A punch the server already has
+// event at its own time (punch capture fix: nothing is ever removed - Home
+// shows what the employee did until the server has it). A punch the server already has
 // is never counted twice; one synced in the last 10 minutes fills in until
 // the live events catch up (after that the server's events are the truth,
 // e.g. if an admin deleted it).
@@ -266,7 +326,6 @@ function foldQueuedEvents(serverEvents, items, companyId, employeeId, nowMs) {
       siteName: i.siteName || "",
       queued: true,
       localStatus: i.status,
-      // History tags a punch that failed for good "Not synced" (Phase 5).
     }));
   if (extra.length === 0) return serverEvents;
   return [...serverEvents, ...extra];
@@ -286,8 +345,10 @@ function lastEventMs(events) {
 // ---- Sync tab / Settings text ----
 
 const ACTION_LABELS = { in: "Clock in", out: "Clock out", breakStart: "Break start", breakEnd: "Break end", comment: "Comment" };
-const STATUS_LABELS = { waiting: "Waiting", syncing: "Syncing", synced: "Synced", failed: "Failed" };
-const STATUS_TONES = { waiting: "orange", syncing: "blue", synced: "green", failed: "red" };
+// "failed" only on a row an older build saved, before it is reset: shown
+// as Waiting (punch capture fix - no Failed state, no red).
+const STATUS_LABELS = { waiting: "Waiting", syncing: "Syncing", synced: "Synced", failed: "Waiting" };
+const STATUS_TONES = { waiting: "orange", syncing: "blue", synced: "green", failed: "orange" };
 
 // "Today, 9:05 AM" / "Oct 29, 9:05 AM" in the company's timezone.
 function formatWhen(ms, nowMs, timeZone) {
@@ -350,20 +411,28 @@ module.exports = {
   PIN_KEEP_MS,
   SYNCED_KEEP_MS,
   SYNC_TAB_DAYS,
-  NOT_RECORDED_MESSAGE,
-  COULDNT_SYNC_MESSAGE,
   WILL_SYNC_NOTE,
-  failKind,
+  PHOTO_MAX_UPLOAD_TRIES,
+  PHOTO_RETRY_MAX,
+  PHOTO_CORRUPT_MAX,
+  NOTE_PHOTO_PENDING,
+  NOTE_REVIEW,
+  NOTE_RETRYING,
+  NOTE_HELD,
+  sendErrorKind,
   isSignalError,
-  failMessage,
-  rowAction,
+  backoffMs,
+  needsPhotoRetry,
+  rowNote,
+  photosToRetry,
+  photoRetryAfter,
+  nextAttemptDueMs,
   queuedTimeFor,
   isTooOld,
   expectedTimeFrom,
   fastWaitMs,
   withTimeout,
   nextToSend,
-  isPaused,
   badgeCount,
   nextBadgeChangeMs,
   hasQueueAhead,

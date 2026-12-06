@@ -67,7 +67,7 @@ test("comments screen: this shift's comments from the server and the phone, newe
   const queued = [
     comment({ requestId: "c-synced", status: "synced", madeAtMs: NOW - 2 * HOUR }),
     comment({ requestId: "c-wait", status: "waiting", madeAtMs: NOW - 30 * MIN, note: "Typed offline" }),
-    comment({ requestId: "c-fail", status: "failed", madeAtMs: NOW - 20 * MIN, note: "Refused" }),
+    comment({ requestId: "c-fail", status: "failed", madeAtMs: NOW - 20 * MIN, note: "Refused" }), // older build's Not synced
     comment({ requestId: "c-other-shift", clockEventId: "in0", madeAtMs: NOW - 10 * MIN }),
     comment({ requestId: "c-other-emp", employeeId: "emp2", madeAtMs: NOW - 5 * MIN }),
   ];
@@ -75,7 +75,7 @@ test("comments screen: this shift's comments from the server and the phone, newe
   assert.deepEqual(
     rows.map((r) => [r.id, r.tag && r.tag.label]),
     [
-      ["c-fail", "Not synced"],
+      ["c-fail", "Will sync"],
       ["c-wait", "Will sync"],
       ["c-synced", null],
       ["s1", null],
@@ -83,7 +83,7 @@ test("comments screen: this shift's comments from the server and the phone, newe
     ]
   );
   assert.equal(rows[0].note, "Refused");
-  assert.equal(rows[0].tag.tone, "red");
+  assert.equal(rows[0].tag.tone, "blue", "never red (punch capture fix)");
   assert.equal(rows[1].tag.tone, "blue");
   assert.equal(rows[3].ms, NOW - 3 * HOUR, "the time it was typed, not the sync time");
   assert.equal(rows[4].ms, NOW - 4 * HOUR, "no madeAtMs: the server time");
@@ -140,7 +140,8 @@ test("sync badge: comments count by the same rule as punches", () => {
     comment({ status: "synced", createdAt: NOW - HOUR }),
     comment({ status: "failed", employeeId: "emp2" }),
   ];
-  assert.equal(q.badgeCount(comments, CO, E, NOW), 2);
+  // An older build's "failed" row counts like Waiting (10 s rule).
+  assert.equal(q.badgeCount(comments, CO, E, NOW), 1);
   assert.equal(q.nextBadgeChangeMs(comments, CO, E, NOW), NOW + 8 * SEC);
 });
 
@@ -175,7 +176,7 @@ test("one phone, two employees: comments stay with their own employee", () => {
   assert.deepEqual(c.shiftCommentRows([], queue, "inA", CO, BEN), [], "Ben can't see Ana's shift comments");
   assert.deepEqual(c.commentsToDrop(queue, NOW + 30 * DAY), [], "cleanup keeps everyone's unsynced comments");
   // Ana back.
-  assert.deepEqual(c.commentsToSend(queue, punches, CO, ANA).map((x) => x.comment.requestId), ["ana-wait"]);
+  assert.deepEqual(c.commentsToSend(queue, punches, CO, ANA).map((x) => x.comment.requestId).sort(), ["ana-fail", "ana-wait"]);
   assert.deepEqual(c.visibleComments(queue, CO, ANA, NOW, TZ).map((i) => i.requestId).sort(), ["ana-fail", "ana-wait"]);
   assert.equal(q.badgeCount(queue, CO, ANA, NOW), 2);
   assert.deepEqual(c.shiftCommentRows([], queue, "inA", CO, ANA).map((r) => r.id).sort(), ["ana-fail", "ana-wait"]);
