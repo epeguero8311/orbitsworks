@@ -240,7 +240,10 @@ export const kioskPunch = onCall(async (request) => {
   const { employeeId: _target, deviceId, employeeComment, appVersion, appPlatform, pinProof, ...restIn } = input;
   // Final audit (A): a proof -> the PIN behind it, then the same checks as a
   // typed PIN. No match = "----", which matches no PIN (counted as wrong).
-  const rest = { ...restIn, pin: restIn.pin ?? (pinProof ? pinFromVerifierProof(pinProof) : null) ?? "----" };
+  // Punch capture fix (12/06): a QUEUED punch with neither (the tablet lost
+  // its PIN proof) goes on with no PIN - recorded, flagged pinNotVerified.
+  const noPinSent = restIn.pin === undefined && pinProof === undefined;
+  const rest = { ...restIn, pin: noPinSent && queued ? undefined : restIn.pin ?? (pinProof ? pinFromVerifierProof(pinProof) : null) ?? "----" };
   const deviceNameSnapshot = await deviceNameFor(caller, deviceId);
   const extraEventFields: Record<string, unknown> = { kioskEmployeeId: caller.kioskEmployeeId };
   // Same field the supervisor app writes (Session review shows it).

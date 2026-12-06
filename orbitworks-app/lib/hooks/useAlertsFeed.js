@@ -19,6 +19,8 @@ const WEB_ONLY_ALERT_TYPES = [
   "punchRemoved",
   "punchSyncedLate",
   "punchFlagged",
+  // Punch capture fix (12/06): "Corruption Error" - website only.
+  "punchCorruption",
 ];
 
 // Live view of companies/{companyId}/alerts, newest first. Fails to an

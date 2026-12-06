@@ -935,11 +935,15 @@ service cloud.firestore {
           // shiftId / scheduledJobId (Scheduling V1 Step 6) - the matched
           // shift and its job (= pay rate), set only by the server
           // (functions/src/shiftJobMatch.ts).
+          // captureIssues / originalPhoneTimeMs / photoAttachedLateAtMs
+          // (punch capture fix 12/06): what the system couldn't capture on
+          // a punch - written only by employeeClockPunch / kioskPunch /
+          // attachClockPhoto (Admin SDK). No client may forge or hide them.
           !request.resource.data.keys().hasAny([
             'geofenceStatus', 'distanceFromSiteM', 'locationAddress',
             'siteCorrected', 'siteMismatch', 'siteAutoDetected', 'faceCheck',
             'photoRemovedAt', 'geofenceRadiusM', 'shiftId', 'scheduledJobId',
-            'shiftCheck'
+            'shiftCheck', 'captureIssues', 'originalPhoneTimeMs', 'photoAttachedLateAtMs'
           ]);
         allow update: if request.auth != null &&
           request.auth.token.companyId == companyId &&
@@ -990,6 +994,9 @@ service cloud.firestore {
               // 12/02: the matched shift's times + site for the Approvals
               // attendance flags - server-written only, same file.
               'shiftCheck',
+              // Punch capture fix (12/06): server-written only
+              // (employeeClockPunch / kioskPunch / attachClockPhoto).
+              'captureIssues', 'originalPhoneTimeMs', 'photoAttachedLateAtMs',
               // The employee's own words on this punch - set once at
               // creation, never added, changed or removed afterwards by
               // anyone (admins included). A same-payload replay leaves it

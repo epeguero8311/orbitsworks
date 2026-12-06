@@ -38,8 +38,25 @@ test("photoMissing: never with a photo, never online, never on a break, only tru
   assert.equal(ok({ ...noPhoto, photoMissing: false }), false);
 });
 
-test("without photoMissing a clock in/out still needs its photo (unchanged)", () => {
+test("capture fix (12/06): a QUEUED clock in/out may come without its photo or PIN; a live one may not", () => {
   const { photoPath: _p, ...noPhoto } = IN;
-  assert.equal(ok(noPhoto), false);
+  assert.equal(ok(noPhoto), true);
   assert.equal(ok(IN), true);
+  const { pin: _pin, ...noPin } = IN;
+  assert.equal(ok(noPin), true);
+  const { queuedAtMs: _q, ...live } = IN;
+  const { photoPath: _p2, ...liveNoPhoto } = live;
+  const { pin: _pin2, ...liveNoPin } = live;
+  assert.equal(ok(live), true);
+  assert.equal(ok(liveNoPhoto), false);
+  assert.equal(ok(liveNoPin), false);
+  // captureIssues: queued only, known values only (unknown ones dropped).
+  assert.equal(ok({ ...noPhoto, captureIssues: ["photoUploadFailed"] }), true);
+  assert.equal(ok({ ...live, captureIssues: ["photoUploadFailed"] }), false);
+  const parsed = employeeClockPunchSchema.safeParse({ ...IN, captureIssues: ["madeUp"] });
+  assert.equal(parsed.success, true);
+  assert.equal(parsed.data.captureIssues, undefined);
+  // Never a PIN or photo on a break.
+  assert.equal(ok({ action: "breakStart", requestId: ID, queuedAtMs: AT, pin: "4821" }), false);
+  assert.equal(ok({ action: "breakStart", requestId: ID, queuedAtMs: AT, photoPath: PHOTO }), false);
 });

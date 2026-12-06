@@ -105,6 +105,11 @@ export const ALERT_TYPES = [
   "punchSyncedLate",
   "punchSyncedVeryLate",
   "punchFlagged",
+  // Punch capture fix (12/06, captureIssues.ts): a queued punch recorded
+  // although part of it couldn't be captured (photo, PIN, account state,
+  // device clock) - "Corruption Error", web only, one per punch. Also a
+  // punch held on the device because its login no longer matches.
+  "punchCorruption",
   // Scheduling V1 Step 10 - scheduled shifts only (shiftAlerts.ts). Overview,
   // supervisor Alerts tab and push, behind their own toggles (default OFF).
   // Keyed by shiftId alone: at most one of each per shift, ever.
@@ -154,6 +159,8 @@ export const ALERT_SEVERITY: Record<AlertType, "urgent" | "warning" | "info"> = 
   // Over 30 days late: pay may already be done.
   punchSyncedVeryLate: "urgent",
   punchFlagged: "warning",
+  // A system fault, never the employee's - someone has to look at it.
+  punchCorruption: "warning",
   shiftLate: "warning",
   shiftNoShow: "warning",
   shiftLeftEarly: "warning",
@@ -322,6 +329,8 @@ const ALERT_ID_PREFIX: Record<AlertType, string> = {
   punchSyncedLate: "synclate",
   punchSyncedVeryLate: "syncverylate",
   punchFlagged: "punchflag",
+  // Keyed by the punch's event id / requestId (eventId-keyed branch below).
+  punchCorruption: "corrupt",
   // Only used by shiftAlertId below (no dateKey in the id).
   shiftLate: "shiftlate",
   shiftNoShow: "shiftnoshow",
@@ -382,7 +391,8 @@ export async function createAlertIfNew(input: AlertInput, occurredAt: Timestamp)
     data.alertType === "punchRemoved" ||
     data.alertType === "punchSyncedLate" ||
     data.alertType === "punchSyncedVeryLate" ||
-    data.alertType === "punchFlagged"
+    data.alertType === "punchFlagged" ||
+    data.alertType === "punchCorruption"
       ? data.eventId ?? data.employeeId ?? "company"
       : // Overtime (Task 1, decision 22): the DAILY overtime alert carries
         // the day's first clock-in as eventId and is keyed

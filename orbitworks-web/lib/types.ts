@@ -1,3 +1,4 @@
+import type { CaptureIssue } from "./captureIssues";
 import type { Timestamp } from "firebase/firestore";
 
 export interface JobSite {
@@ -479,6 +480,16 @@ export interface ClockEvent {
   timeNotProven?: boolean;
   punchConflict?: boolean;
   replacedEvents?: { id: string; type: string; source: string; timestampMs: number }[];
+  // Punch capture fix (12/06, lib/captureIssues.ts) - server only: what the
+  // system couldn't capture on a queued punch that was recorded anyway
+  // (photo, PIN, account state, device clock). Drives the "Corruption
+  // Error" badge in Approve Hours and the punchCorruption alert.
+  // originalPhoneTimeMs = the device's own time when it was replaced
+  // (timestampIssue). photoAttachedLateAtMs = when attachClockPhoto added
+  // the photo after the punch was recorded.
+  captureIssues?: CaptureIssue[];
+  originalPhoneTimeMs?: number;
+  photoAttachedLateAtMs?: number;
   authorizedById?: string;
   authorizedByName?: string;
   createdByUid?: string;
@@ -738,6 +749,10 @@ export type MobileAlertType =
   | "punchSyncedLate"
   | "punchSyncedVeryLate"
   | "punchFlagged"
+  // Punch capture fix (12/06): "Corruption Error" - a queued punch recorded
+  // although part of it couldn't be captured, or held on the device because
+  // its login no longer matches. Web only, never pushed. One per punch.
+  | "punchCorruption"
   // Scheduling V1 Step 10 (functions/src/shiftAlerts.ts): scheduled shifts
   // only, default OFF, pushed and shown in the mobile Alerts tab. One of each
   // per shift, ever (id = the shift id).

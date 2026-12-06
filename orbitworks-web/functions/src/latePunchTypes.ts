@@ -12,8 +12,11 @@
 // events of the same shift: those are removed with a copy kept on the
 // punch (replacedEvents). Two real punches that don't fit together are
 // both kept and flagged (punchConflict). See latePunchPlacement.ts.
-// Still refused (security): wrong PIN, the 5-wrong-PIN block, an inactive
-// or unlinked login.
+// Punch capture fix (12/06, captureIssues.ts): a wrong PIN, the
+// 5-wrong-PIN block, an inactive employee, a missing PIN, a bad photo or a
+// future time no longer refuse a queued punch - it is recorded with
+// captureIssues and a punchCorruption alert. Still refused: a login that no
+// longer matches the employee (WHO can't be confirmed - kept on the device).
 
 export const LATE_ALERT_AFTER_MS = 24 * 60 * 60 * 1000;
 export const VERY_LATE_AFTER_MS = 30 * 24 * 60 * 60 * 1000;
@@ -45,4 +48,8 @@ export type LatePunchFields = {
   punchConflict?: true;
   // Auto clock-out / hand-entered events this punch replaced.
   replacedEvents?: ReplacedEvent[];
+  // Punch capture fix (12/06): what couldn't be captured (captureIssues.ts)
+  // and, with timestampIssue, the device's own (replaced) time.
+  captureIssues?: string[];
+  originalPhoneTimeMs?: number;
 };

@@ -37,6 +37,7 @@ const ALERT_TITLE: Record<AlertDoc["alertType"], string> = {
   // Web only, never sent (latePunchAlerts.ts uses createAlertIfNew).
   punchSyncedLate: "Punch Synced Late",
   punchFlagged: "Punch Needs a Look",
+  punchCorruption: "Corruption Error",
   // Sent - latePunchAlerts.ts pushes this one.
   punchSyncedVeryLate: "Punch Synced Very Late",
   // Sent - Scheduling V1 Step 10 (shiftAlerts.ts).

@@ -160,8 +160,6 @@ async function alertsOf(c, type) {
 
 const lockDoc = (c) => db.doc(`companies/${c}/employeePinLocks/emp1`);
 const failDoc = (c) => db.doc(`companies/${c}/syncPinFailures/emp1`);
-const COULDNT_SYNC = "Couldn't sync, please speak to your supervisor.";
-const NOT_RECORDED = "Not recorded, tell your admin.";
 
 // ===================== online punches are unchanged =====================
 
@@ -259,22 +257,37 @@ test("queued: synced under 5 min after its time = queued but NOT synced late; 5 
   );
 });
 
-test("queued: up to 2 min in the future is accepted (kept at server now); more is badTime", async () => {
+test("queued: up to 2 min in the future is accepted (kept at server now); more = recorded with timestampIssue (capture fix)", async () => {
   const c = "q-future";
   await seed(c);
   const res = await queuedPunch(c, "in", Date.now() + 2 * MIN - 2000);
   assert.ok(res.timestampMs <= Date.now());
+  assert.deepEqual(res.captureIssues, []);
   const [first] = await events(c);
   assert.equal(first.queued, true);
   assert.equal(first.syncedLate, undefined);
+  // More than 2 min ahead, no expectedAtMs: recorded at the server's time,
+  // the phone's own time kept, flagged - never refused, photo kept.
   const rid = randomUUID();
-  await assert.rejects(queuedPunch(c, "out", Date.now() + 2 * MIN + 5000, { requestId: rid }), (err) => {
-    reasonIs("badTime")(err);
-    assert.equal(err.message, COULDNT_SYNC);
-    return true;
-  });
-  assert.equal((await events(c)).length, 1);
-  assert.ok(deleted.includes(`companies/${c}/clockEvents/emp1/${rid}.jpg`));
+  const phoneMs = Date.now() + 2 * MIN + 5000;
+  const before = Date.now();
+  const res2 = await queuedPunch(c, "out", phoneMs, { requestId: rid });
+  assert.deepEqual(res2.captureIssues, ["timestampIssue"]);
+  assert.ok(res2.timestampMs >= before && res2.timestampMs <= Date.now());
+  const out = (await evDoc(c, rid).get()).data();
+  assert.equal(out.originalPhoneTimeMs, phoneMs);
+  assert.deepEqual(out.captureIssues, ["timestampIssue"]);
+  assert.ok(!deleted.includes(`companies/${c}/clockEvents/emp1/${rid}.jpg`));
+  assert.match((await alertsOf(c, "punchCorruption"))[0].message, /device's clock was wrong - the time was estimated/);
+});
+
+test("capture fix: a future time with expectedAtMs uses expectedAtMs", async () => {
+  const c = "q-future-expected";
+  await seed(c);
+  const expected = Date.now() - 20 * MIN;
+  const res = await queuedPunch(c, "in", Date.now() + HOUR, { extra: { expectedAtMs: expected } });
+  assert.equal(res.timestampMs, expected);
+  assert.deepEqual(res.captureIssues, ["timestampIssue"]);
 });
 
 // ===================== B (2026-11-21): late punches never refused =====================
@@ -435,7 +448,7 @@ test("B case 8: made before the phone's last server contact -> phone clock set b
   assert.match((await alertsOf(c, "punchFlagged"))[0].message, /the phone's clock was set back/);
 });
 
-test("B: photo lost on the phone -> recorded without a photo, flagged, face not checked", async () => {
+test("B: photo lost on the phone -> recorded without a photo, Corruption Error, face not checked", async () => {
   const c = "b-photo";
   await seed(c);
   const now = Date.now();
@@ -443,12 +456,14 @@ test("B: photo lost on the phone -> recorded without a photo, flagged, face not 
   const d = (await evDoc(c, r.eventId).get()).data();
   assert.equal(d.photoMissing, true);
   assert.equal(d.photoUrl, undefined);
-  assert.match((await alertsOf(c, "punchFlagged"))[0].message, /photo missing, face not checked/);
-  // still needs the right PIN
-  await assert.rejects(
-    callPunch(c, { action: "out", requestId: randomUUID(), pin: "9999", queuedAtMs: now - HOUR, photoMissing: true }),
-    reasonIs("wrongPin")
-  );
+  assert.deepEqual(d.captureIssues, ["photoMissing"]);
+  assert.equal((await alertsOf(c, "punchFlagged")).length, 0, "a missing photo is a capture issue now");
+  const [alert] = await alertsOf(c, "punchCorruption");
+  assert.match(alert.message, /the photo was lost on the device before it could upload/);
+  assert.match(alert.message, /Check it in Approve Hours/);
+  // A wrong PIN too: still recorded, both flagged.
+  const r2 = await callPunch(c, { action: "out", requestId: randomUUID(), pin: "9999", queuedAtMs: now - HOUR, photoMissing: true });
+  assert.deepEqual(r2.captureIssues, ["photoMissing", "pinCheckFailed"]);
 });
 
 test("B: an online punch still gets the normal wrong-state answer", async () => {
@@ -481,16 +496,12 @@ test("queued: bad input (time on a PIN check, not a whole number, negative)", as
 
 // ===================== queued: PIN =====================
 
-test("queued: wrong PIN never touches the 3-strike lock, and is marked queued", async () => {
+test("queued: wrong PIN never touches the 3-strike lock; recorded with pinCheckFailed (capture fix)", async () => {
   const c = "q-pin";
   await seed(c);
   for (let i = 0; i < 4; i++) {
-    await assert.rejects(queuedPunch(c, "in", Date.now() - HOUR, { pin: "0000" }), (err) => {
-      reasonIs("wrongPin")(err);
-      assert.equal(err.details.queued, true);
-      assert.equal(err.details.attemptsLeft, undefined);
-      return true;
-    });
+    const res = await queuedPunch(c, i % 2 ? "out" : "in", Date.now() - HOUR + i * MIN, { pin: "0000" });
+    assert.deepEqual(res.captureIssues, ["pinCheckFailed"]);
   }
   assert.equal((await lockDoc(c).get()).exists, false);
   // The online count starts fresh: 2 tries left after one online wrong PIN.
@@ -498,7 +509,9 @@ test("queued: wrong PIN never touches the 3-strike lock, and is marked queued", 
     assert.equal(err.details.attemptsLeft, 2);
     return true;
   });
-  assert.equal((await events(c)).length, 0);
+  const evs = await events(c);
+  assert.equal(evs.length, 4);
+  assert.ok(evs.every((e) => e.queued === true && e.captureIssues.includes("pinCheckFailed")));
 });
 
 test("queued: right PIN goes through even while the online lock is on", async (t) => {
@@ -511,20 +524,22 @@ test("queued: right PIN goes through even while the online lock is on", async (t
   assert.equal(res.status, "in");
 });
 
-test("Phase 7 queued: the 1st wrong PIN in 24 h alerts the admin once (a lost punch), 2nd-4th add none", async () => {
+test("Phase 7 queued: the 1st wrong PIN in 24 h alerts the admin once, 2nd-4th add none (all recorded, flagged)", async () => {
   const c = "q-pin-alert";
   await seed(c);
-  await assert.rejects(queuedPunch(c, "in", Date.now() - HOUR, { pin: "0000" }));
+  await queuedPunch(c, "in", Date.now() - HOUR, { pin: "0000" });
   const first = await alertsOf(c, "syncWrongPin");
   assert.equal(first.length, 1);
   assert.equal(first[0].employeeId, "emp1");
   assert.equal(first[0].severity, "warning");
-  assert.equal(first[0].message, "A punch saved offline had a wrong PIN when it synced and was not recorded.");
+  assert.equal(first[0].message, "A punch saved offline didn't pass the PIN check when it synced. It was recorded and flagged - check it in Approve Hours.");
   assert.ok(!JSON.stringify(first[0]).includes(PIN));
-  await assert.rejects(queuedPunch(c, "in", Date.now() - HOUR, { pin: "0001" }));
-  await assert.rejects(queuedPunch(c, "in", Date.now() - HOUR, { pin: "0002" }));
-  await assert.rejects(queuedPunch(c, "in", Date.now() - HOUR, { pin: "0003" }));
+  await queuedPunch(c, "out", Date.now() - 50 * MIN, { pin: "0001" });
+  await queuedPunch(c, "in", Date.now() - 40 * MIN, { pin: "0002" });
+  await queuedPunch(c, "out", Date.now() - 30 * MIN, { pin: "0003" });
   assert.equal((await alertsOf(c, "syncWrongPin")).length, 1);
+  assert.equal((await events(c)).length, 4);
+  assert.equal((await alertsOf(c, "punchCorruption")).length, 4);
 });
 
 test("Phase 7 queued: a right PIN at sync makes no wrong-PIN alert", async () => {
@@ -535,18 +550,17 @@ test("Phase 7 queued: a right PIN at sync makes no wrong-PIN alert", async () =>
   assert.equal((await alertsOf(c, "syncWrongPin")).length, 0);
 });
 
-test("queued: from the 5th wrong PIN in 24 h queued punches are blocked; online still works; clears after 24 h", async (t) => {
+test("queued: from the 5th wrong PIN in 24 h the PIN isn't checked (pinCheckFailed, not counted); online still works; clears after 24 h", async (t) => {
   const c = "q-pin-block";
   await seed(c);
   t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-10-29T15:00:00Z") });
   for (let i = 0; i < 5; i++) {
-    await assert.rejects(queuedPunch(c, "in", Date.now() - HOUR, { pin: "0000" }), reasonIs("wrongPin"));
+    const res = await queuedPunch(c, i % 2 ? "out" : "in", Date.now() - HOUR + i * MIN, { pin: "0000" });
+    assert.deepEqual(res.captureIssues, ["pinCheckFailed"]);
   }
-  await assert.rejects(queuedPunch(c, "in", Date.now() - HOUR), (err) => {
-    reasonIs("syncBlocked")(err);
-    assert.equal(err.message, COULDNT_SYNC);
-    return true;
-  });
+  // Blocked: even the RIGHT PIN isn't checked (no guessing through the queue).
+  const blocked = await queuedPunch(c, "out", Date.now() - 50 * MIN);
+  assert.deepEqual(blocked.captureIssues, ["pinCheckFailed"]);
   // A blocked attempt is not counted as another wrong PIN.
   assert.equal((await failDoc(c).get()).data().failures.length, 5);
   const online = await punch(c, "in");
@@ -554,6 +568,7 @@ test("queued: from the 5th wrong PIN in 24 h queued punches are blocked; online 
   t.mock.timers.tick(24 * HOUR + MIN);
   const later = await queuedPunch(c, "out", Date.now() - MIN);
   assert.equal(later.status, "out");
+  assert.deepEqual(later.captureIssues, []);
 });
 
 // ===================== queued: PIN changed before it synced (Phase 5, no Redo) =====================
@@ -601,7 +616,7 @@ test("queued: PIN changed after the punch was made -> syncs at its own time, old
   assert.equal(out.oldPinAccepted, undefined);
 });
 
-test("queued: old PIN on a punch made AFTER the change -> refused for good, Couldn't sync, counted", async (t) => {
+test("queued: old PIN on a punch made AFTER the change -> recorded, pinCheckFailed, counted, photo kept", async (t) => {
   const c = "q-hist-after";
   await seed(c);
   t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-10-29T15:00:00Z") });
@@ -609,18 +624,14 @@ test("queued: old PIN on a punch made AFTER the change -> refused for good, Coul
   await setPin(c, "5678");
   t.mock.timers.tick(10 * MIN);
   const requestId = randomUUID();
-  await assert.rejects(queuedPunch(c, "in", changeMs + 5 * MIN, { requestId }), (err) => {
-    reasonIs("wrongPin")(err);
-    assert.equal(err.message, COULDNT_SYNC);
-    assert.equal(err.details.queued, true);
-    return true;
-  });
-  assert.equal((await events(c)).length, 0);
+  const res = await queuedPunch(c, "in", changeMs + 5 * MIN, { requestId });
+  assert.deepEqual(res.captureIssues, ["pinCheckFailed"]);
+  assert.equal((await events(c)).length, 1);
   assert.equal((await failDoc(c).get()).data().failures.length, 1);
-  assert.ok(deleted.includes(`companies/${c}/clockEvents/emp1/${requestId}.jpg`));
+  assert.ok(!deleted.includes(`companies/${c}/clockEvents/emp1/${requestId}.jpg`));
 });
 
-test("queued: PIN changed twice while offline -> each punch needs the PIN of its own time", async (t) => {
+test("queued: PIN changed twice while offline -> each punch is checked against the PIN of its own time", async (t) => {
   const c = "q-hist-twice";
   await seed(c);
   t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-10-29T15:00:00Z") });
@@ -629,27 +640,32 @@ test("queued: PIN changed twice while offline -> each punch needs the PIN of its
   t.mock.timers.tick(HOUR);
   await setPin(c, "9012");
   t.mock.timers.tick(HOUR);
-  assert.equal((await queuedPunch(c, "in", T0 - 30 * MIN)).status, "in");
-  await assert.rejects(queuedPunch(c, "out", T0 + 30 * MIN), reasonIs("wrongPin"));
-  assert.equal((await queuedPunch(c, "out", T0 + 30 * MIN, { pin: "5678" })).status, "out");
-  await assert.rejects(queuedPunch(c, "in", T0 + 90 * MIN, { pin: "5678" }), reasonIs("wrongPin"));
-  assert.equal((await queuedPunch(c, "in", T0 + 90 * MIN, { pin: "9012" })).status, "in");
+  assert.deepEqual((await queuedPunch(c, "in", T0 - 30 * MIN)).captureIssues, []);
+  assert.deepEqual((await queuedPunch(c, "out", T0 + 30 * MIN)).captureIssues, ["pinCheckFailed"]);
+  assert.deepEqual((await queuedPunch(c, "in", T0 + 40 * MIN, { pin: "5678" })).captureIssues, []);
+  assert.deepEqual((await queuedPunch(c, "out", T0 + 90 * MIN, { pin: "5678" })).captureIssues, ["pinCheckFailed"]);
+  assert.deepEqual((await queuedPunch(c, "in", T0 + 100 * MIN, { pin: "9012" })).captureIssues, []);
   const evs = await events(c);
-  assert.equal(evs.length, 3);
+  assert.equal(evs.length, 5);
   assert.deepEqual(evs.filter((x) => x.oldPinAccepted).length, 2);
   assert.equal((await failDoc(c).get()).data().failures.length, 2);
 });
 
-test("queued: old PIN refused when the phone clock was set back; the current PIN still works", async () => {
+test("queued: old PIN fails the check when the phone clock was set back; the current PIN passes", async () => {
   const c = "q-hist-clockoff";
   await seed(c);
   const madeMs = Date.now() - HOUR;
   await setPin(c, "5678");
   // expectedAtMs 10 min after the phone's time = the clock was set back.
-  await assert.rejects(queuedPunch(c, "in", madeMs, { extra: { expectedAtMs: madeMs + 10 * MIN } }), reasonIs("wrongPin"));
-  const res = await queuedPunch(c, "in", madeMs, { pin: "5678", extra: { expectedAtMs: madeMs + 10 * MIN } });
+  const bad = await queuedPunch(c, "in", madeMs, { extra: { expectedAtMs: madeMs + 10 * MIN } });
+  assert.deepEqual(bad.captureIssues, ["pinCheckFailed"]);
+  const c2 = "q-hist-clockoff2";
+  await seed(c2);
+  await setPin(c2, "5678");
+  const res = await queuedPunch(c2, "in", madeMs, { pin: "5678", extra: { expectedAtMs: madeMs + 10 * MIN } });
   assert.equal(res.status, "in");
-  const [ev] = await events(c);
+  assert.deepEqual(res.captureIssues, []);
+  const [ev] = await events(c2);
   assert.equal(ev.phoneClockOff, true);
   assert.equal(ev.oldPinAccepted, undefined);
 });
@@ -659,7 +675,8 @@ test("queued fast sync: the server's time decides which PIN was right", async ()
   await seed(c);
   await setPin(c, "5678");
   // The phone claims an hour ago, but the punch waited only 30 s: made after the change.
-  await assert.rejects(queuedPunch(c, "in", Date.now() - HOUR, { extra: { waitMs: 30 * 1000 } }), reasonIs("wrongPin"));
+  const bad = await queuedPunch(c, "in", Date.now() - HOUR, { extra: { waitMs: 30 * 1000 } });
+  assert.deepEqual(bad.captureIssues, ["pinCheckFailed"]);
 
   const c2 = "q-hist-fast2";
   await seed(c2);
@@ -826,4 +843,112 @@ test("PIN check answers with the server time", async () => {
   const r = await callPunch(c, { action: "in", requestId: randomUUID(), pin: PIN, checkPinOnly: true });
   assert.equal(r.pinOk, true);
   assert.ok(near(r.serverNowMs, Date.now()));
+});
+
+// ===================== Punch capture fix (12/06): WHO + WHEN is enough =====================
+
+const attach = (c, requestId, auth = employeeAuth(c)) => funcs.attachClockPhoto.run({ data: { requestId }, auth, rawRequest: {} });
+
+test("capture fix: queued clock in with no PIN -> recorded, pinNotVerified, no wrong-PIN count", async () => {
+  const c = "cf-nopin";
+  await seed(c);
+  const requestId = randomUUID();
+  const photoPath = `companies/${c}/clockEvents/emp1/${requestId}.jpg`;
+  addPhoto(photoPath);
+  const res = await callPunch(c, { action: "in", requestId, photoPath, queuedAtMs: Date.now() - HOUR, captureIssues: ["pinNotVerified"] });
+  assert.equal(res.status, "in");
+  assert.deepEqual(res.captureIssues, ["pinNotVerified"]);
+  assert.equal((await failDoc(c).get()).exists, false);
+  assert.ok(res.photoUrl);
+  const [alert] = await alertsOf(c, "punchCorruption");
+  assert.match(alert.message, /PIN couldn't be checked/);
+  assert.doesNotMatch(alert.message, /wrong|misconduct|fraud/i);
+});
+
+test("capture fix: a LIVE clock in still needs its PIN and photo", async () => {
+  const c = "cf-live";
+  await seed(c);
+  const requestId = randomUUID();
+  await assert.rejects(callPunch(c, { action: "in", requestId, photoPath: `companies/${c}/clockEvents/emp1/${requestId}.jpg` }), reasonIs("invalid"));
+  await assert.rejects(callPunch(c, { action: "in", requestId, pin: PIN }), reasonIs("invalid"));
+  // A live wrong PIN still removes its photo (the employee retakes it).
+  const rid = randomUUID();
+  await assert.rejects(punch(c, "in", { pin: "0000", requestId: rid }), reasonIs("wrongPin"));
+  assert.ok(deleted.includes(`companies/${c}/clockEvents/emp1/${rid}.jpg`));
+});
+
+test("capture fix: queued clock in with no photo (upload failed) -> recorded, photoUploadFailed; attachClockPhoto adds it later", async () => {
+  const c = "cf-upload";
+  await seed(c);
+  const requestId = randomUUID();
+  const res = await callPunch(c, { action: "in", requestId, pin: PIN, queuedAtMs: Date.now() - 20 * MIN, captureIssues: ["photoUploadFailed"] });
+  assert.deepEqual(res.captureIssues, ["photoUploadFailed"]);
+  assert.equal(res.photoUrl, null);
+  // Not uploaded yet: the phone is told to try again.
+  await assert.rejects(attach(c, requestId), reasonIs("noPhoto"));
+  // Uploaded long after: no age limit for an attach.
+  addPhoto(`companies/${c}/clockEvents/emp1/${requestId}.jpg`, { ageMs: 2 * HOUR });
+  assert.deepEqual(await attach(c, requestId), { status: "attached" });
+  const d = (await evDoc(c, requestId).get()).data();
+  assert.ok(d.photoUrl);
+  assert.equal(d.captureIssues, undefined);
+  assert.ok(d.photoAttachedLateAtMs > 0);
+  // Never replaces a photo that's there.
+  assert.deepEqual(await attach(c, requestId), { status: "already" });
+});
+
+test("capture fix: attachClockPhoto keeps non-photo issues, refuses someone else's punch, flags a damaged file", async () => {
+  const c = "cf-attach-more";
+  await seed(c);
+  const requestId = randomUUID();
+  await callPunch(c, { action: "in", requestId, queuedAtMs: Date.now() - 20 * MIN });
+  assert.deepEqual((await evDoc(c, requestId).get()).data().captureIssues, ["photoUploadFailed", "pinNotVerified"]);
+  await assert.rejects(attach(c, requestId, { uid: "uid2", token: { role: "employee", companyId: c, employeeId: "emp2" } }));
+  addPhoto(`companies/${c}/clockEvents/emp1/${requestId}.jpg`, { contentType: "text/plain" });
+  assert.deepEqual(await attach(c, requestId), { status: "corrupted" });
+  assert.deepEqual((await evDoc(c, requestId).get()).data().captureIssues, ["imageCorrupted", "pinNotVerified"]);
+  addPhoto(`companies/${c}/clockEvents/emp1/${requestId}.jpg`);
+  assert.deepEqual(await attach(c, requestId), { status: "attached" });
+  assert.deepEqual((await evDoc(c, requestId).get()).data().captureIssues, ["pinNotVerified"]);
+  await assert.rejects(attach(c, randomUUID()), reasonIs("noEvent"));
+});
+
+test("capture fix: queued photo uploaded 10+ min before the punch synced -> kept, photoTooOld; a damaged one -> imageCorrupted", async () => {
+  const c = "cf-photo-old";
+  await seed(c);
+  const rid = randomUUID();
+  const photoPath = `companies/${c}/clockEvents/emp1/${rid}.jpg`;
+  addPhoto(photoPath, { ageMs: 30 * MIN });
+  const res = await callPunch(c, { action: "in", requestId: rid, pin: PIN, photoPath, queuedAtMs: Date.now() - 40 * MIN });
+  assert.deepEqual(res.captureIssues, ["photoTooOld"]);
+  assert.ok(res.photoUrl, "the punch's own photo stays on it");
+  const rid2 = randomUUID();
+  const photoPath2 = `companies/${c}/clockEvents/emp1/${rid2}.jpg`;
+  addPhoto(photoPath2, { size: 0 });
+  const res2 = await callPunch(c, { action: "out", requestId: rid2, pin: PIN, photoPath: photoPath2, queuedAtMs: Date.now() - 5 * MIN });
+  assert.deepEqual(res2.captureIssues, ["imageCorrupted"]);
+  assert.equal(res2.photoUrl, null);
+  assert.ok(!deleted.includes(photoPath2));
+});
+
+test("capture fix: inactive employee's queued punch -> recorded, employeeInactive; a live one is still refused", async () => {
+  const c = "cf-inactive";
+  await seed(c, { employee: { active: false } });
+  const res = await queuedPunch(c, "in", Date.now() - HOUR);
+  assert.deepEqual(res.captureIssues, ["employeeInactive"]);
+  await assert.rejects(punch(c, "out"), reasonIs("inactive"));
+});
+
+test("capture fix: unlinked login (WHO unconfirmed) -> NOT recorded, photo kept, admin told once", async () => {
+  const c = "cf-unlinked";
+  await seed(c, { employee: { linkedUserId: "someoneElse" } });
+  const requestId = randomUUID();
+  for (let i = 0; i < 2; i++) {
+    await assert.rejects(queuedPunch(c, "in", Date.now() - HOUR, { requestId }), reasonIs("wrongAccount"));
+  }
+  assert.equal((await events(c)).length, 0);
+  assert.ok(!deleted.includes(`companies/${c}/clockEvents/emp1/${requestId}.jpg`));
+  const held = await alertsOf(c, "punchCorruption");
+  assert.equal(held.length, 1);
+  assert.match(held[0].message, /saved on the device but couldn't be recorded/);
 });

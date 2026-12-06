@@ -7,19 +7,21 @@ import { createAlertIfNew } from "./alerts";
 // A punch the phone could not send right away (offline or slow signal) is
 // saved on the phone and sent later with queuedAtMs = when the employee
 // made it. employeeClockPunch (employeeClock.ts) then:
-//   - rejects it for good if its time is more than 2 minutes in the future
-//     (badTime). B (2026-11-21): never for its age any more (tooOld is
-//     no longer used) - see latePunchTypes.ts
+//   - a time more than 2 minutes in the future (badTime): punch capture fix
+//     (12/06) - recorded at futureTimeReplacement, flagged timestampIssue.
+//     B (2026-11-21): never refused for its age (tooOld is no longer used)
+//     - see latePunchTypes.ts
 //   - in/out: checks the PIN WITHOUT the 3-strike lock. The current PIN
 //     passes; so does the PIN that was right at the punch's own time if an
 //     admin changed it since (Phase 5, lib/pinHistory.ts - the event gets
-//     oldPinAccepted: true; no Redo). Any other PIN is refused for good
-//     ("Couldn't sync") and counted per employee over 24 h: the 1st alerts
+//     oldPinAccepted: true; no Redo). Any other PIN is counted per employee
+//     over 24 h and (punch capture fix 12/06) the punch is recorded anyway,
+//     flagged pinCheckFailed (captureIssues.ts): the 1st alerts
 //     the admin (syncWrongPin, once per day - Phase 7: with no Redo every
-//     one is a lost punch), and from the 5th every further
-//     queued punch for that employee fails for good (syncBlocked) until the
-//     wrong PINs are 24 h old. That cap stops the queue being used to guess
-//     PINs.
+//     one needs a look), and from the 5th every further queued punch for
+//     that employee isn't PIN-checked at all (flagged pinCheckFailed) until
+//     the wrong PINs are 24 h old. That cap stops the queue being used to
+//     guess PINs.
 //   - B: a later punch already recorded no longer refuses it - it goes in
 //     at its own time (latePunchPlacement.ts; superseded is no longer used)
 //   - writes it with the phone's time (never later than now) and
@@ -64,17 +66,24 @@ export function isPhoneClockOff(input: { queuedAtMs: number; eventMs: number; fa
   return input.expectedAtMs - input.queuedAtMs > PHONE_CLOCK_OFF_MS;
 }
 
-export const NOT_RECORDED_MESSAGE = "Not recorded, tell your admin.";
-export const COULDNT_SYNC_MESSAGE = "Couldn't sync, please speak to your supervisor.";
-// A queued punch whose PIN was never right at its time (Phase 5, Q4 A:
-// no Redo - the punch can only be removed, like any other refusal).
-export const QUEUED_WRONG_PIN_MESSAGE = COULDNT_SYNC_MESSAGE;
+// Punch capture fix (12/06): the old "Not recorded, tell your admin." /
+// "Couldn't sync" refusals are gone - a queued punch is recorded and
+// flagged instead (captureIssues.ts).
 
 // null = the time is fine, else the reason the punch is rejected for good.
 export function queuedTimeProblem(queuedAtMs: number, nowMs: number): "tooOld" | "badTime" | null {
   if (queuedAtMs - nowMs > QUEUED_MAX_FUTURE_MS) return "badTime";
   if (nowMs - queuedAtMs > QUEUED_MAX_AGE_MS) return "tooOld";
   return null;
+}
+
+// Punch capture fix (12/06): a queued time in the future (badTime) is no
+// longer refused. The time used instead: expectedAtMs (the phone's last
+// server time + uptime since - it can only lag the real time) when the
+// phone sent one that isn't in the future, else the server's own time.
+export function futureTimeReplacement(expectedAtMs: number | undefined, nowMs: number): number {
+  if (typeof expectedAtMs === "number" && Number.isFinite(expectedAtMs) && expectedAtMs > 0 && expectedAtMs <= nowMs) return expectedAtMs;
+  return nowMs;
 }
 
 // The event time for a queued punch: the phone's time, but never after
@@ -141,7 +150,7 @@ export async function recordSyncWrongPin(
         employeeName,
         siteId: null,
         siteName: null,
-        message: "A punch saved offline had a wrong PIN when it synced and was not recorded.",
+        message: "A punch saved offline didn't pass the PIN check when it synced. It was recorded and flagged - check it in Approve Hours.",
         eventId: null,
         employeeUpdateId: null,
         dateKey: localDateKey(new Date(nowMs)),

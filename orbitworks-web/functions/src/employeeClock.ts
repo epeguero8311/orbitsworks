@@ -15,9 +15,8 @@ import { queuedPinCheck, readPinHistory } from "./lib/pinHistory";
 import { pinHistoryRef } from "./pins";
 import { readEmployeePin } from "./lib/employeePin";
 import {
-  COULDNT_SYNC_MESSAGE,
   PHONE_CLOCK_OFF_MS,
-  QUEUED_WRONG_PIN_MESSAGE,
+  futureTimeReplacement,
   isFastSync,
   isPhoneClockOff,
   isSyncedLate,
@@ -28,7 +27,8 @@ import {
 } from "./employeeClockQueued";
 import { TIME_NOT_PROVEN_AFTER_MS, type ReplacedEvent } from "./latePunchTypes";
 import { newestAfterPlacement, placeLatePunch, type PlacedEvent, type Placement } from "./latePunchPlacement";
-import { createLatePunchAlerts } from "./latePunchAlerts";
+import { createHeldPunchAlert, createLatePunchAlerts } from "./latePunchAlerts";
+import { normalizeIssues, type CaptureIssue } from "./captureIssues";
 
 // ---- Employee App: clock in / out / breaks (employeeClockPunch) ----
 //
@@ -107,8 +107,20 @@ import { createLatePunchAlerts } from "./latePunchAlerts";
 // replacing the auto clock-out / hand-entered events of its shift it
 // contradicts (copies kept in replacedEvents), and is flagged for the admin
 // (latePunchAlerts.ts). A queued clock in/out whose photo the phone lost is
-// recorded without one (photoMissing). Still refused: wrong PIN, the
-// wrong-PIN block, an inactive or unlinked login, a time in the future.
+// recorded without one (photoMissing).
+//
+// Punch capture fix (12/06, captureIssues.ts): a queued punch needs only
+// WHO (claims + employee doc) and WHEN (queuedAtMs). Every other check that
+// fails adds a captureIssue instead of refusing it - no PIN (pinNotVerified),
+// a wrong PIN or the wrong-PIN block (pinCheckFailed, still counted and
+// alerted), an inactive employee (employeeInactive), no / bad / late photo
+// (photoUploadFailed / imageCorrupted / photoTooOld), a time in the future
+// (timestampIssue: expectedAtMs or server time, the phone's time kept in
+// originalPhoneTimeMs). The admin gets a punchCorruption alert. Still
+// refused: a login that no longer matches the employee (wrongAccount - WHO
+// unconfirmed; the punch stays on the device and the admin is told).
+// A queued punch's photo is never deleted on a refusal (it is retried), and
+// a live punch's only on a refusal that is final for that attempt.
 //
 // Never log the PIN, photo URL or names - log() prints a step and a code.
 
@@ -301,9 +313,31 @@ async function deletePhoto(path: string): Promise<void> {
   }
 }
 
+// Punch capture fix: what checking the uploaded photo found.
+//   url   - the download URL to put on the event (null = none)
+//   issue - the problem, or null (photoTooOld still comes with its url:
+//           the file is this punch's own, it just arrived early)
+export type PhotoCheck = { url: string | null; issue: "photoUploadFailed" | "imageCorrupted" | "photoTooOld" | null };
+
+// The rule behind checkPhoto, pure (test/employeeClockQueued.test.js).
+export function photoMetaProblem(
+  meta: { contentType?: string; size?: string | number; timeCreated?: string },
+  nowMs: number,
+  opts: { ignoreAge?: boolean } = {}
+): "imageCorrupted" | "photoTooOld" | null {
+  if (!meta.contentType || !meta.contentType.startsWith("image/")) return "imageCorrupted";
+  const size = Number(meta.size ?? 0);
+  if (!(size > 0) || size > PHOTO_MAX_BYTES) return "imageCorrupted";
+  if (opts.ignoreAge) return null;
+  const created = meta.timeCreated ? Date.parse(meta.timeCreated) : NaN;
+  if (!Number.isFinite(created) || nowMs - created > PHOTO_MAX_AGE_MS || created - nowMs > PHOTO_MAX_AGE_MS) return "photoTooOld";
+  return null;
+}
+
 // Checks the uploaded file and returns its download URL (the same URL shape
-// the phone's getDownloadURL makes, which rekognition.ts parses).
-async function photoUrlFor(path: string, nowMs: number): Promise<string | null> {
+// the phone's getDownloadURL makes, which rekognition.ts parses), plus any
+// problem. No file = photoUploadFailed.
+export async function checkPhoto(path: string, nowMs: number, opts: { ignoreAge?: boolean } = {}): Promise<PhotoCheck> {
   const bucket = admin.storage().bucket();
   const file = bucket.file(path);
   let meta: {
@@ -315,13 +349,10 @@ async function photoUrlFor(path: string, nowMs: number): Promise<string | null> 
   try {
     [meta] = await file.getMetadata();
   } catch {
-    return null;
+    return { url: null, issue: "photoUploadFailed" };
   }
-  if (!meta.contentType || !meta.contentType.startsWith("image/")) return null;
-  const size = Number(meta.size ?? 0);
-  if (!(size > 0) || size > PHOTO_MAX_BYTES) return null;
-  const created = meta.timeCreated ? Date.parse(meta.timeCreated) : NaN;
-  if (!Number.isFinite(created) || nowMs - created > PHOTO_MAX_AGE_MS || created - nowMs > PHOTO_MAX_AGE_MS) return null;
+  const problem = photoMetaProblem(meta, nowMs, opts);
+  if (problem === "imageCorrupted") return { url: null, issue: "imageCorrupted" };
 
   const tokens = meta.metadata?.firebaseStorageDownloadTokens;
   let token = typeof tokens === "string" ? tokens.split(",")[0] : "";
@@ -329,8 +360,16 @@ async function photoUrlFor(path: string, nowMs: number): Promise<string | null> 
     token = randomUUID();
     await file.setMetadata({ metadata: { firebaseStorageDownloadTokens: token } });
   }
-  return `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(path)}?alt=media&token=${token}`;
+  return { url: `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(path)}?alt=media&token=${token}`, issue: problem };
 }
+
+// A live (not queued) punch keeps the old all-or-nothing rule.
+async function photoUrlFor(path: string, nowMs: number): Promise<string | null> {
+  const check = await checkPhoto(path, nowMs);
+  return check.issue ? null : check.url;
+}
+
+export { expectedPhotoPath };
 
 type PinOutcome = { ok: true } | { ok: false; reason: "wrongPin"; attemptsLeft: number } | { ok: false; reason: "locked"; secondsLeft: number };
 
@@ -387,6 +426,7 @@ type EventData = {
   siteId?: string | null;
   siteName?: string;
   photoUrl?: string;
+  captureIssues?: string[];
 };
 
 function resultFrom(eventId: string, data: EventData, replayed: boolean, fence: ShiftFence | null = null) {
@@ -405,6 +445,9 @@ function resultFrom(eventId: string, data: EventData, replayed: boolean, fence: 
     serverNowMs: Date.now(),
     // Phase 8: the shift's fence on a tracked clock-in, else null.
     fence,
+    // Punch capture fix: what couldn't be captured ([] = all of it). The
+    // phone retries the photo (attachClockPhoto) on a photo issue.
+    captureIssues: Array.isArray(data.captureIssues) ? data.captureIssues : [],
   };
 }
 
@@ -525,11 +568,17 @@ export async function runClockPunch(actor: PunchActor, input: ClockCoreInput) {
   const ownPhotoPath = expectedPhotoPath(companyId, employeeId, input.requestId);
   const photoIsOwn = input.photoPath === ownPhotoPath;
 
-  // Rejects the punch and removes its own photo (never on a replay).
+  // Rejects the punch. Punch capture fix: the photo is removed only for a
+  // LIVE punch refused for good (the employee retakes it with a new
+  // requestId) - never for a queued punch (it is sent again with the same
+  // photo) or a "generic" server hiccup (retried), never on a replay.
   const reject = async (err: HttpsError): Promise<never> => {
-    if (isInOut && photoIsOwn) await deletePhoto(ownPhotoPath);
+    const reason = (err.details as { reason?: string } | undefined)?.reason;
+    if (isInOut && photoIsOwn && !queued && reason !== "generic") await deletePhoto(ownPhotoPath);
     throw err;
   };
+  // What couldn't be captured on this (queued) punch.
+  const issues = new Set<CaptureIssue>();
 
   // 3. double tap (not for a PIN check, which never writes an event)
   const existing = input.checkPinOnly ? null : await eventRef.get();
@@ -540,31 +589,59 @@ export async function runClockPunch(actor: PunchActor, input: ClockCoreInput) {
   const employeeSnap = await employeeRef.get();
   const employee = employeeSnap.data() as EmployeeDoc | undefined;
   const accountErr = actor.accountError(employee);
-  if (accountErr || !employee) return reject(clockError(accountErr ?? "wrongAccount"));
+  // Punch capture fix: an inactive employee's queued punch is recorded,
+  // flagged. A login that doesn't match (WHO unconfirmed) is still refused -
+  // the punch stays on the device and the admin is told.
+  if (accountErr === "inactive" && queued && employee) {
+    issues.add("employeeInactive");
+  } else if (accountErr || !employee) {
+    if (queued && !input.checkPinOnly) {
+      await createHeldPunchAlert({
+        companyId,
+        employeeId,
+        requestId: input.requestId,
+        name: employee?.name ?? null,
+        action: input.action,
+        eventMs: Math.min(input.queuedAtMs as number, Date.now()),
+        nowMs: Date.now(),
+      });
+    }
+    return reject(clockError(accountErr ?? "wrongAccount"));
+  }
   // prod-readiness item 7: the PIN lives in employeePins now (old field as
   // the fallback until every employee is copied).
   if (needsPin) employee.pin = (await readEmployeePin(companyId, employeeId, employee)) ?? undefined;
 
   const nowMs = Date.now();
 
-  // 4b. queued punch: its time must be within the window (a fast sync
-  // gets server time, so the phone's time is never used for it)
-  if (queued && !fast) {
-    // B: never "too old" any more - only a time in the future is refused.
-    const problem = queuedTimeProblem(input.queuedAtMs as number, nowMs);
-    if (problem === "badTime") return reject(clockError("badTime", COULDNT_SYNC_MESSAGE));
+  // 4b. queued punch: its time (a fast sync gets server time, so the
+  // phone's time is never used for it). B: never "too old". Punch capture
+  // fix: a time in the future is no longer refused - expectedAtMs (last
+  // server time + uptime) or the server's time is used, the phone's own
+  // time is kept, timestampIssue.
+  let punchAtMs = input.queuedAtMs as number;
+  if (queued && !fast && queuedTimeProblem(punchAtMs, nowMs) === "badTime") {
+    issues.add("timestampIssue");
+    punchAtMs = futureTimeReplacement(input.expectedAtMs, nowMs);
   }
 
   let photoUrl: string | null = null;
   let oldPinAccepted = false;
-  if (needsPin && queued) {
+  if (needsPin && queued && input.pin === undefined) {
+    // Punch capture fix: the device no longer had the PIN - recorded,
+    // flagged pinNotVerified.
+    issues.add("pinNotVerified");
+  } else if (needsPin && queued && (await isSyncBlocked(companyId, employeeId, nowMs))) {
+    // 5q. The wrong-PIN cap: the PIN isn't checked at all (so the queue
+    // can't be used to guess it) - recorded, flagged pinCheckFailed.
+    issues.add("pinCheckFailed");
+  } else if (needsPin && queued) {
     // 5q. PIN for a queued punch: no 3-strike lock, own 24 h count + cap.
     // The current PIN, or the one that was right at the punch's own time
     // (the same time the event gets, below; a fast sync = server time).
-    if (await isSyncBlocked(companyId, employeeId, nowMs)) return reject(clockError("syncBlocked", COULDNT_SYNC_MESSAGE));
     const currentMatches = pinMatches(input.pin as string, employee.pin);
     if (!currentMatches) {
-      const eventMs = fast ? nowMs - (input.waitMs as number) : queuedEventMs(input.queuedAtMs as number, nowMs);
+      const eventMs = fast ? nowMs - (input.waitMs as number) : queuedEventMs(punchAtMs, nowMs);
       const result = queuedPinCheck({
         pin: input.pin as string,
         currentMatches,
@@ -574,10 +651,13 @@ export async function runClockPunch(actor: PunchActor, input: ClockCoreInput) {
         phoneClockOff: isPhoneClockOff({ queuedAtMs: input.queuedAtMs as number, eventMs, fast, expectedAtMs: input.expectedAtMs }),
       });
       if (result !== "old") {
+        // Punch capture fix: still counted (cap + syncWrongPin alert), but
+        // the punch is recorded, flagged pinCheckFailed.
         await recordSyncWrongPin(companyId, employeeId, employee.name ?? "", nowMs);
-        return reject(clockError("wrongPin", QUEUED_WRONG_PIN_MESSAGE, { queued: true }));
+        issues.add("pinCheckFailed");
+      } else {
+        oldPinAccepted = true;
       }
-      oldPinAccepted = true;
     }
   }
   if (needsPin && !queued) {
@@ -588,15 +668,31 @@ export async function runClockPunch(actor: PunchActor, input: ClockCoreInput) {
   }
   // B: a queued clock in/out whose photo the phone lost is recorded
   // without one and flagged (the schema allows photoMissing only then).
-  if (isInOut && input.photoMissing !== true) {
-    // 6. photo
+  if (isInOut && input.photoMissing !== true && !queued) {
+    // 6. photo (live punch: all or nothing, as before)
     if (!photoIsOwn) return reject(clockError("photo"));
     photoUrl = await photoUrlFor(ownPhotoPath, nowMs);
     if (!photoUrl) return reject(clockError("photo"));
+  } else if (isInOut && input.photoMissing !== true) {
+    // 6q. Punch capture fix: a queued punch's photo problems are flags.
+    if (input.photoPath === undefined || !photoIsOwn) {
+      issues.add("photoUploadFailed");
+    } else {
+      const check = await checkPhoto(ownPhotoPath, nowMs);
+      photoUrl = check.url;
+      if (check.issue) issues.add(check.issue);
+    }
+  }
+  if (isInOut && input.photoMissing === true) issues.add("photoMissing");
+  // What the phone itself reported (only when it fits what arrived).
+  for (const i of input.captureIssues ?? []) {
+    if (i === "photoUploadFailed" && isInOut && !photoUrl && input.photoMissing !== true) issues.add(i);
+    if (i === "pinNotVerified" && needsPin && input.pin === undefined) issues.add(i);
   }
 
   // 6b. location (Phase 6): kept only when the fix is from around the punch,
-  // by the phone's clock (queuedAtMs; every current app punch sends it).
+  // by the phone's clock (queuedAtMs; every current app punch sends it -
+  // the phone's own time even when it was replaced, same clock as the fix).
   const location = locationForPunch(input.location, input.queuedAtMs ?? nowMs);
 
   // 7. site (see the header). Clock-in: its site now. Clock-out: what its
@@ -610,7 +706,7 @@ export async function runClockPunch(actor: PunchActor, input: ClockCoreInput) {
   const eventsRef = companyRef.collection("clockEvents");
   // B: a queued punch's time is fixed here (a fast sync: server time minus
   // its wait), so the events around it can be read in the transaction.
-  const plannedMs = fast ? nowMs - (input.waitMs as number) : queued ? queuedEventMs(input.queuedAtMs as number, nowMs) : nowMs;
+  const plannedMs = fast ? nowMs - (input.waitMs as number) : queued ? queuedEventMs(punchAtMs, nowMs) : nowMs;
   const latestQuery = eventsRef
     .where("employeeId", "==", employeeId)
     .orderBy("timestamp", "desc")
@@ -647,7 +743,9 @@ export async function runClockPunch(actor: PunchActor, input: ClockCoreInput) {
       if (again.exists) return { kind: "replay", data: again.data() as EventData };
       const emp = empSnap.data() as EmployeeDoc | undefined;
       const txAccountErr = actor.accountError(emp);
-      if (txAccountErr || !emp) return { kind: "rejected", err: clockError(txAccountErr ?? "wrongAccount") };
+      const txIssues = new Set(issues);
+      if (txAccountErr === "inactive" && queued && emp) txIssues.add("employeeInactive");
+      else if (txAccountErr || !emp) return { kind: "rejected", err: clockError(txAccountErr ?? "wrongAccount") };
 
       const latest = latestSnap.empty ? undefined : (latestSnap.docs[0].data() as EventData);
       const latestType = latest?.type;
@@ -739,6 +837,11 @@ export async function runClockPunch(actor: PunchActor, input: ClockCoreInput) {
         if (txNowMs - eventMs > TIME_NOT_PROVEN_AFTER_MS) data.timeNotProven = true;
       }
       if (input.photoMissing === true) data.photoMissing = true;
+      // Punch capture fix: what couldn't be captured, and the phone's own
+      // time when it was replaced.
+      const captureIssues = normalizeIssues([...txIssues]);
+      if (captureIssues.length > 0) data.captureIssues = captureIssues;
+      if (txIssues.has("timestampIssue")) data.originalPhoneTimeMs = input.queuedAtMs;
       if (placement?.conflict) data.punchConflict = true;
       const replaced: ReplacedEvent[] = (placement?.remove ?? []).map((e) => ({ id: e.id, type: e.type, source: e.source, timestampMs: e.ms }));
       if (replaced.length > 0) data.replacedEvents = replaced;
@@ -793,6 +896,7 @@ export async function runClockPunch(actor: PunchActor, input: ClockCoreInput) {
       photoMissing: d.photoMissing === true,
       punchConflict: d.punchConflict === true,
       replaced: d.replacedEvents as ReplacedEvent[] | undefined,
+      captureIssues: Array.isArray(d.captureIssues) ? (d.captureIssues as string[]) : undefined,
       siteId: d.siteId ?? null,
       siteName: d.siteId ? d.siteName ?? null : null,
     });

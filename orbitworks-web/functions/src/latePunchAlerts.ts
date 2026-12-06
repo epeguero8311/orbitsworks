@@ -3,19 +3,24 @@ import { COMPANY_TIMEZONE, localDateKey } from "./shared";
 import { createAlertIfNew } from "./alerts";
 import { sendPushForAlert } from "./pushSend";
 import { LATE_ALERT_AFTER_MS, VERY_LATE_AFTER_MS, type ReplacedEvent } from "./latePunchTypes";
+import { corruptionMessage, heldPunchMessage, normalizeIssues } from "./captureIssues";
 
 // ---- B (2026-11-21): the admin's alerts for a late / flagged queued punch ----
 //
 // After employeeClockPunch records a queued punch (latePunchTypes.ts):
 //   - more than 30 days late -> punchSyncedVeryLate (urgent, pushed)
 //   - more than 24 h late    -> punchSyncedLate (web only)
-//   - phone clock set back, photo missing, a conflict, or events it
-//     replaced -> punchFlagged (web only), listing each, with the replaced
-//     events' own times next to the real punch's time
+//   - phone clock set back, a conflict, or events it replaced ->
+//     punchFlagged (web only), listing each, with the replaced events' own
+//     times next to the real punch's time
+//   - punch capture fix (12/06): anything the system couldn't capture
+//     (captureIssues - photo, PIN, account state, device clock; a missing
+//     photo moved here from punchFlagged) -> punchCorruption, "Corruption
+//     Error" (web only), worded as a system fault
 // One of each per punch (keyed by the event id). Never throws - an alert
 // problem must never undo a recorded punch.
 
-const ACTION_TEXT: Record<string, string> = {
+export const ACTION_TEXT: Record<string, string> = {
   in: "clock-in",
   out: "clock-out",
   breakStart: "break start",
@@ -54,6 +59,7 @@ export type LatePunchFacts = {
   photoMissing?: boolean;
   punchConflict?: boolean;
   replaced?: ReplacedEvent[];
+  captureIssues?: readonly string[];
 };
 
 // Which late alert, if any.
@@ -80,7 +86,7 @@ export function flaggedMessage(f: LatePunchFacts): string | null {
   }
   if (f.punchConflict) items.push("doesn't fit their other punches - check Time Tracking");
   if (f.phoneClockOff) items.push("the phone's clock was set back");
-  if (f.photoMissing) items.push("photo missing, face not checked");
+  // A missing photo is a capture issue now (punchCorruption below).
   if (items.length === 0) return null;
   const what = ACTION_TEXT[f.action] ?? "punch";
   return `${f.name}'s real ${what} at ${whenText(f.eventMs)} needs a look: ${items.join("; ")}.`;
@@ -108,7 +114,50 @@ export async function createLatePunchAlerts(
     }
     const flagged = flaggedMessage(input);
     if (flagged) await createAlertIfNew({ ...base, alertType: "punchFlagged", message: flagged }, occurredAt);
+    const corruption = corruptionAlertMessage(input);
+    if (corruption) await createAlertIfNew({ ...base, alertType: "punchCorruption", message: corruption }, occurredAt);
   } catch (err) {
     console.warn("Late punch alert failed", { companyId: input.companyId, eventId: input.eventId, error: String(err) });
+  }
+}
+
+// Punch capture fix (12/06): the "Corruption Error" text, or null when the
+// punch was captured in full. photoMissing (the older flag) counts too.
+export function corruptionAlertMessage(f: LatePunchFacts): string | null {
+  const issues = normalizeIssues([...(f.captureIssues ?? []), ...(f.photoMissing ? ["photoMissing"] : [])]);
+  if (issues.length === 0) return null;
+  return corruptionMessage(f.name, ACTION_TEXT[f.action] ?? "punch", whenText(f.eventMs), issues);
+}
+
+// A queued punch the server can't record because its login no longer
+// matches the employee (WHO unconfirmed): it stays on the device and the
+// admin is told once per punch (keyed by its requestId). Never throws.
+export async function createHeldPunchAlert(input: {
+  companyId: string;
+  employeeId: string;
+  requestId: string;
+  name: string | null;
+  action: string;
+  eventMs: number;
+  nowMs: number;
+}): Promise<void> {
+  try {
+    await createAlertIfNew(
+      {
+        companyId: input.companyId,
+        alertType: "punchCorruption",
+        employeeId: input.employeeId,
+        employeeName: input.name,
+        siteId: null,
+        siteName: null,
+        message: heldPunchMessage(input.name || "an employee", ACTION_TEXT[input.action] ?? "punch", whenText(input.eventMs)),
+        eventId: input.requestId,
+        employeeUpdateId: null,
+        dateKey: localDateKey(new Date(input.eventMs)),
+      },
+      admin.firestore.Timestamp.fromMillis(input.nowMs)
+    );
+  } catch (err) {
+    console.warn("Held punch alert failed", { companyId: input.companyId, error: String(err) });
   }
 }

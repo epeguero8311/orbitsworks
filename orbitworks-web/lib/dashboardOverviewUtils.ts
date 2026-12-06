@@ -48,6 +48,7 @@ export type AlertItem = {
     | "punchSyncedLate"
     | "punchSyncedVeryLate"
     | "punchFlagged"
+    | "punchCorruption"
     // Scheduling V1 Step 10 - scheduled shifts only (functions/src/shiftAlerts.ts).
     | "shiftLate"
     | "shiftNoShow"
@@ -107,6 +108,7 @@ export const ALERT_SHORT_TAGS: Record<AlertItem["alertType"], string> = {
   punchSyncedLate: "Punch Synced Late",
   punchSyncedVeryLate: "Punch Synced Very Late",
   punchFlagged: "Punch Needs a Look",
+  punchCorruption: "Corruption Error",
   shiftLate: "Late for Shift",
   shiftNoShow: "No-Show",
   shiftLeftEarly: "Left Shift Early",
@@ -154,6 +156,7 @@ export const ALERT_SEVERITY: Record<AlertItem["alertType"], AlertSeverity> = {
   punchSyncedLate: "warning",
   punchSyncedVeryLate: "urgent",
   punchFlagged: "warning",
+  punchCorruption: "warning",
   shiftLate: "warning",
   shiftNoShow: "warning",
   shiftLeftEarly: "warning",

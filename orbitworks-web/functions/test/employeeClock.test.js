@@ -400,13 +400,13 @@ test("RC1 C: promoted login can't make a NEW (unqueued) punch or a PIN check", a
   assert.equal((await events(c)).length, 0);
 });
 
-test("RC1 C: supervisor/admin with no appAccess (never an Employee App login) is refused, photo deleted", async () => {
+test("RC1 C: supervisor/admin with no appAccess (never an Employee App login) is refused, photo KEPT (capture fix: queued, sent again)", async () => {
   const c = "rc1-no-appaccess";
   await seed(c, { employee: { isSupervisor: true } });
   const requestId = randomUUID();
   const photoPath = `companies/${c}/clockEvents/emp1/${requestId}.jpg`;
   await assert.rejects(punch(c, "in", { requestId, auth: promotedAuth(c), extra: queuedExtra() }), reasonIs("wrongAccount"));
-  assert.ok(deleted.includes(photoPath), "own photo removed");
+  assert.ok(!deleted.includes(photoPath), "a queued punch's photo is never removed on a refusal");
   assert.equal((await events(c)).length, 0);
 });
 

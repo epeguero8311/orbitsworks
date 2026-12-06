@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { EMPLOYEE_CLOCK_ACTIONS, punchLocationSchema } from "./employeeClockValidators";
+import { EMPLOYEE_CLOCK_ACTIONS, phoneCaptureIssuesField, punchLocationSchema } from "./employeeClockValidators";
 import { appPlatformField, appVersionField } from "./appVersions";
 
 // ---- Task 5 Kiosk mode (shared wall tablet, Pro) - callable inputs ----
@@ -55,11 +55,24 @@ export const kioskPunchSchema = z
     // dropped, never a refused punch.
     appVersion: appVersionField.optional().catch(undefined),
     appPlatform: appPlatformField.optional().catch(undefined),
+    // Punch capture fix (12/06): what the tablet couldn't capture
+    // (photoUploadFailed, pinNotVerified). Queued punches only.
+    captureIssues: phoneCaptureIssuesField,
   })
   .strict()
-  .refine((v) => (v.pin === undefined) !== (v.pinProof === undefined), {
+  .refine((v) => !(v.pin !== undefined && v.pinProof !== undefined), {
     message: "Enter your 4-digit PIN.",
     path: ["pin"],
+  })
+  // Punch capture fix: a QUEUED punch may come without its PIN proof (the
+  // tablet lost it - recorded with pinNotVerified). A live one needs it.
+  .refine((v) => v.queuedAtMs !== undefined || v.pin !== undefined || v.pinProof !== undefined, {
+    message: "Enter your 4-digit PIN.",
+    path: ["pin"],
+  })
+  .refine((v) => v.captureIssues === undefined || v.queuedAtMs !== undefined, {
+    message: "captureIssues only come with a queued time.",
+    path: ["captureIssues"],
   })
   .refine(
     (v) => v.queuedAtMs !== undefined || (v.waitMs === undefined && v.expectedAtMs === undefined && v.lastServerMs === undefined),
@@ -77,8 +90,13 @@ export const kioskPunchSchema = z
     message: "Only clock in and out check a PIN first.",
     path: ["checkPinOnly"],
   })
+  // Punch capture fix: a QUEUED clock in/out may come without its photo.
   .refine(
-    (v) => ((v.action === "in" || v.action === "out") && v.checkPinOnly !== true && v.photoMissing !== true) === (v.photoPath !== undefined),
+    (v) => {
+      const takesPhoto = (v.action === "in" || v.action === "out") && v.checkPinOnly !== true && v.photoMissing !== true;
+      if (!takesPhoto) return v.photoPath === undefined;
+      return v.queuedAtMs !== undefined || v.photoPath !== undefined;
+    },
     { message: "A photo is needed to clock in or out, and never for a break or a PIN check.", path: ["photoPath"] }
   )
   .refine((v) => v.employeeComment === undefined || ((v.action === "in" || v.action === "out") && v.checkPinOnly !== true), {

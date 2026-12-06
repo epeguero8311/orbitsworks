@@ -21,6 +21,13 @@ const clockPhotoPathField = z
 
 const idField = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 
+export const PHONE_CAPTURE_ISSUE_VALUES = ["photoUploadFailed", "pinNotVerified"] as const;
+export const phoneCaptureIssuesField = z
+  .array(z.enum(PHONE_CAPTURE_ISSUE_VALUES))
+  .max(PHONE_CAPTURE_ISSUE_VALUES.length)
+  .optional()
+  .catch(undefined);
+
 // ---- Phase 6: where the punch happened ----
 //
 // The phone's fix for this punch: lat/lng, accuracy (meters, may be null
@@ -73,6 +80,10 @@ export const employeeClockPunchSchema = z
     // tried and had no fix. A bad value also becomes null - a location
     // problem never rejects a punch.
     location: punchLocationSchema.nullable().optional().catch(null),
+    // Punch capture fix (12/06, captureIssues.ts): what the phone itself
+    // couldn't capture (photoUploadFailed, pinNotVerified). Queued punches
+    // only; an unknown value is dropped, never a refused punch.
+    captureIssues: phoneCaptureIssuesField,
   })
   .refine(
     (v) => v.queuedAtMs !== undefined || (v.waitMs === undefined && v.expectedAtMs === undefined && v.lastServerMs === undefined),
@@ -85,7 +96,14 @@ export const employeeClockPunchSchema = z
     message: "Only a queued clock in or out can be sent without its photo.",
     path: ["photoMissing"],
   })
-  .refine((v) => (v.action === "in" || v.action === "out") === (v.pin !== undefined), {
+  .refine((v) => v.captureIssues === undefined || v.queuedAtMs !== undefined, {
+    message: "captureIssues only come with a queued time.",
+    path: ["captureIssues"],
+  })
+  // Punch capture fix: a QUEUED clock in/out may come without its PIN (the
+  // phone lost it - recorded with pinNotVerified). A live one needs it.
+  // Never a PIN on a break.
+  .refine((v) => (v.action === "in" || v.action === "out" ? v.queuedAtMs !== undefined || v.pin !== undefined : v.pin === undefined), {
     message: "A PIN is needed to clock in or out, and never for a break.",
     path: ["pin"],
   })
@@ -97,13 +115,24 @@ export const employeeClockPunchSchema = z
     message: "Only clock in and out check a PIN.",
     path: ["checkPinOnly"],
   })
-  .refine(
-    (v) => ((v.action === "in" || v.action === "out") && v.checkPinOnly !== true && v.photoMissing !== true) === (v.photoPath !== undefined),
-    {
-      message: "A photo is needed to clock in or out (unless the phone lost it), and never for a break or a PIN check.",
-      path: ["photoPath"],
-    }
-  );
+  // Punch capture fix: a QUEUED clock in/out may come without its photo
+  // (upload failed - recorded with photoUploadFailed). A live one needs it.
+  // Never a photo on a break, a PIN check or with photoMissing.
+  .refine((v) => photoPathAllowed(v), {
+    message: "A photo is needed to clock in or out (unless the phone couldn't send it), and never for a break or a PIN check.",
+    path: ["photoPath"],
+  });
+
+function photoPathAllowed(v: { action: string; checkPinOnly?: true; photoMissing?: true; queuedAtMs?: number; photoPath?: string }): boolean {
+  const takesPhoto = (v.action === "in" || v.action === "out") && v.checkPinOnly !== true && v.photoMissing !== true;
+  if (!takesPhoto) return v.photoPath === undefined;
+  return v.queuedAtMs !== undefined || v.photoPath !== undefined;
+}
+
+// attachClockPhoto (punch capture fix, 12/06): attach a photo that uploaded
+// after its punch was recorded. Who it is comes from the login's claims;
+// the photo is always the punch's own path.
+export const attachClockPhotoSchema = z.object({ requestId: clockRequestIdField }).strict();
 
 export type EmployeeClockPunchInput = z.infer<typeof employeeClockPunchSchema>;
 

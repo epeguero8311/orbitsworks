@@ -95,6 +95,8 @@ export { employeeClockPunch, getEmployeeHomeSite, getMyPin, getMyPinVerifier } f
 
 // Task 5: Kiosk mode (shared wall tablet, Pro).
 export { getKioskPinTable, kioskPunch, checkKioskUnlock, renameKioskDevice, createKioskExitKey } from "./kiosk";
+// Punch capture fix (12/06): attach a photo to a punch recorded without it.
+export { attachClockPhoto } from "./attachClockPhoto";
 export { reportAppVersion } from "./appVersions";
 
 export { runAutoClockOut } from "./autoClockOut";

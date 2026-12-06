@@ -211,6 +211,21 @@ test("kioskPunch: final audit A - a salted PIN proof works like the PIN; never b
   assert.equal((await punch("pp", "breakStart", { pin: undefined, pinProof: proof("1234") })).status, "break");
 });
 
+test("kioskPunch capture fix (12/06): a QUEUED punch with no PIN proof or no photo is recorded and flagged; inactive too", async () => {
+  await seed("pcf");
+  const r = await punch("pcf", "in", { pin: undefined, photoPath: undefined, queuedAtMs: Date.now() - 60 * 1000 });
+  assert.equal(r.status, "in");
+  assert.deepEqual(r.captureIssues, ["photoUploadFailed", "pinNotVerified"]);
+  // No wrong-PIN count for a missing PIN.
+  assert.equal((await db.doc("companies/pcf/syncPinFailures/emp1").get()).exists, false);
+  const w = await punch("pcf", "breakStart", { pin: "0000", queuedAtMs: Date.now() - 30 * 1000 });
+  assert.deepEqual(w.captureIssues, ["pinCheckFailed"]);
+  const inactive = await run("kioskPunch", { action: "breakStart", requestId: randomUUID(), employeeId: "emp2", pin: "2222", queuedAtMs: Date.now() - 1000 }, kioskAuth("pcf"));
+  assert.deepEqual(inactive.captureIssues, ["employeeInactive"]);
+  // A live punch still needs its PIN.
+  await rejects(punch("pcf", "breakEnd", { pin: undefined }), "invalid");
+});
+
 test("kioskPunch: 5 wrong PINs a minute locks the kiosk (server side), right PINs never count", async () => {
   await seed("p3");
   for (let i = 0; i < 4; i++) await rejects(punch("p3", "in", { pin: "0000" }), "wrongPin");
