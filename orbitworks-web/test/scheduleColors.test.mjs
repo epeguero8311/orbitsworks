@@ -14,7 +14,7 @@ test("the legend colors are exactly the approved ones (12/02: good = solid, bad 
   const S = "bg-[image:repeating-linear-gradient(135deg,var(--stripe)_0_6px,transparent_6px_12px)]";
   assert.equal(C.STRIPES, S);
   assert.deepEqual(C.STATUS_CHIP, {
-    scheduled: "border-sky-500 bg-sky-50 text-gray-950",
+    scheduled: "border-gray-300 bg-white text-gray-950",
     working: "border-[#3b6fe0] bg-[#3b6fe0] text-white",
     earlyIn: `border-orange-500 bg-orange-100 [--stripe:var(--color-orange-200)] text-gray-950 ${S}`,
     late: `border-yellow-400 bg-yellow-100 [--stripe:var(--color-yellow-200)] text-gray-950 ${S}`,
@@ -36,14 +36,14 @@ test("the legend colors are exactly the approved ones (12/02: good = solid, bad 
   for (const k of ["scheduled", "working", "done", "hidden"]) assert.doesNotMatch(C.STATUS_CHIP[k], /stripe|bg-\[image:/, k);
   // The stripe pattern is written once in the source (Tailwind still sees it).
   assert.equal(src("shiftColors.ts").split("repeating-linear-gradient").length - 1, 1);
-  assert.equal(C.WORKED_CHIP, "border-dashed border-teal-500 bg-teal-50");
-  // 12/06: no status (except Deleted / Hidden) is white, black or gray; every
-  // one has its own color family.
+  assert.equal(C.WORKED_CHIP, "border-dashed border-gray-300 bg-white");
+  // 12/06: every attendance status has its own strong color family
+  // (Scheduled and Worked, no shift stay white / gray on purpose).
   const family = (cls) => (cls.match(/(?:^| )bg-([a-z]+)-\d+/) ?? cls.match(/bg-\[(#[0-9a-f]+)\]/))[1];
-  const shown = ["scheduled", "working", "earlyIn", "late", "leftLate", "noClockIn", "notCompleted", "done"];
+  const shown = ["working", "earlyIn", "late", "leftLate", "noClockIn", "notCompleted", "done"];
   const fams = shown.map((k) => family(C.STATUS_CHIP[k]));
   for (const f of fams) assert.ok(!["gray", "white", "black", "slate", "zinc", "neutral", "stone"].includes(f), f);
-  assert.equal(new Set([...fams, family(C.WORKED_CHIP)]).size, shown.length + 1);
+  assert.equal(new Set(fams).size, shown.length);
   for (const k of Object.keys(C.STATUS_CHIP)) assert.equal(C.statusChip(k), C.STATUS_CHIP[k]);
   assert.equal(C.statusChip(null), C.PLAIN_CHIP);
   // Every status has its second-line text color too.
@@ -59,8 +59,8 @@ const contrast = (a, b) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a),
 
 test("text is readable on the solid blue, the dark gray stripes and every light striped color", () => {
   // gray-950 text on the light backgrounds and their stripe colors (Tailwind 100 / 200).
-  // + orange-100/200, pink-100/200, sky-50, teal-50 (12/06).
-  for (const bg of ["#fef9c3", "#fef08a", "#fee2e2", "#fecaca", "#f3e8ff", "#e9d5ff", "#dcfce7", "#ffedd4", "#ffd6a7", "#fce7f3", "#fccee8", "#f0f9ff", "#f0fdfa"]) {
+  // + orange-100/200, pink-100/200 (12/06).
+  for (const bg of ["#fef9c3", "#fef08a", "#fee2e2", "#fecaca", "#f3e8ff", "#e9d5ff", "#dcfce7", "#ffedd4", "#ffd6a7", "#fce7f3", "#fccee8"]) {
     assert.ok(contrast("#030712", bg) >= 7, `gray-950 on ${bg}`);
     assert.ok(contrast("#374151", bg) >= 4.5, `gray-700 sub text on ${bg}`);
   }
