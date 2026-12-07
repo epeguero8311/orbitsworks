@@ -107,6 +107,56 @@ env:
     availability:
       - BUILD
       - RUNTIME
+  - variable: NEXT_PUBLIC_STRIPE_PRICE_CORE2_DEC26_TIER1
+    value: "price_1Uk35CLSMIEeUJkgOzNktHvC"
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_STRIPE_PRICE_CORE2_DEC26_TIER2
+    value: "price_1Uk35CLSMIEeUJkg1A9TfmtI"
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_STRIPE_PRICE_CORE2_DEC26_TIER3
+    value: "price_1Uk35CLSMIEeUJkgdMjuQ4eI"
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_STRIPE_PRICE_CORE2_DEC26_TIER4
+    value: "price_1Uk35CLSMIEeUJkgeA4lLigc"
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_STRIPE_PRICE_CORE2_DEC26_TIER5
+    value: "price_1Uk35CLSMIEeUJkgAVbwzBUd"
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_STRIPE_PRICE_PRO_DEC26_TIER1
+    value: "price_1Uk35DLSMIEeUJkgXgNgSIED"
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_STRIPE_PRICE_PRO_DEC26_TIER2
+    value: "price_1Uk35DLSMIEeUJkgmByhjv88"
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_STRIPE_PRICE_PRO_DEC26_TIER3
+    value: "price_1Uk35DLSMIEeUJkgYURXfbSd"
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_STRIPE_PRICE_PRO_DEC26_TIER4
+    value: "price_1Uk35DLSMIEeUJkgA1D8N7vz"
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_STRIPE_PRICE_PRO_DEC26_TIER5
+    value: "price_1Uk35DLSMIEeUJkgd3YxfPpE"
+    availability:
+      - BUILD
+      - RUNTIME
   - variable: FIREBASE_ADMIN_PROJECT_ID
     secret: FIREBASE_ADMIN_PROJECT_ID
   - variable: FIREBASE_ADMIN_CLIENT_EMAIL
