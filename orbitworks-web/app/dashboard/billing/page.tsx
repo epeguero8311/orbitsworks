@@ -12,6 +12,7 @@ import PromoCodeCard from "@/components/dashboard/billing/PromoCodeCard";
 import { CurrentPlanCard } from "@/components/dashboard/billing/CurrentPlanCard";
 import { PlansList } from "@/components/dashboard/billing/PlansList";
 import { Toast } from "@/components/Toast";
+import { planChangeConfirmMessage } from "@/lib/stripe/planChange";
 
 export default function BillingPage() {
   const b = useBillingPage();
@@ -71,15 +72,15 @@ export default function BillingPage() {
         <ConfirmModal
           title={`Switch to ${b.confirmTier.label}?`}
           message="Your billing will change to this plan. This is not final yet - you'll get one more chance to confirm."
-          confirmLabel="Continue"
+          confirmLabel={b.previewLoading ? "Checking price..." : "Continue"}
           onCancel={b.handleCancelConfirm}
           onConfirm={b.handleConfirmStep1}
         />
       )}
-      {b.confirmStep === 2 && b.confirmAction?.type === "tier" && b.confirmTier && (
+      {b.confirmStep === 2 && b.confirmAction?.type === "tier" && b.confirmTier && b.confirmPreview && (
         <ConfirmModal
           title="Are you sure?"
-          message={`This will update your subscription to ${b.confirmTier.label} right away, and your card will be charged or credited the prorated difference.`}
+          message={planChangeConfirmMessage(b.confirmPreview.kind, b.confirmTier.label, b.confirmPreview.newAmount)}
           confirmLabel="Yes, change my plan"
           isDanger
           onCancel={b.handleCancelConfirm}

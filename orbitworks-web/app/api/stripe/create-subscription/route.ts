@@ -6,6 +6,7 @@ import { adminAuth, adminDb } from "@/lib/firebase/admin";
 import { stripe } from "@/lib/stripe/server";
 import { getTierByKey, isCustomPlanCompany } from "@/lib/stripe/tiers";
 import { toClientMessage } from "@/lib/stripe/errors";
+import { planChangeKind, subscriptionUpdateSettings } from "@/lib/stripe/planChange";
 
 type InvoiceWithPaymentIntent = Stripe.Invoice & {
   payment_intent: Stripe.PaymentIntent | string | null;
@@ -156,13 +157,28 @@ export async function POST(request: NextRequest) {
         );
       }
 
+      // Upgrade (new price higher): charge the prorated difference now.
+      // Downgrade / same price: credit on the next invoice, as before.
+      // Decided from Stripe's real amounts, same as plan-change-preview,
+      // so this matches what the confirm dialog told the customer.
+      const currentAmount = existingSub.items.data[0]?.price?.unit_amount ?? null;
+      const newPrice = await stripe.prices.retrieve(tier.priceId);
+      if (newPrice.unit_amount === null) {
+        return NextResponse.json({ error: "This plan has no price set." }, { status: 500 });
+      }
+      const kind = planChangeKind(currentAmount ?? 0, newPrice.unit_amount);
+      const settings = subscriptionUpdateSettings(kind === "new" ? "upgrade" : kind);
+
       const updatedSub = await stripe.subscriptions.update(
         existingSub.id,
         {
           items: [{ id: itemId, price: tier.priceId }],
-          proration_behavior: "create_prorations",
-          payment_behavior: "default_incomplete",
-          payment_settings: { payment_method_types: ["card"] },
+          proration_behavior: settings.proration_behavior,
+          payment_behavior: settings.payment_behavior,
+          // pending_if_incomplete (upgrades) rejects payment_settings.
+          ...(settings.sendPaymentSettings
+            ? { payment_settings: { payment_method_types: ["card"] as const } }
+            : {}),
           expand: ["latest_invoice.payment_intent"],
           metadata: { companyId, tierKey: tier.key },
           ...(pendingPromotionCode

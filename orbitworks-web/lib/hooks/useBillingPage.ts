@@ -16,6 +16,7 @@ import { authedFetch } from "@/lib/authedFetch";
 import { useAuth } from "@/lib/AuthContext";
 import { PRICE_TIERS, getTierByKey, isCustomPlanCompany } from "@/lib/stripe/tiers";
 import { usePaymentMethod } from "@/lib/hooks/usePaymentMethod";
+import type { PlanChangeKind } from "@/lib/stripe/planChange";
 import { ToastVariant } from "@/components/Toast";
 import { BulkPartialError, realFailures } from "@/lib/bulkResult";
 
@@ -82,6 +83,10 @@ export function useBillingPage() {
   const [isDeleting, setIsDeleting] = useState(false);
   const [confirmStep, setConfirmStep] = useState<0 | 1 | 2>(0);
   const [confirmAction, setConfirmAction] = useState<ConfirmAction>(null);
+  // From /api/stripe/plan-change-preview between the two confirm steps, so
+  // step 2 says exactly how this switch is billed (charged now vs credited).
+  const [confirmPreview, setConfirmPreview] = useState<{ kind: PlanChangeKind; newAmount: number } | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
   const [toast, setToast] = useState<{ message: string; variant: ToastVariant } | null>(null);
   // Drives the full-screen dimmed overlay shown while a plan change is
   // actually being committed (Stripe call + the webhook-driven Firestore
@@ -363,6 +368,7 @@ export function useBillingPage() {
   }
 
   function handleTierClick(tierKey: string) {
+    setConfirmPreview(null);
     setConfirmAction({ type: "tier", tierKey });
     setConfirmStep(1);
   }
@@ -372,14 +378,38 @@ export function useBillingPage() {
     setConfirmStep(1);
   }
 
-  function handleConfirmStep1() {
-    setConfirmStep(2);
+  async function handleConfirmStep1() {
+    if (confirmAction?.type !== "tier") {
+      setConfirmStep(2);
+      return;
+    }
+    if (previewLoading) return;
+    setPreviewLoading(true);
+    try {
+      const res = await authedFetch("/api/stripe/plan-change-preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tierKey: confirmAction.tierKey }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Something went wrong.");
+      setConfirmPreview({ kind: data.kind, newAmount: data.newAmount });
+      setConfirmStep(2);
+    } catch (err) {
+      console.error("Plan change preview error:", err);
+      showToast((err as { message?: string } | null)?.message || "Couldn't check this plan's price. Try again.", "error");
+      setConfirmStep(0);
+      setConfirmAction(null);
+    } finally {
+      setPreviewLoading(false);
+    }
   }
 
   async function handleConfirmStep2() {
     const action = confirmAction;
     setConfirmStep(0);
     setConfirmAction(null);
+    setConfirmPreview(null);
     if (!action) return;
 
     if (action.type === "tier") {
@@ -392,6 +422,7 @@ export function useBillingPage() {
   function handleCancelConfirm() {
     setConfirmStep(0);
     setConfirmAction(null);
+    setConfirmPreview(null);
   }
 
   async function handleConfirmDowngrade(selectedIds: string[]) {
@@ -559,6 +590,8 @@ export function useBillingPage() {
     confirmStep,
     confirmAction,
     confirmTier,
+    confirmPreview,
+    previewLoading,
     toast,
     dismissToast,
     paymentMethod,
