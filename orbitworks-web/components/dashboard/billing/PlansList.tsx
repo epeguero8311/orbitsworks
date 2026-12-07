@@ -102,9 +102,19 @@ function PlanGroup({
           );
         })}
 
-        <div className="flex items-center justify-between py-3.5 px-3">
-          <p className="text-sm font-medium text-gray-950">101+ employees</p>
-          <span className="text-sm text-gray-600">Contact us</span>
+        {/* 100+ has no Stripe price and no checkout button - contact only. */}
+        <div className="flex flex-wrap items-center justify-between gap-2 py-3.5 px-3">
+          <p className="text-sm font-medium text-gray-950">100+ employees</p>
+          <p className="text-sm text-gray-600">
+            Contact us at{" "}
+            <a
+              href="mailto:info@orbitsworks.com"
+              className="font-medium text-accent hover:underline"
+            >
+              info@orbitsworks.com
+            </a>{" "}
+            for custom pricing
+          </p>
         </div>
       </div>
     </div>

@@ -111,6 +111,7 @@ function optionalTierV2(params: {
   totalCap: number;
   priceId: string | undefined;
   priceLabel: string;
+  hidden?: boolean;
 }): PriceTier | null {
   if (!params.priceId) return null;
   return {
@@ -121,6 +122,7 @@ function optionalTierV2(params: {
     totalCap: params.totalCap,
     priceId: params.priceId,
     priceLabel: params.priceLabel,
+    ...(params.hidden ? { hidden: true } : {}),
   };
 }
 
@@ -129,9 +131,14 @@ function optionalTierV2(params: {
 // appears once its Stripe Price ID env var is set, same reasoning as
 // PRO_TIERS below - lets this module deploy before that env var exists
 // without crashing every page that imports it.
+//
+// Hidden since the Dec 2026 repricing (CORE_TIERS_DEC26): kept resolvable
+// for anyone still subscribed on these prices (none on prod as of
+// 2026-12-06), never offered again.
 const CORE_TIERS_V2: PriceTier[] = [
   optionalTierV2({
     key: "core2_tier1",
+    hidden: true,
     product: "core",
     employeeCap: 15,
     totalCap: 20,
@@ -140,6 +147,7 @@ const CORE_TIERS_V2: PriceTier[] = [
   }),
   optionalTierV2({
     key: "core2_tier2",
+    hidden: true,
     product: "core",
     employeeCap: 25,
     totalCap: 30,
@@ -148,6 +156,7 @@ const CORE_TIERS_V2: PriceTier[] = [
   }),
   optionalTierV2({
     key: "core2_tier3",
+    hidden: true,
     product: "core",
     employeeCap: 50,
     totalCap: 60,
@@ -156,6 +165,7 @@ const CORE_TIERS_V2: PriceTier[] = [
   }),
   optionalTierV2({
     key: "core2_tier4",
+    hidden: true,
     product: "core",
     employeeCap: 75,
     totalCap: 85,
@@ -164,6 +174,7 @@ const CORE_TIERS_V2: PriceTier[] = [
   }),
   optionalTierV2({
     key: "core2_tier5",
+    hidden: true,
     product: "core",
     employeeCap: 100,
     totalCap: 115,
@@ -172,7 +183,12 @@ const CORE_TIERS_V2: PriceTier[] = [
   }),
 ].filter((t): t is PriceTier => t !== null);
 
-// 2026 Pro tiers. Pro hasn't launched (no one has ever subscribed - see
+// 2026 Pro tiers. Hidden since the Dec 2026 repricing (PRO_TIERS_DEC26):
+// prod companies subscribe on these (ShipMate pro_tier2), so they must stay
+// resolvable by the webhook, but are never offered again. Do not repoint
+// these env vars - existing subscriptions reference their price ids.
+//
+// Original note: Pro hadn't launched (no one has ever subscribed - see
 // PRO_PLAN_ENABLED, which in production today is false because every
 // NEXT_PUBLIC_STRIPE_PRICE_PRO_TIER* env var is still unset), so unlike
 // Core there's no grandfathered set to preserve: these keys/env vars are
@@ -187,6 +203,7 @@ const CORE_TIERS_V2: PriceTier[] = [
 const PRO_TIERS: PriceTier[] = [
   optionalTierV2({
     key: "pro_tier1",
+    hidden: true,
     product: "pro",
     employeeCap: 15,
     totalCap: 20,
@@ -195,6 +212,7 @@ const PRO_TIERS: PriceTier[] = [
   }),
   optionalTierV2({
     key: "pro_tier2",
+    hidden: true,
     product: "pro",
     employeeCap: 25,
     totalCap: 30,
@@ -203,6 +221,7 @@ const PRO_TIERS: PriceTier[] = [
   }),
   optionalTierV2({
     key: "pro_tier3",
+    hidden: true,
     product: "pro",
     employeeCap: 50,
     totalCap: 60,
@@ -211,6 +230,7 @@ const PRO_TIERS: PriceTier[] = [
   }),
   optionalTierV2({
     key: "pro_tier4",
+    hidden: true,
     product: "pro",
     employeeCap: 75,
     totalCap: 85,
@@ -219,6 +239,7 @@ const PRO_TIERS: PriceTier[] = [
   }),
   optionalTierV2({
     key: "pro_tier5",
+    hidden: true,
     product: "pro",
     employeeCap: 100,
     totalCap: 115,
@@ -227,9 +248,111 @@ const PRO_TIERS: PriceTier[] = [
   }),
 ].filter((t): t is PriceTier => t !== null);
 
-export const PRICE_TIERS: PriceTier[] = [...CORE_TIERS, ...CORE_TIERS_V2, ...PRO_TIERS];
+// Dec 2026 repricing (Core $3.30 / Pro $5.30 per active employee, rounded
+// to .99), the only tiers offered on the Plans page. Same caps and label
+// as the 2026 tiers. New keys keep the "core2_" / "pro_" prefixes on
+// purpose: Cloud Functions, firestore.rules and the mobile app decide Core
+// vs Pro by prefix (isCorePlan in functions/src/lib/signupShared.ts,
+// planTier.startsWith("pro_") / matches('^pro_.*') elsewhere), so these
+// keys need no Functions, rules or app release. Each tier only appears
+// once its env var is set (scripts/setup-stripe-prices.js prints them).
+const CORE_TIERS_DEC26: PriceTier[] = [
+  optionalTierV2({
+    key: "core2_dec26_tier1",
+    product: "core",
+    employeeCap: 15,
+    totalCap: 20,
+    priceId: process.env.NEXT_PUBLIC_STRIPE_PRICE_CORE2_DEC26_TIER1,
+    priceLabel: "$49.99/mo",
+  }),
+  optionalTierV2({
+    key: "core2_dec26_tier2",
+    product: "core",
+    employeeCap: 25,
+    totalCap: 30,
+    priceId: process.env.NEXT_PUBLIC_STRIPE_PRICE_CORE2_DEC26_TIER2,
+    priceLabel: "$81.99/mo",
+  }),
+  optionalTierV2({
+    key: "core2_dec26_tier3",
+    product: "core",
+    employeeCap: 50,
+    totalCap: 60,
+    priceId: process.env.NEXT_PUBLIC_STRIPE_PRICE_CORE2_DEC26_TIER3,
+    priceLabel: "$164.99/mo",
+  }),
+  optionalTierV2({
+    key: "core2_dec26_tier4",
+    product: "core",
+    employeeCap: 75,
+    totalCap: 85,
+    priceId: process.env.NEXT_PUBLIC_STRIPE_PRICE_CORE2_DEC26_TIER4,
+    priceLabel: "$246.99/mo",
+  }),
+  optionalTierV2({
+    key: "core2_dec26_tier5",
+    product: "core",
+    employeeCap: 100,
+    totalCap: 115,
+    priceId: process.env.NEXT_PUBLIC_STRIPE_PRICE_CORE2_DEC26_TIER5,
+    priceLabel: "$329.99/mo",
+  }),
+].filter((t): t is PriceTier => t !== null);
 
-export const PRO_PLAN_ENABLED = PRO_TIERS.length > 0;
+const PRO_TIERS_DEC26: PriceTier[] = [
+  optionalTierV2({
+    key: "pro_dec26_tier1",
+    product: "pro",
+    employeeCap: 15,
+    totalCap: 20,
+    priceId: process.env.NEXT_PUBLIC_STRIPE_PRICE_PRO_DEC26_TIER1,
+    priceLabel: "$79.99/mo",
+  }),
+  optionalTierV2({
+    key: "pro_dec26_tier2",
+    product: "pro",
+    employeeCap: 25,
+    totalCap: 30,
+    priceId: process.env.NEXT_PUBLIC_STRIPE_PRICE_PRO_DEC26_TIER2,
+    priceLabel: "$131.99/mo",
+  }),
+  optionalTierV2({
+    key: "pro_dec26_tier3",
+    product: "pro",
+    employeeCap: 50,
+    totalCap: 60,
+    priceId: process.env.NEXT_PUBLIC_STRIPE_PRICE_PRO_DEC26_TIER3,
+    priceLabel: "$264.99/mo",
+  }),
+  optionalTierV2({
+    key: "pro_dec26_tier4",
+    product: "pro",
+    employeeCap: 75,
+    totalCap: 85,
+    priceId: process.env.NEXT_PUBLIC_STRIPE_PRICE_PRO_DEC26_TIER4,
+    priceLabel: "$396.99/mo",
+  }),
+  optionalTierV2({
+    key: "pro_dec26_tier5",
+    product: "pro",
+    employeeCap: 100,
+    totalCap: 115,
+    priceId: process.env.NEXT_PUBLIC_STRIPE_PRICE_PRO_DEC26_TIER5,
+    priceLabel: "$529.99/mo",
+  }),
+].filter((t): t is PriceTier => t !== null);
+
+export const PRICE_TIERS: PriceTier[] = [
+  ...CORE_TIERS,
+  ...CORE_TIERS_V2,
+  ...CORE_TIERS_DEC26,
+  ...PRO_TIERS,
+  ...PRO_TIERS_DEC26,
+];
+
+// Pro toggle on the Plans page: only when a Pro tier can actually be chosen
+// (the older pro_tier* are all hidden now).
+export const PRO_PLAN_ENABLED = PRO_TIERS_DEC26.length > 0;
 
 export function getTierByKey(key: string): PriceTier | null {
   return PRICE_TIERS.find((t) => t.key === key) ?? null;

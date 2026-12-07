@@ -112,6 +112,58 @@ env:
     availability:
       - BUILD
       - RUNTIME
+  # Dec 2026 prices (Stripe TEST mode) - the only tiers offered; the ones
+  # above are hidden legacy tiers kept for existing subscriptions.
+  - variable: NEXT_PUBLIC_STRIPE_PRICE_CORE2_DEC26_TIER1
+    value: "price_1Ujrv7Psetz2ehJiN1fTcSag"
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_STRIPE_PRICE_CORE2_DEC26_TIER2
+    value: "price_1Ujrv7Psetz2ehJig8RqRosR"
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_STRIPE_PRICE_CORE2_DEC26_TIER3
+    value: "price_1Ujrv8Psetz2ehJiuvughbJT"
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_STRIPE_PRICE_CORE2_DEC26_TIER4
+    value: "price_1Ujrv8Psetz2ehJiciefSOZ9"
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_STRIPE_PRICE_CORE2_DEC26_TIER5
+    value: "price_1Ujrv8Psetz2ehJiGIqJNMUI"
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_STRIPE_PRICE_PRO_DEC26_TIER1
+    value: "price_1Ujrv8Psetz2ehJiCPqav0Xc"
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_STRIPE_PRICE_PRO_DEC26_TIER2
+    value: "price_1Ujrv8Psetz2ehJiHlxzQEM9"
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_STRIPE_PRICE_PRO_DEC26_TIER3
+    value: "price_1Ujrv9Psetz2ehJismwcfAN6"
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_STRIPE_PRICE_PRO_DEC26_TIER4
+    value: "price_1Ujrv9Psetz2ehJiWVPsKA1h"
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_STRIPE_PRICE_PRO_DEC26_TIER5
+    value: "price_1Ujrv9Psetz2ehJiR5JFyTM9"
+    availability:
+      - BUILD
+      - RUNTIME
   # Secrets: same names, resolved in the DEV project's Secret Manager only.
   - variable: FIREBASE_ADMIN_PROJECT_ID
     secret: FIREBASE_ADMIN_PROJECT_ID
