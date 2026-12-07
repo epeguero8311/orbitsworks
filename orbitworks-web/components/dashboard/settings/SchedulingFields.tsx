@@ -54,12 +54,28 @@ export function SchedulingFields({
           />
         </div>
         {lateOverNoClockIn(values) && <p className={hint}>{LATE_OVER_NO_CLOCK_IN_NOTE}</p>}
+        <div id="scheduling-early-after">
+          <ThresholdField
+            label="Early after:"
+            suffix="min before the start"
+            value={values.earlyClockInAfterMin}
+            onChange={(v) => onChange({ earlyClockInAfterMin: v })}
+          />
+        </div>
         <div id="scheduling-early-clock-out-after">
           <ThresholdField
             label="Early clock-out after:"
             suffix="min before the end"
             value={values.earlyClockOutAfterMin}
             onChange={(v) => onChange({ earlyClockOutAfterMin: v })}
+          />
+        </div>
+        <div id="scheduling-left-late-after">
+          <ThresholdField
+            label="Left late after:"
+            suffix="min after the end"
+            value={values.leftLateAfterMin}
+            onChange={(v) => onChange({ leftLateAfterMin: v })}
           />
         </div>
       </div>

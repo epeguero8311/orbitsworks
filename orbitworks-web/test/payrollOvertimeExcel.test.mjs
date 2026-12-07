@@ -82,7 +82,7 @@ test("Payroll Hours (OT ON): headers, OT column, single-day dropdown, locked spl
   assert.equal(sheet.getCell(2, 9).value, "Hourly Rate");
   assert.equal(sheet.getCell(3, 9).value, "Mixed"); // Juan worked Laborer + Foreman + Old Title
   assert.equal(sheet.getCell(3, 4).value.formula, "F3-E3"); // Regular = Total Worked - Overtime, live
-  assert.ok(sheet.getColumn(10).width >= 32); // "Estimated Pay (Excluding Break)" fits
+  assert.ok(sheet.getColumn(10).width >= 32); // "Estimated Pay" fits
   const dailyHeader = findRow(sheet, (row) => row.getCell(1).value === "Employee" && row.getCell(2).value === "Date");
   assert.deepEqual([5, 6, 7, 8, 9].map((c) => sheet.getCell(dailyHeader, c).value), ["Shift Hours", "Break", "Regular Hours", "Overtime", "Total Worked"]);
   assert.equal(sheet.getCell(dailyHeader, 5).note, "Total shift duration");
@@ -212,7 +212,7 @@ test("Overtime OFF Excel: same layout as before, only the hours labels changed (
   assert.deepEqual([1, 2, 3, 4, 5].map((c) => sheet.getCell(2, c).value), ["Employee", "Shift Hours", "Break", "Total Worked", "Sessions"]);
   assert.ok(sheet.getColumn(8).width >= 32);
   const header = findRow(sheet, (row) => row.getCell(1).value === "Employee" && row.getCell(2).value === "Date");
-  assert.deepEqual([5, 6, 7, 8].map((c) => sheet.getCell(header, c).value), ["Shift Hours", "Break", "Total Worked", "Estimated Pay (Excluding Break)"]);
+  assert.deepEqual([5, 6, 7, 8].map((c) => sheet.getCell(header, c).value), ["Shift Hours", "Break", "Total Worked", "Estimated Pay"]);
   const r = header + 1;
   assert.equal(sheet.getCell(r, 7).value, 9.5); // same number as before
   assert.equal(sheet.getCell(r, 8).value.formula, `D${r}*K${r}/60`); // Task 10 (B): exact minutes in hidden K

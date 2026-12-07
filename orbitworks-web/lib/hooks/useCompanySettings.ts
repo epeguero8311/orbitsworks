@@ -54,6 +54,11 @@ export type Alerts = {
   shiftNoShowAlert: boolean;
   shiftLeftEarlyAlert: boolean;
   shiftLeftEarlyMinutes: number;
+  // 12/06 - scheduled shifts only, default OFF, Overview feed only (never
+  // pushed). Early uses schedulingSettings.earlyClockInAfterMin, Left late
+  // schedulingSettings.leftLateAfterMin.
+  shiftEarlyClockInAlert: boolean;
+  shiftLeftLateAlert: boolean;
 };
 
 export type AppSettings = {
@@ -225,6 +230,8 @@ export const DEFAULT_ALERTS: Alerts = {
   shiftNoShowAlert: false,
   shiftLeftEarlyAlert: false,
   shiftLeftEarlyMinutes: 15,
+  shiftEarlyClockInAlert: false,
+  shiftLeftLateAlert: false,
 };
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {

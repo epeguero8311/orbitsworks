@@ -14,9 +14,11 @@ test("the legend colors are exactly the approved ones (12/02: good = solid, bad 
   const S = "bg-[image:repeating-linear-gradient(135deg,var(--stripe)_0_6px,transparent_6px_12px)]";
   assert.equal(C.STRIPES, S);
   assert.deepEqual(C.STATUS_CHIP, {
-    scheduled: "border-gray-300 bg-white text-gray-950",
+    scheduled: "border-sky-500 bg-sky-50 text-gray-950",
     working: "border-[#3b6fe0] bg-[#3b6fe0] text-white",
+    earlyIn: `border-orange-500 bg-orange-100 [--stripe:var(--color-orange-200)] text-gray-950 ${S}`,
     late: `border-yellow-400 bg-yellow-100 [--stripe:var(--color-yellow-200)] text-gray-950 ${S}`,
+    leftLate: `border-pink-400 bg-pink-100 [--stripe:var(--color-pink-200)] text-gray-950 ${S}`,
     noClockIn: `border-red-300 bg-red-100 [--stripe:var(--color-red-200)] text-gray-950 ${S}`,
     notCompleted: `border-purple-300 bg-purple-100 [--stripe:var(--color-purple-200)] text-gray-950 ${S}`,
     done: "border-green-300 bg-green-100 text-gray-950",
@@ -25,7 +27,7 @@ test("the legend colors are exactly the approved ones (12/02: good = solid, bad 
   });
   // One stripe pattern: every bad status uses exactly STRIPES (only the
   // stripe color differs); the good ones are solid.
-  for (const k of ["late", "noClockIn", "notCompleted", "deleted"]) {
+  for (const k of ["earlyIn", "late", "leftLate", "noClockIn", "notCompleted", "deleted"]) {
     const cls = C.STATUS_CHIP[k].split(" ");
     assert.equal(cls.filter((c) => c.startsWith("bg-[image:")).length, 1, k);
     assert.ok(cls.includes(S), k);
@@ -34,7 +36,14 @@ test("the legend colors are exactly the approved ones (12/02: good = solid, bad 
   for (const k of ["scheduled", "working", "done", "hidden"]) assert.doesNotMatch(C.STATUS_CHIP[k], /stripe|bg-\[image:/, k);
   // The stripe pattern is written once in the source (Tailwind still sees it).
   assert.equal(src("shiftColors.ts").split("repeating-linear-gradient").length - 1, 1);
-  assert.equal(C.WORKED_CHIP, "border-dashed border-gray-300 bg-white");
+  assert.equal(C.WORKED_CHIP, "border-dashed border-teal-500 bg-teal-50");
+  // 12/06: no status (except Deleted / Hidden) is white, black or gray; every
+  // one has its own color family.
+  const family = (cls) => (cls.match(/(?:^| )bg-([a-z]+)-\d+/) ?? cls.match(/bg-\[(#[0-9a-f]+)\]/))[1];
+  const shown = ["scheduled", "working", "earlyIn", "late", "leftLate", "noClockIn", "notCompleted", "done"];
+  const fams = shown.map((k) => family(C.STATUS_CHIP[k]));
+  for (const f of fams) assert.ok(!["gray", "white", "black", "slate", "zinc", "neutral", "stone"].includes(f), f);
+  assert.equal(new Set([...fams, family(C.WORKED_CHIP)]).size, shown.length + 1);
   for (const k of Object.keys(C.STATUS_CHIP)) assert.equal(C.statusChip(k), C.STATUS_CHIP[k]);
   assert.equal(C.statusChip(null), C.PLAIN_CHIP);
   // Every status has its second-line text color too.
@@ -50,7 +59,8 @@ const contrast = (a, b) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a),
 
 test("text is readable on the solid blue, the dark gray stripes and every light striped color", () => {
   // gray-950 text on the light backgrounds and their stripe colors (Tailwind 100 / 200).
-  for (const bg of ["#fef9c3", "#fef08a", "#fee2e2", "#fecaca", "#f3e8ff", "#e9d5ff", "#dcfce7"]) {
+  // + orange-100/200, pink-100/200, sky-50, teal-50 (12/06).
+  for (const bg of ["#fef9c3", "#fef08a", "#fee2e2", "#fecaca", "#f3e8ff", "#e9d5ff", "#dcfce7", "#ffedd4", "#ffd6a7", "#fce7f3", "#fccee8", "#f0f9ff", "#f0fdfa"]) {
     assert.ok(contrast("#030712", bg) >= 7, `gray-950 on ${bg}`);
     assert.ok(contrast("#374151", bg) >= 4.5, `gray-700 sub text on ${bg}`);
   }
@@ -77,7 +87,9 @@ test("legend, chips / blocks and the modal pill read the map; no status color is
       ["STATUS_CHIP.scheduled", "Scheduled"],
       ["STATUS_CHIP.working", "Working now"],
       ["STATUS_CHIP.done", "Done"],
+      ["STATUS_CHIP.earlyIn", "Early clock-in"],
       ["STATUS_CHIP.late", "Late"],
+      ["STATUS_CHIP.leftLate", "Left late"],
       ["STATUS_CHIP.noClockIn", "No clock-in"],
       ["STATUS_CHIP.notCompleted", "Not completed"],
       ["WORKED_CHIP", "Worked, no shift"],
@@ -89,7 +101,7 @@ test("legend, chips / blocks and the modal pill read the map; no status color is
   // 12/02: the Status filter + its chips use the legend's own classes.
   const opts = src("statusFilterOptions.ts");
   assert.match(opts, /from "\.\/shiftColors"/);
-  for (const k of ["scheduled", "working", "done", "late", "noClockIn", "notCompleted", "deleted"]) {
+  for (const k of ["scheduled", "working", "done", "earlyIn", "late", "leftLate", "noClockIn", "notCompleted", "deleted"]) {
     assert.match(opts, new RegExp(`key: "${k}", label: "[^"]+", swatch: STATUS_CHIP\\.${k} `));
   }
   assert.match(opts, /key: "worked", label: "Worked, no shift", swatch: WORKED_CHIP/);

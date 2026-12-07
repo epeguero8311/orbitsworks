@@ -19,7 +19,7 @@ const kinds = (w) => w.map((x) => x.kind).sort();
 // ---- defaults + resolving ----
 
 test("never saved = today's numbers", () => {
-  assert.deepEqual(DEF, { noClockInAfterMin: 15, earlyClockOutAfterMin: 15, dayViewOpensAtMin: 480, minRestHours: 8, maxDayHours: 12 });
+  assert.deepEqual(DEF, { noClockInAfterMin: 15, earlyClockOutAfterMin: 15, earlyClockInAfterMin: 5, leftLateAfterMin: 15, dayViewOpensAtMin: 480, minRestHours: 8, maxDayHours: 12 });
   for (const raw of [undefined, null, 5, "x", [], {}]) assert.deepEqual(C.resolveSchedulingSettings(raw), DEF);
 });
 
@@ -41,6 +41,8 @@ test("validator: ranges, wrong types, missing and unknown keys", () => {
   for (const good of [
     { noClockInAfterMin: 1 }, { noClockInAfterMin: 240 },
     { earlyClockOutAfterMin: 0 }, { earlyClockOutAfterMin: 240 },
+    { earlyClockInAfterMin: 1 }, { earlyClockInAfterMin: 240 },
+    { leftLateAfterMin: 1 }, { leftLateAfterMin: 240 },
     { dayViewOpensAtMin: 0 }, { dayViewOpensAtMin: 1410 },
     { minRestHours: 0 }, { minRestHours: 24 },
     { maxDayHours: 1 }, { maxDayHours: 24 },
@@ -48,6 +50,8 @@ test("validator: ranges, wrong types, missing and unknown keys", () => {
   for (const bad of [
     { noClockInAfterMin: 0 }, { noClockInAfterMin: 241 }, { noClockInAfterMin: 2.5 }, { noClockInAfterMin: "15" }, { noClockInAfterMin: NaN },
     { earlyClockOutAfterMin: -1 }, { earlyClockOutAfterMin: 241 }, { earlyClockOutAfterMin: 1.5 }, { earlyClockOutAfterMin: "15" },
+    { earlyClockInAfterMin: 0 }, { earlyClockInAfterMin: 241 }, { earlyClockInAfterMin: 2.5 }, { earlyClockInAfterMin: "5" },
+    { leftLateAfterMin: 0 }, { leftLateAfterMin: 241 }, { leftLateAfterMin: 2.5 }, { leftLateAfterMin: undefined },
     { dayViewOpensAtMin: -30 }, { dayViewOpensAtMin: 1440 }, { dayViewOpensAtMin: 495 }, { dayViewOpensAtMin: null },
     { minRestHours: -1 }, { minRestHours: 25 }, { minRestHours: 8.5 },
     { maxDayHours: 0 }, { maxDayHours: 25 }, { maxDayHours: undefined },

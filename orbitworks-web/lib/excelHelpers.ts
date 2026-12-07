@@ -94,22 +94,6 @@ export async function getExcelJS() {
   return (mod as any).default ?? mod;
 }
 
-export async function fetchImageAsBuffer(
-  url: string
-): Promise<{ buffer: ArrayBuffer; extension: "jpeg" | "png" } | null> {
-  try {
-    const res = await fetch(url);
-    if (!res.ok) return null;
-    const contentType = res.headers.get("content-type") || "";
-    const extension = contentType.includes("png") ? "png" : "jpeg";
-    const buffer = await res.arrayBuffer();
-    return { buffer, extension };
-  } catch (err) {
-    console.error("Photo fetch error (embedding will show 'No photo' instead):", err);
-    return null;
-  }
-}
-
 export function styleHeaderRow(row: any) {
   row.eachCell((cell: any) => {
     cell.font = { bold: true, color: { argb: HEADER_FONT_COLOR } };

@@ -15,6 +15,7 @@ import { accumulateWorkedMs } from "@/lib/clockStatus";
 import { overtimeDayKey } from "@/lib/overtime";
 import { matchShifts, shiftLastOut, type MatchShift, type ShiftMatch } from "@/lib/shiftMatch";
 import { formatDurationMin } from "@/lib/durationText";
+import { isSystemClockOut } from "@/lib/systemClockOut";
 
 const MIN_MS = 60_000;
 
@@ -44,7 +45,12 @@ export function shiftSpans(shifts: (ShiftLike & { id: string })[], timeZone: str
 export type ScheduleClockEvent = Pick<
   ClockEvent,
   "id" | "employeeId" | "type" | "siteId" | "siteName" | "timestamp" | "adjustedTimestamp"
->;
+> &
+  Partial<Pick<ClockEvent, "source" | "note">> & {
+    // Other-site sessions from getShiftData "schedule" (no note sent): the
+    // server already worked out whether this clock-out is a system one.
+    systemOut?: boolean;
+  };
 
 export type ScheduleApproval = {
   status: "pending" | "approved";
@@ -65,6 +71,10 @@ export type WorkSession = {
   outMs: number | null; // null = clocked in now
   workedMs: number; // net of breaks (live up to now when open)
   day: string; // clock-in day, company time zone
+  outSource: string | null; // the clock-out's source; null = open / unknown
+  // Auto clock-out, deactivation or stale close (lib/systemClockOut.ts):
+  // never "Left late".
+  outSystem: boolean;
 };
 
 const effMs = (e: ScheduleClockEvent) => (e.adjustedTimestamp ?? e.timestamp)?.toMillis() ?? 0;
@@ -102,6 +112,8 @@ export function buildWorkSessions(
       const minShift = approved ? (a?.autoBreakMinShiftHoursApplied ?? 0) : autoBreak.minShiftHours;
       workedMs = applyAutoBreak(p.endMs - p.startMs, p.breakMs, true, minutes, minShift).netMs;
     }
+    const outEv =
+      p.endMs === null ? undefined : events.find((e) => e.employeeId === p.employeeId && e.type === "out" && effMs(e) === p.endMs);
     out.push({
       id: p.id,
       employeeId: p.employeeId,
@@ -111,6 +123,8 @@ export function buildWorkSessions(
       outMs: p.endMs,
       workedMs: Math.max(0, workedMs),
       day: overtimeDayKey(p.startMs, timeZone),
+      outSource: typeof outEv?.source === "string" ? outEv.source : null,
+      outSystem: !!outEv && (outEv.systemOut === true || isSystemClockOut(outEv)),
     });
   }
   return out;
@@ -118,7 +132,17 @@ export function buildWorkSessions(
 
 // ---- status ----
 
-export type ShiftStatusKind = "scheduled" | "working" | "late" | "noClockIn" | "notCompleted" | "done" | "hidden" | "deleted";
+export type ShiftStatusKind =
+  | "scheduled"
+  | "working"
+  | "earlyIn"
+  | "late"
+  | "leftLate"
+  | "noClockIn"
+  | "notCompleted"
+  | "done"
+  | "hidden"
+  | "deleted";
 
 // Soft delete (Dec 2): a shift with deletedAt set. Shown on the grid
 // (striped), counts for nothing else.
@@ -145,69 +169,131 @@ export function deletedText(
 
 export type ShiftStatus = {
   kind: ShiftStatusKind;
-  lateMin: number | null; // late only (also kept on Not completed when it was late)
-  earlyOutMin: number | null; // notCompleted only: clocked out this many min before the end
+  lateMin: number | null; // clocked in this many min after the start (over Late after)
+  earlyInMin: number | null; // clocked in this many min before the start (Early after or more)
+  earlyOutMin: number | null; // Not completed: clocked out this many min before the end
+  leftLateMin: number | null; // real last clock-out this many min after the end (Left late after or more)
   working: boolean; // its session is clocked in now
   session: WorkSession | null;
 };
 
+export type LastOut = { outMs: number | null; open: boolean; system?: boolean };
+
+const EMPTY = { lateMin: null, earlyInMin: null, earlyOutMin: null, leftLateMin: null } as const;
+
 // One shift at `nowMs`. Late = its own clock-in more than `graceMin` after
 // the start (a session already running at the start is never late); late
-// stays late while working and after. No clock-in = none by
-// `noClockInMin` (the "No clock-in after" setting) after the start.
+// stays late while working and after. Early = its own clock-in `earlyInMin`
+// or more before the start (a covered shift is never early); stays early
+// for the whole shift. No clock-in = none by `noClockInMin` (the "No
+// clock-in after" setting) after the start.
 // A shift that hasn't started can only be Scheduled - unless a real
-// clock-in already matched it (same day, however early = Working now).
+// clock-in already matched it (same day, however early).
 // 12/02 Not completed: clocked out (the shift's LAST clock-out - see
 // shiftLastOut - when `end` is given) more than `end.earlyOutMin` (the
-// "Early clock-out after" setting) before the shift's end. Beats Late.
+// "Early clock-out after" setting) before the shift's end.
+// Left late: that last clock-out `leftLateMin` or more after the end, and
+// not a system clock-out (auto clock-out, deactivation, stale close).
+// Color priority: Not completed > Left late > Late > Early > Working/Done.
+// Every minutes value is kept whatever the color (the card lists them all).
 export function shiftStatus(
   span: { startMs: number; endMs: number },
   match: { session: WorkSession; via: ShiftMatch["via"] } | null,
   nowMs: number,
   graceMin: number,
   noClockInMin: number,
-  end?: { earlyOutMin: number; lastOut?: { outMs: number | null; open: boolean } }
+  end?: { earlyOutMin: number; lastOut?: LastOut },
+  more?: { earlyInMin?: number; leftLateMin?: number }
 ): ShiftStatus {
   if (match && match.via === "covered" && nowMs < span.startMs) match = null;
   if (match) {
     const working = end?.lastOut ? end.lastOut.open : match.session.outMs === null;
-    const lateBy = match.via === "clockIn" ? match.session.inMs - span.startMs : 0;
+    const viaIn = match.via === "clockIn";
+    const lateBy = viaIn ? match.session.inMs - span.startMs : 0;
     const lateMin = lateBy > graceMin * MIN_MS ? Math.floor(lateBy / MIN_MS) : null;
+    const earlyBy = viaIn ? Math.floor((span.startMs - match.session.inMs) / MIN_MS) : 0;
+    const earlyInMin =
+      typeof more?.earlyInMin === "number" && earlyBy > 0 && earlyBy >= more.earlyInMin ? earlyBy : null;
     const outMs = end?.lastOut ? end.lastOut.outMs : match.session.outMs;
-    if (!working && end && outMs !== null && outMs < span.endMs - end.earlyOutMin * MIN_MS) {
-      const earlyOutMin = Math.floor((span.endMs - outMs) / MIN_MS);
-      return { kind: "notCompleted", lateMin, earlyOutMin, working: false, session: match.session };
+    const system = end?.lastOut ? end.lastOut.system === true : match.session.outSystem;
+    let earlyOutMin: number | null = null;
+    let leftLateMin: number | null = null;
+    if (!working && outMs !== null) {
+      if (end && outMs < span.endMs - end.earlyOutMin * MIN_MS) earlyOutMin = Math.floor((span.endMs - outMs) / MIN_MS);
+      const lateOut = Math.floor((outMs - span.endMs) / MIN_MS);
+      if (typeof more?.leftLateMin === "number" && !system && lateOut > 0 && lateOut >= more.leftLateMin) leftLateMin = lateOut;
     }
-    if (lateMin !== null) return { kind: "late", lateMin, earlyOutMin: null, working, session: match.session };
-    return { kind: working ? "working" : "done", lateMin: null, earlyOutMin: null, working, session: match.session };
+    const mins = { lateMin, earlyInMin, earlyOutMin, leftLateMin };
+    const kind: ShiftStatusKind =
+      earlyOutMin !== null
+        ? "notCompleted"
+        : leftLateMin !== null
+          ? "leftLate"
+          : lateMin !== null
+            ? "late"
+            : earlyInMin !== null
+              ? "earlyIn"
+              : working
+                ? "working"
+                : "done";
+    return { kind, ...mins, working, session: match.session };
   }
-  if (nowMs < span.startMs + noClockInMin * MIN_MS) return { kind: "scheduled", lateMin: null, earlyOutMin: null, working: false, session: null };
-  return { kind: "noClockIn", lateMin: null, earlyOutMin: null, working: false, session: null };
+  if (nowMs < span.startMs + noClockInMin * MIN_MS) return { kind: "scheduled", ...EMPTY, working: false, session: null };
+  return { kind: "noClockIn", ...EMPTY, working: false, session: null };
 }
 
-export const HIDDEN_STATUS: ShiftStatus = { kind: "hidden", lateMin: null, earlyOutMin: null, working: false, session: null };
-export const DELETED_STATUS: ShiftStatus = { kind: "deleted", lateMin: null, earlyOutMin: null, working: false, session: null };
+export const HIDDEN_STATUS: ShiftStatus = { kind: "hidden", ...EMPTY, working: false, session: null };
+export const DELETED_STATUS: ShiftStatus = { kind: "deleted", ...EMPTY, working: false, session: null };
 
+// The minutes lines shown ON the card (and in the tooltip / modal), in
+// time order: the clock-in first, then the clock-out. No clock-in = none.
+export function statusMinuteLines(s: ShiftStatus): string[] {
+  // typeof checks: a missing field (older callers) = no line.
+  const n = (v: number | null | undefined): v is number => typeof v === "number";
+  const out: string[] = [];
+  if (n(s.earlyInMin)) out.push(`Early by ${formatDurationMin(s.earlyInMin)}`);
+  if (n(s.lateMin)) out.push(`Late by ${formatDurationMin(s.lateMin)}`);
+  if (n(s.earlyOutMin)) out.push(`Left early by ${formatDurationMin(s.earlyOutMin)}`);
+  if (n(s.leftLateMin)) out.push(`Left late by ${formatDurationMin(s.leftLateMin)}`);
+  return out;
+}
 
+// The card's one minutes line: "Early by 10 min - Left late by 20 min".
+export function statusMinutesText(s: ShiftStatus | null | undefined): string {
+  return s ? statusMinuteLines(s).join(" - ") : "";
+}
+
+const KIND_LABEL: Record<ShiftStatusKind, string> = {
+  scheduled: "Scheduled",
+  working: "Working now",
+  earlyIn: "Early clock-in",
+  late: "Late",
+  leftLate: "Left late",
+  noClockIn: "No clock-in",
+  notCompleted: "Not completed",
+  done: "Done",
+  hidden: "Status not shown (other site)",
+  deleted: "Deleted",
+};
+
+// Tooltip text. Late / Early / Left late: the minutes say it all ("Late by
+// 6 min - working now"); the others: the status name first ("Not completed
+// - Left early by 16 min").
+const SELF_NAMED: ReadonlySet<ShiftStatusKind> = new Set<ShiftStatusKind>(["late", "earlyIn", "leftLate"]);
 export function statusLabel(s: ShiftStatus): string {
-  switch (s.kind) {
-    case "scheduled":
-      return "Scheduled";
-    case "working":
-      return "Working now";
-    case "late":
-      return `Late ${formatDurationMin(s.lateMin ?? 0)} · ${s.working ? "working now" : "done"}`;
-    case "noClockIn":
-      return "No clock-in";
-    case "notCompleted":
-      return `Not completed · left ${formatDurationMin(s.earlyOutMin ?? 0)} early${s.lateMin !== null ? ` · late ${formatDurationMin(s.lateMin)}` : ""}`;
-    case "done":
-      return "Done";
-    case "hidden":
-      return "Status not shown (other site)";
-    case "deleted":
-      return "Deleted";
-  }
+  const lines = statusMinuteLines(s);
+  const parts = SELF_NAMED.has(s.kind) && lines.length ? [...lines] : [KIND_LABEL[s.kind], ...lines];
+  if (s.kind === "late" || s.kind === "earlyIn") parts.push(s.working ? "working now" : "done");
+  return parts.join(" - ");
+}
+
+// shiftLastOut + whether that last clock-out is a system one (the session
+// it closed says so).
+export function lastOutOf(span: ShiftSpan, sessions: WorkSession[]): LastOut {
+  const last = shiftLastOut(span, sessions);
+  if (last.open || last.outMs === null) return last;
+  const closed = sessions.find((se) => se.employeeId === span.employeeId && se.outMs === last.outMs);
+  return { ...last, system: closed?.outSystem === true };
 }
 
 // Every loaded shift's status + the sessions that matched no shift.
@@ -225,6 +311,9 @@ export function scheduleStatuses(args: {
   noClockInMin: number;
   // "Early clock-out after" (12/02). Absent = no Not completed.
   earlyOutMin?: number;
+  // "Early after" / "Left late after". Absent = no Early / Left late.
+  earlyInMin?: number;
+  leftLateMin?: number;
   siteVisible: (siteId: string | null) => boolean;
 }): { byShift: Map<string, ShiftStatus>; unmatched: WorkSession[] } {
   const { byShift: matches, unmatchedSessionIds } = matchShifts(args.sessions, args.spans, args.nowMs);
@@ -237,8 +326,11 @@ export function scheduleStatuses(args: {
     }
     const m = matches.get(span.id);
     const session = m ? sessionById.get(m.sessionId) : undefined;
-    const end = typeof args.earlyOutMin === "number" ? { earlyOutMin: args.earlyOutMin, lastOut: shiftLastOut(span, args.sessions) } : undefined;
-    const st = shiftStatus(span, m && session ? { session, via: m.via } : null, args.nowMs, args.graceMin, args.noClockInMin, end);
+    const end = typeof args.earlyOutMin === "number" ? { earlyOutMin: args.earlyOutMin, lastOut: lastOutOf(span, args.sessions) } : undefined;
+    const st = shiftStatus(span, m && session ? { session, via: m.via } : null, args.nowMs, args.graceMin, args.noClockInMin, end, {
+      earlyInMin: args.earlyInMin,
+      leftLateMin: args.leftLateMin,
+    });
     byShift.set(span.id, st);
   }
   const unmatched = unmatchedSessionIds

@@ -133,7 +133,7 @@ export default function PayrollDayView({
                   <th className="px-4 py-2 font-medium" title={H.overtime.help}>{H.overtime.label}</th>
                   <th className="px-4 py-2 font-medium" title={H.worked.help}>{H.worked.label}</th>
                   {tipsEnabled && <th className="px-4 py-2 font-medium">Tips</th>}
-                  <th className="px-4 py-2 font-medium">Est. pay</th>
+                  <th className="px-4 py-2 font-medium">Estimated Pay</th>
                 </tr>
               </thead>
               <tbody>
@@ -218,7 +218,7 @@ export default function PayrollDayView({
                 <th className="px-4 py-2 font-medium" title={H.break.help}>{H.break.label}</th>
                 <th className="px-4 py-2 font-medium" title={H.worked.help}>{H.worked.label}</th>
                 {tipsEnabled && <th className="px-4 py-2 font-medium">Tips</th>}
-                <th className="px-4 py-2 font-medium">Est. pay</th>
+                <th className="px-4 py-2 font-medium">Estimated Pay</th>
               </tr>
             </thead>
             <tbody>

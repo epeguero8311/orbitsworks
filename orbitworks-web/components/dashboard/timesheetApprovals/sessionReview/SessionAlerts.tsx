@@ -236,6 +236,15 @@ function renderWarning(
           </Detail>
         </AlertCard>
       );
+    case "shiftLeftLate":
+      return (
+        <AlertCard key={key} severity={w.severity} title="Left late">
+          <Detail>
+            Clocked out at {msTime(w.outMs)}, shift ended at {msTime(w.endMs)} (left late by{" "}
+            {formatDurationMin(Math.floor((w.outMs - w.endMs) / 60_000))})
+          </Detail>
+        </AlertCard>
+      );
     case "noShift":
       return (
         <AlertCard key={key} severity={w.severity} title="Worked, no shift">

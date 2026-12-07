@@ -107,7 +107,26 @@ function effectiveMs(data: FirebaseFirestore.DocumentData): number {
 
 // "schedule" purpose: the hidden (other-site) sessions whose clock-in's
 // shiftId is a shift at one of the caller's sites -> minimal event rows.
-type ScheduleSessionEvent = { id: string; employeeId: string; type: string; ms: number; siteId: string | null; shiftId: string | null };
+// source + systemOut (early/late statuses): systemOut = an auto clock-out,
+// deactivation or stale-session close (never "Left late"). The note itself
+// is never sent; same list as shiftAlerts.ts / lib/systemClockOut.ts.
+type ScheduleSessionEvent = {
+  id: string;
+  employeeId: string;
+  type: string;
+  ms: number;
+  siteId: string | null;
+  shiftId: string | null;
+  source: string | null;
+  systemOut: boolean;
+};
+const SYSTEM_OUT_SOURCES = new Set(["autoClockOut", "employeeDeactivated"]);
+const STALE_CLOSE_NOTE = "Auto-closed stale session";
+function isSystemOut(data: FirebaseFirestore.DocumentData): boolean {
+  if (data.type !== "out") return false;
+  if (typeof data.source === "string" && SYSTEM_OUT_SOURCES.has(data.source)) return true;
+  return typeof data.note === "string" && data.note.startsWith(STALE_CLOSE_NOTE);
+}
 async function scheduleSessionsOf(
   companyId: string,
   docs: FirebaseFirestore.QueryDocumentSnapshot[],
@@ -149,6 +168,8 @@ async function scheduleSessionsOf(
         ms: effectiveMs(data),
         siteId: typeof data.siteId === "string" && data.siteId ? data.siteId : null,
         shiftId: data.type === "in" && typeof data.shiftId === "string" ? data.shiftId : null,
+        source: typeof data.source === "string" ? data.source : null,
+        systemOut: isSystemOut(data),
       };
     });
 }

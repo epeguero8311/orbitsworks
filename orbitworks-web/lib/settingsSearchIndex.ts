@@ -83,8 +83,8 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     id: "tips-enabled",
     label: "Tips",
     tab: "export",
-    keywords: ["tips", "tip", "gratuity", "pay", "export", "est. pay"],
-    helperText: "Admins add a tip to each shift in Approve Hours. Added into Est. Pay. Off by default.",
+    keywords: ["tips", "tip", "gratuity", "pay", "export", "est. pay", "estimated pay"],
+    helperText: "Admins add a tip to each shift in Approve Hours. Added into Estimated Pay. Off by default.",
   },
   {
     id: "weekly-overtime-after",
@@ -133,6 +133,18 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     label: "Early clock-out after",
     tab: "scheduling",
     keywords: ["early", "clock-out", "left early", "not completed", "schedule", "shift", "minutes"],
+  },
+  {
+    id: "scheduling-early-after",
+    label: "Early after",
+    tab: "scheduling",
+    keywords: ["early", "clock-in", "early clock-in", "orange", "schedule", "shift", "minutes"],
+  },
+  {
+    id: "scheduling-left-late-after",
+    label: "Left late after",
+    tab: "scheduling",
+    keywords: ["late", "clock-out", "left late", "stayed late", "pink", "schedule", "shift", "minutes"],
   },
   {
     id: "scheduling-overtime-after",
@@ -213,6 +225,18 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     label: "Left a scheduled shift early",
     tab: "alerts",
     keywords: ["early", "left", "shift", "schedule", "clock out"],
+  },
+  {
+    id: "shift-early-clockin-alert",
+    label: "Early clock-in for a scheduled shift",
+    tab: "alerts",
+    keywords: ["early", "clock in", "shift", "schedule", "overview"],
+  },
+  {
+    id: "shift-left-late-alert",
+    label: "Left a scheduled shift late",
+    tab: "alerts",
+    keywords: ["late", "left late", "stayed late", "clock out", "shift", "schedule", "overview"],
   },
   {
     id: "max-hours-warning",

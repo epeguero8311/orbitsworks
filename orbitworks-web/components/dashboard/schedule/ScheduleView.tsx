@@ -89,6 +89,8 @@ export type ScheduleViewSettings = ShiftModalSettings & {
   graceMin: number; // "Late after" = attendanceRules.gracePeriodMinutes
   noClockInAfterMin: number;
   earlyClockOutAfterMin: number; // "Early clock-out after" (Not completed)
+  earlyClockInAfterMin: number; // "Early after" (Early clock-in)
+  leftLateAfterMin: number; // "Left late after" (Left late)
   dayViewOpensAtMin: number;
   autoBreak: AutoBreakSettings; // Export Settings (live) for pending sessions
 };
@@ -245,9 +247,21 @@ export function ScheduleView({
         graceMin: settings.graceMin,
         noClockInMin: settings.noClockInAfterMin,
         earlyOutMin: settings.earlyClockOutAfterMin,
+        earlyInMin: settings.earlyClockInAfterMin,
+        leftLateMin: settings.leftLateAfterMin,
         siteVisible,
       }),
-    [spans, sessions, nowMs, settings.graceMin, settings.noClockInAfterMin, settings.earlyClockOutAfterMin, siteVisible],
+    [
+      spans,
+      sessions,
+      nowMs,
+      settings.graceMin,
+      settings.noClockInAfterMin,
+      settings.earlyClockOutAfterMin,
+      settings.earlyClockInAfterMin,
+      settings.leftLateAfterMin,
+      siteVisible,
+    ],
   );
   const statusOf: StatusOf = useCallback(
     (s: Shift) => (isDeletedShift(s) ? DELETED_STATUS : clockReady ? status.byShift.get(s.id) : undefined),
@@ -448,14 +462,23 @@ export function ScheduleView({
     if (st.session) {
       const s = st.session;
       const site = s.siteName || (s.siteId ? siteById.get(s.siteId)?.name : "") || "";
-      const late = st.lateMin !== null ? ` (${formatDurationMin(st.lateMin)} late)` : "";
-      // Not completed: the shift's last clock-out (a lunch break is not the end).
+      // Early/late (12/06): the same minutes text as the card.
+      const inMins = [
+        st.earlyInMin !== null ? `Early by ${formatDurationMin(st.earlyInMin)}` : "",
+        st.lateMin !== null ? `Late by ${formatDurationMin(st.lateMin)}` : "",
+      ].filter(Boolean);
+      const outMins = [
+        st.earlyOutMin !== null ? `Left early by ${formatDurationMin(st.earlyOutMin)}` : "",
+        st.leftLateMin !== null ? `Left late by ${formatDurationMin(st.leftLateMin)}` : "",
+      ].filter(Boolean);
+      const inPart = inMins.length ? ` (${inMins.join(", ")})` : "";
+      const outPart = outMins.length ? ` (${outMins.join(", ")})` : "";
+      // The shift's last clock-out (a lunch break is not the end).
       const span = spans.find((x) => x.id === shift.id);
       const last = span ? shiftLastOut(span, sessions) : null;
       const outMs = last && !last.open && last.outMs !== null ? last.outMs : s.outMs;
-      const early = st.kind === "notCompleted" ? ` (${formatDurationMin(st.earlyOutMin ?? 0)} before the end)` : "";
-      const tail = st.working || outMs === null ? " · working now" : ` · clocked out ${fmt(outMs)}${early}`;
-      return `Clocked in ${fmt(s.inMs)}${site ? ` at ${site}` : ""}${late}${tail}`;
+      const tail = st.working || outMs === null ? " - working now" : ` - clocked out ${fmt(outMs)}${outPart}`;
+      return `Clocked in ${fmt(s.inMs)}${site ? ` at ${site}` : ""}${inPart}${tail}`;
     }
     if (st.kind === "noClockIn") return "No clock-in";
     const span = spans.find((x) => x.id === shift.id);
@@ -636,6 +659,8 @@ export function ScheduleView({
           graceMin={settings.graceMin}
           noClockInMin={settings.noClockInAfterMin}
           earlyOutMin={settings.earlyClockOutAfterMin}
+          earlyInMin={settings.earlyClockInAfterMin}
+          leftLateMin={settings.leftLateAfterMin}
         />
 
         {filtersOpen && (
@@ -746,6 +771,8 @@ export function ScheduleView({
             overtimeAfterHours: settings.weeklyOvertimeHours,
             noClockInAfterMin: settings.noClockInAfterMin,
             earlyClockOutAfterMin: settings.earlyClockOutAfterMin,
+            earlyClockInAfterMin: settings.earlyClockInAfterMin,
+            leftLateAfterMin: settings.leftLateAfterMin,
             dayViewOpensAtMin: settings.dayViewOpensAtMin,
             minRestHours: settings.minRestHours,
             maxDayHours: settings.maxDayHours,

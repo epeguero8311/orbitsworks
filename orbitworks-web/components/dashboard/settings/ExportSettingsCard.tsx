@@ -140,7 +140,7 @@ export function ExportSettingsCard({
         <div id="tips-enabled" className="mt-2 py-1">
           <Toggle
             label="Tips"
-            description="Admins can add a tip to each shift in Approve Hours. Tips show in exports and are added into Est. Pay."
+            description="Admins can add a tip to each shift in Approve Hours. Tips show in exports and are added into Estimated Pay."
             checked={tipsEnabled}
             onChange={setTipsEnabled}
           />

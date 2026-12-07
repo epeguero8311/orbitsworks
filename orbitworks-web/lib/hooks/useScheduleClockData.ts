@@ -54,6 +54,8 @@ export function useScheduleClockData(range: ScheduleClockRange) {
               siteId: e.siteId,
               siteName: "",
               timestamp: Timestamp.fromMillis(e.ms),
+              ...(typeof e.source === "string" ? { source: e.source as ScheduleClockEvent["source"] } : {}),
+              systemOut: e.systemOut === true,
             }));
             setEvents([...own, ...otherSite]);
             setApprovals(new Map(res.approvals.map((d) => [d.id, d.data() as ScheduleApproval])));

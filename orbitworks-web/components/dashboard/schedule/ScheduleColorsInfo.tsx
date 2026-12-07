@@ -11,10 +11,14 @@ export function ScheduleColorsInfo({
   graceMin,
   noClockInMin,
   earlyOutMin,
+  earlyInMin,
+  leftLateMin,
 }: {
   graceMin: number;
   noClockInMin: number;
   earlyOutMin: number;
+  earlyInMin: number;
+  leftLateMin: number;
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -37,7 +41,9 @@ export function ScheduleColorsInfo({
     { cls: STATUS_CHIP.scheduled, label: "Scheduled", hint: "Not started yet" },
     { cls: STATUS_CHIP.working, label: "Working now", hint: "Clocked in" },
     { cls: STATUS_CHIP.done, label: "Done", hint: "Worked and clocked out" },
+    { cls: STATUS_CHIP.earlyIn, label: "Early clock-in", hint: `Clocked in ${formatDurationMin(earlyInMin)}+ before the start` },
     { cls: STATUS_CHIP.late, label: "Late", hint: `Clocked in over ${formatDurationMin(graceMin)} after the start` },
+    { cls: STATUS_CHIP.leftLate, label: "Left late", hint: `Clocked out ${formatDurationMin(leftLateMin)}+ after the end` },
     { cls: STATUS_CHIP.noClockIn, label: "No clock-in", hint: `None ${formatDurationMin(noClockInMin)} after the start` },
     { cls: STATUS_CHIP.notCompleted, label: "Not completed", hint: `Clocked out over ${formatDurationMin(earlyOutMin)} before the end` },
     { cls: WORKED_CHIP, label: "Worked, no shift", hint: "A clock-in that matches no shift" },
@@ -67,8 +73,9 @@ export function ScheduleColorsInfo({
             ))}
           </ul>
           <p className="mt-3 border-t border-gray-100 pt-2 text-xs text-gray-500">
-            Solid = good, striped = needs a look. Late with a pulsing dot = still working. Late and left early shows
-            Not completed. A punch matches that day&apos;s shift however early, up to its end. Deleted shifts stay on the
+            Solid = good, striped = needs a look. Late or Early with a pulsing dot = still working. When a shift has two,
+            the color goes Not completed, then Left late, then Late, then Early - the card lists every one with its
+            minutes. A punch matches that day&apos;s shift however early, up to its end. Deleted shifts stay on the
             grid but don&apos;t count in hours or Issues.
           </p>
         </div>

@@ -25,8 +25,8 @@ test("under 60 = min, exact hours = h, else h + min", () => {
 
 test("status labels and the synced-late label use it", () => {
   const base = { working: false, session: null };
-  assert.equal(St.statusLabel({ ...base, kind: "late", lateMin: 75, earlyOutMin: null }), "Late 1 h 15 min · done");
-  assert.equal(St.statusLabel({ ...base, kind: "notCompleted", lateMin: 120, earlyOutMin: 341 }), "Not completed · left 5 h 41 min early · late 2 h");
+  assert.equal(St.statusLabel({ ...base, kind: "late", lateMin: 75, earlyOutMin: null }), "Late by 1 h 15 min - done");
+  assert.equal(St.statusLabel({ ...base, kind: "notCompleted", lateMin: 120, earlyOutMin: 341 }), "Not completed - Late by 2 h - Left early by 5 h 41 min");
   assert.equal(lateLabel(185 * 60_000), "3 h 5 min late");
 });
 
@@ -43,5 +43,5 @@ test("no hand-written minute durations left in the shift modal line, legend or A
     assert.doesNotMatch(src, /\} min\)/, f);
     assert.doesNotMatch(src, /\} min, limit|\} min break/, f);
   }
-  assert.match(read("components/dashboard/schedule/ScheduleView.tsx"), /formatDurationMin\(st\.earlyOutMin \?\? 0\)\} before the end/);
+  assert.match(read("components/dashboard/schedule/ScheduleView.tsx"), /`Left early by \$\{formatDurationMin\(st\.earlyOutMin\)\}`/);
 });

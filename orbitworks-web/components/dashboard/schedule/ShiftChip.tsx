@@ -2,11 +2,11 @@
 
 import { BREAK_LABELS } from "@/lib/scheduling";
 import { formatCompactRange } from "@/lib/scheduleWeek";
-import { statusLabel, type ShiftStatus } from "@/lib/scheduleStatus";
+import { statusLabel, statusMinutesText, type ShiftStatus } from "@/lib/scheduleStatus";
 import type { Shift } from "@/lib/types";
 import { FADED_CHIP, LATE_DOT, WORKED_CHIP, statusChip, statusSub } from "./shiftColors";
 
-// The small pulsing dot of a late shift that is still being worked.
+// The small pulsing dot of a late / early shift that is still being worked.
 function PulseDot() {
   return (
     <span className="relative ml-1 inline-flex h-1.5 w-1.5 align-middle">
@@ -55,14 +55,18 @@ export function ShiftChip({
   const suffix = timeSuffix !== undefined ? (timeSuffix ? ` ${timeSuffix}` : "") : shift.end > 1440 ? " (+1)" : "";
   const title = [nameLabel, `${time}${suffix}`, ...sub, deleted && deletedLabel ? deletedLabel : status ? statusLabel(status) : ""].filter(Boolean).join(" · ");
   const subCls = statusSub(status?.kind);
+  // Early/late (12/06): the minutes ON the card ("Early by 10 min - Left
+  // late by 20 min"); none without a clock-in.
+  const minutes = deleted ? "" : statusMinutesText(status);
   const body = (
     <>
       <span className={`block truncate font-medium ${deleted ? "line-through" : ""}`}>
         {nameLabel ? `${nameLabel} · ` : ""}
         {time}
         {suffix}
-        {status?.kind === "late" && status.working && <PulseDot />}
+        {(status?.kind === "late" || status?.kind === "earlyIn") && status.working && <PulseDot />}
       </span>
+      {minutes && <span className={`block truncate font-medium ${subCls}`}>{minutes}</span>}
       {sub.map((line) => (
         <span key={line} className={`block truncate ${subCls}`}>
           {line}

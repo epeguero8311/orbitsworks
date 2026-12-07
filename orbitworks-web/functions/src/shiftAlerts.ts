@@ -6,14 +6,19 @@
 // supervisor push). Each type fires at most once per shift, ever: the alert
 // id is the shift id (no date), so edits, re-matches and retries can't
 // repeat it. Matching = the same shared matcher as the Schedule colors.
+// 12/06: two more, same rules - early clock-in and left late (toggles
+// default OFF, thresholds = the Schedule settings Early after / Left late
+// after). Overview feed only: written with createAlertIfNew, never pushed.
+// They never change checkShiftPunch's return value, so the business-hours
+// late / early alerts work exactly as before.
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import * as admin from "firebase-admin";
 import { db, localDateKey } from "./shared";
 import { ALERTS_FEED_ENABLED } from "./flags";
 import { sweepWithBudget, type SweepResult } from "./lib/pool";
-import { maybeCreateAndPush, shiftAlertId, type ShiftAlertType } from "./alerts";
+import { createAlertIfNew, maybeCreateAndPush, shiftAlertId, type ShiftAlertType } from "./alerts";
 import { employeeShiftsQuery, pairSessions, shiftSpan, type ShiftDocData, type Session } from "./shiftJobMatch";
-import { matchClockIn, matchShifts } from "./shiftMatchModel";
+import { matchClockIn, matchShifts, shiftLastOut } from "./shiftMatchModel";
 import { shiftAddDays, zonedDayKey } from "./shiftTimeModel";
 import { DEFAULT_OVERTIME_TIME_ZONE } from "./overtime";
 import { formatMinutesOfDay } from "./employeeShiftAlerts";
@@ -29,6 +34,9 @@ export const SHIFT_ALERT_MAX_AGE_MS = DAY_MS;
 export const NO_SHOW_LOOKBACK_MS = 30 * MIN_MS;
 const SHIFT_LEFT_EARLY_DEFAULT_MIN = 15;
 const NO_CLOCK_IN_AFTER_DEFAULT_MIN = 15;
+// lib/schedulingSettings.ts DEFAULT_SCHEDULING_SETTINGS.
+const EARLY_IN_AFTER_DEFAULT_MIN = 5;
+const LEFT_LATE_AFTER_DEFAULT_MIN = 15;
 
 // Clock-outs nobody made: never "left early".
 const NOT_A_REAL_OUT = new Set(["autoClockOut", "employeeDeactivated"]);
@@ -42,6 +50,10 @@ export interface ShiftAlertSettings {
   noShow: boolean;
   leftEarly: boolean;
   leftEarlyMin: number;
+  earlyIn: boolean;
+  leftLate: boolean;
+  earlyInMin: number; // Early after: this many min or more before the start
+  leftLateMin: number; // Left late after: this many min or more past the end
   graceMin: number;
   noClockInAfterMin: number;
   timeZone: string;
@@ -61,6 +73,10 @@ export function shiftAlertSettings(company: Data | undefined): ShiftAlertSetting
     noShow: a.shiftNoShowAlert === true,
     leftEarly: a.shiftLeftEarlyAlert === true,
     leftEarlyMin: intOr(a.shiftLeftEarlyMinutes, 0, 240, SHIFT_LEFT_EARLY_DEFAULT_MIN),
+    earlyIn: a.shiftEarlyClockInAlert === true,
+    leftLate: a.shiftLeftLateAlert === true,
+    earlyInMin: intOr(company?.schedulingSettings?.earlyClockInAfterMin, 1, 240, EARLY_IN_AFTER_DEFAULT_MIN),
+    leftLateMin: intOr(company?.schedulingSettings?.leftLateAfterMin, 1, 240, LEFT_LATE_AFTER_DEFAULT_MIN),
     graceMin: typeof grace === "number" && Number.isFinite(grace) && grace >= 0 ? grace : 0,
     noClockInAfterMin: intOr(company?.schedulingSettings?.noClockInAfterMin, 1, 240, NO_CLOCK_IN_AFTER_DEFAULT_MIN),
     timeZone: typeof company?.timezone === "string" && company.timezone ? company.timezone : DEFAULT_OVERTIME_TIME_ZONE,
@@ -116,12 +132,15 @@ async function sendShiftAlert(args: {
   message: string;
   eventId: string | null;
   occurredMs: number;
+  // 12/06: Overview feed only (createAlertIfNew), never pushed.
+  noPush?: boolean;
 }): Promise<void> {
   const { companyId, alertType, span } = args;
   const site = span.siteId
     ? (await db.collection("companies").doc(companyId).collection("jobSites").doc(span.siteId).get()).data()
     : undefined;
-  await maybeCreateAndPush(
+  const write = args.noPush ? createAlertIfNew : maybeCreateAndPush;
+  await write(
     {
       companyId,
       alertType,
@@ -161,7 +180,11 @@ export async function checkShiftPunch(
   if (punchMs === null) return false;
 
   const settings = shiftAlertSettings((await db.collection("companies").doc(companyId).get()).data());
-  if (isIn ? !settings.late : !settings.leftEarly) return false;
+  // `handled` = the return value, exactly as before 12/06: only the Late /
+  // Left early toggles decide whether the business-hours alert is skipped.
+  const handled = isIn ? settings.late : settings.leftEarly;
+  const extra = isIn ? settings.earlyIn : settings.leftLate;
+  if (!handled && !extra) return false;
 
   const [sessions, spans] = await Promise.all([
     loadSessions(companyId, employeeId, punchMs),
@@ -181,7 +204,7 @@ export async function checkShiftPunch(
   const own = matchClockIn({ employeeId, siteId: session.siteId, ms: session.inMs }, spans);
   const mine = spans.filter((s) => s.id === own?.id || byShift.get(s.id)?.sessionId === session.id);
   if (mine.length === 0) return false;
-  if (nowMs - punchMs >= SHIFT_ALERT_MAX_AGE_MS) return true;
+  if (nowMs - punchMs >= SHIFT_ALERT_MAX_AGE_MS) return handled;
 
   const employeeName = typeof data.employeeName === "string" && data.employeeName ? data.employeeName : "An employee";
   const base = { companyId, employeeName, eventId, occurredMs: punchMs };
@@ -189,20 +212,38 @@ export async function checkShiftPunch(
     // Late only for the shift this clock-in holds: coming back later in the
     // same shift (clocked out for lunch) is not late.
     const span = mine.find((s) => s.id === own?.id);
-    if (!span || byShift.get(span.id)?.sessionId !== session.id) return true;
+    if (!span || byShift.get(span.id)?.sessionId !== session.id) return handled;
     const lateMs = session.inMs - span.startMs;
-    if (lateMs <= settings.graceMin * MIN_MS) return true;
-    const message = `Clocked in ${minutesText(lateMs)} late for the ${timesText(span)} shift`;
-    await sendShiftAlert({ ...base, alertType: "shiftLate", span, message });
-    return true;
+    if (settings.late && lateMs > settings.graceMin * MIN_MS) {
+      const message = `Clocked in ${minutesText(lateMs)} late for the ${timesText(span)} shift`;
+      await sendShiftAlert({ ...base, alertType: "shiftLate", span, message });
+    }
+    // 12/06 early: Early after or more before the start (whole minutes).
+    const earlyMin = Math.floor((span.startMs - session.inMs) / MIN_MS);
+    if (settings.earlyIn && earlyMin > 0 && earlyMin >= settings.earlyInMin) {
+      const message = `${employeeName} clocked in early by ${minutesText(earlyMin * MIN_MS)} (shift ${formatMinutesOfDay(span.start)})`;
+      await sendShiftAlert({ ...base, alertType: "shiftEarlyClockIn", span, message, noPush: true });
+    }
+    return handled;
   }
   for (const span of mine) {
     const earlyMs = span.endMs - punchMs;
-    if (earlyMs <= settings.leftEarlyMin * MIN_MS) continue;
-    const message = `Clocked out ${minutesText(earlyMs)} before the end of the ${timesText(span)} shift`;
-    await sendShiftAlert({ ...base, alertType: "shiftLeftEarly", span, message });
+    if (settings.leftEarly && earlyMs > settings.leftEarlyMin * MIN_MS) {
+      const message = `Clocked out ${minutesText(earlyMs)} before the end of the ${timesText(span)} shift`;
+      await sendShiftAlert({ ...base, alertType: "shiftLeftEarly", span, message });
+    }
+    // 12/06 left late: this clock-out is the shift's LAST one (not a
+    // lunch out), Left late after or more past the end. System clock-outs
+    // never get here (NOT_A_REAL_OUT / stale close above).
+    const lateOutMin = Math.floor((punchMs - span.endMs) / MIN_MS);
+    if (settings.leftLate && lateOutMin > 0 && lateOutMin >= settings.leftLateMin) {
+      const last = shiftLastOut(span, sessions);
+      if (last.open || last.outMs !== punchMs) continue;
+      const message = `${employeeName} left late by ${minutesText(lateOutMin * MIN_MS)} (shift ends ${formatMinutesOfDay(span.end)})`;
+      await sendShiftAlert({ ...base, alertType: "shiftLeftLate", span, message, noPush: true });
+    }
   }
-  return true;
+  return handled;
 }
 
 // One company's no-shows at nowMs: shifts whose "No clock-in after" moment

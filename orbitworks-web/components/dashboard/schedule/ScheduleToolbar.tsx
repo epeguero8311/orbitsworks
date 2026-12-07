@@ -28,6 +28,8 @@ export function ScheduleToolbar({
   graceMin,
   noClockInMin,
   earlyOutMin,
+  earlyInMin,
+  leftLateMin,
 }: {
   view: ScheduleViewMode;
   onViewChange: (v: ScheduleViewMode) => void;
@@ -47,6 +49,8 @@ export function ScheduleToolbar({
   graceMin: number;
   noClockInMin: number;
   earlyOutMin: number;
+  earlyInMin: number;
+  leftLateMin: number;
 }) {
   const box = "rounded-md border border-gray-200 text-sm hover:border-gray-300";
   const unit = view === "day" ? "day" : "week";
@@ -90,7 +94,13 @@ export function ScheduleToolbar({
       </label>
 
       <div className="ml-auto flex shrink-0 items-center gap-2">
-        <ScheduleColorsInfo graceMin={graceMin} noClockInMin={noClockInMin} earlyOutMin={earlyOutMin} />
+        <ScheduleColorsInfo
+          graceMin={graceMin}
+          noClockInMin={noClockInMin}
+          earlyOutMin={earlyOutMin}
+          earlyInMin={earlyInMin}
+          leftLateMin={leftLateMin}
+        />
         <button
           type="button"
           onClick={onToggleFilters}

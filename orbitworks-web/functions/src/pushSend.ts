@@ -44,6 +44,9 @@ const ALERT_TITLE: Record<AlertDoc["alertType"], string> = {
   shiftLate: "Late for Shift",
   shiftNoShow: "No-Show",
   shiftLeftEarly: "Left Shift Early",
+  // Never sent (12/06) - shiftAlerts.ts writes these with createAlertIfNew.
+  shiftEarlyClockIn: "Early Clock-In",
+  shiftLeftLate: "Left Shift Late",
 };
 
 // Sends one alert to every registered, notification-enabled device on the

@@ -204,7 +204,7 @@ export function addPayrollSheet(
     { width: 14 },
     { width: 14 },
     ...(showTips ? [{ width: 12 }] : []), // H Tips
-    { width: 34 }, // Estimated Pay (Excluding Break) - full header shows
+    { width: 34 }, // Estimated Pay - full header shows
     { width: 22 },
     { width: 12 },
     { width: 12 }, // Worked Minutes (hidden, Task 10)
@@ -234,7 +234,7 @@ export function addPayrollSheet(
     "Open Sessions",
     "Hourly Rate",
     ...(showTips ? ["Tips"] : []),
-    "Estimated Pay (Excluding Break)",
+    "Estimated Pay",
     "Company",
   ].forEach((h, i) => (summaryHeader.getCell(i + 1).value = h));
   styleHeaderRow(summaryHeader);
@@ -281,7 +281,7 @@ export function addPayrollSheet(
     HOURS_COLUMNS.break.label,
     HOURS_COLUMNS.worked.label,
     ...(showTips ? ["Tips"] : []),
-    "Estimated Pay (Excluding Break)",
+    "Estimated Pay",
     "Company",
   ].forEach((h, i) => (dailyHeader.getCell(i + 1).value = h));
   dailyHeader.getCell(DEFAULT_RATE).value = "Default Rate";
@@ -463,7 +463,7 @@ export function addEmployeeHistorySheet(
 
   // Columns are shared by the weekly summary and daily breakdown blocks.
   // Header rows wrap (see wrapHeaderRow below), so a long header like
-  // "Estimated Pay (Excluding Break)" splits over two lines instead of
+  // "Estimated Pay" splits over two lines instead of
   // forcing a very wide column. Columns whose content varies (Job Site,
   // Job, Notes) are sized to their longest value, within limits.
   const longest = (values: (string | null | undefined)[]) =>
@@ -479,13 +479,13 @@ export function addEmployeeHistorySheet(
     { width: siteWidth }, // B Job Site / Hours
     { width: jobWidth }, // C Job / Total Worked
     { width: 15 }, // D Hourly Rate / Overtime
-    { width: 19 }, // E Clock In / Estimated Pay (Excluding Break)
+    { width: 19 }, // E Clock In / Estimated Pay
     { width: 12 }, // F Clock Out
     { width: 9 },  // G Hours
     { width: 9 },  // H Break
     { width: 15 }, // I Total Worked
     ...(showTips ? [{ width: 12 }] : []), // J Tips
-    { width: 19 }, // Estimated Pay (Excluding Break)
+    { width: 19 }, // Estimated Pay
     { width: notesWidth }, // Notes
     { width: 11 }, // L Adjusted
     { width: 12 }, // M Default Rate (hidden)
@@ -518,7 +518,7 @@ export function addEmployeeHistorySheet(
     HOURS_COLUMNS.worked.label,
     HOURS_COLUMNS.overtime.label,
     ...(showTips ? ["Tips"] : []),
-    "Estimated Pay (Excluding Break)",
+    "Estimated Pay",
   ].forEach((h, i) => (summaryHeader.getCell(i + 1).value = h));
   styleHeaderRow(summaryHeader);
   wrapHeaderRow(summaryHeader);
@@ -610,7 +610,7 @@ export function addEmployeeHistorySheet(
     HOURS_COLUMNS.break.label,
     HOURS_COLUMNS.worked.label,
     ...(showTips ? ["Tips"] : []),
-    "Estimated Pay (Excluding Break)",
+    "Estimated Pay",
     "Notes",
     "Adjusted",
   ].forEach((h, i) => (dailyHeader.getCell(i + 1).value = h));
@@ -798,7 +798,7 @@ export function addPayrollSheetWithOvertime(
     { width: 14 }, // H
     { width: 14 }, // I
     ...(showTips ? [{ width: 12 }] : []), // J Tips
-    { width: 34 }, // Estimated Pay (Excluding Break) - full header shows
+    { width: 34 }, // Estimated Pay - full header shows
     { width: 22 }, // Company
     { width: 12 }, // Default Rate
     { width: 12 }, // OT Rate
@@ -841,7 +841,7 @@ export function addPayrollSheetWithOvertime(
     "Open Sessions",
     "Hourly Rate",
     ...(showTips ? ["Tips"] : []),
-    "Estimated Pay (Excluding Break)",
+    "Estimated Pay",
     "Company",
   ].forEach((h, i) => (summaryHeader.getCell(i + 1).value = h));
   styleHeaderRow(summaryHeader);
@@ -891,7 +891,7 @@ export function addPayrollSheetWithOvertime(
     HOURS_COLUMNS.overtime.label,
     HOURS_COLUMNS.worked.label,
     ...(showTips ? ["Tips"] : []),
-    "Estimated Pay (Excluding Break)",
+    "Estimated Pay",
     "Company",
   ].forEach((h, i) => (dailyHeader.getCell(i + 1).value = h));
   dailyHeader.getCell(DEFAULT_RATE).value = "Default Rate";
@@ -1155,7 +1155,7 @@ export function addEmployeeHistorySheetWithOvertime(
     HOURS_COLUMNS.overtime.label,
     HOURS_COLUMNS.worked.label,
     ...(showTips ? ["Tips"] : []),
-    "Estimated Pay (Excluding Break)",
+    "Estimated Pay",
   ].forEach((h, i) => (summaryHeader.getCell(i + 1).value = h));
   styleHeaderRow(summaryHeader);
   wrapHeaderRow(summaryHeader);
@@ -1223,7 +1223,7 @@ export function addEmployeeHistorySheetWithOvertime(
     HOURS_COLUMNS.overtime.label,
     HOURS_COLUMNS.worked.label,
     ...(showTips ? ["Tips"] : []),
-    "Estimated Pay (Excluding Break)",
+    "Estimated Pay",
     "Notes",
     "Adjusted",
   ].forEach((h, i) => (dailyHeader.getCell(i + 1).value = h));

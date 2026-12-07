@@ -53,6 +53,8 @@ export type AlertItem = {
     | "shiftLate"
     | "shiftNoShow"
     | "shiftLeftEarly"
+    | "shiftEarlyClockIn"
+    | "shiftLeftLate"
     // Employee App Phase 8 - left the job site during a shift (feed only).
     | "leftJobSite";
   // Who/what this alert is about - an employee name for every alert type
@@ -112,6 +114,8 @@ export const ALERT_SHORT_TAGS: Record<AlertItem["alertType"], string> = {
   shiftLate: "Late for Shift",
   shiftNoShow: "No-Show",
   shiftLeftEarly: "Left Shift Early",
+  shiftEarlyClockIn: "Early Clock-In",
+  shiftLeftLate: "Left Shift Late",
 };
 
 // Drives the severity dot in AlertsPanel - urgent (red) for alerts that need
@@ -160,6 +164,8 @@ export const ALERT_SEVERITY: Record<AlertItem["alertType"], AlertSeverity> = {
   shiftLate: "warning",
   shiftNoShow: "warning",
   shiftLeftEarly: "warning",
+  shiftEarlyClockIn: "warning",
+  shiftLeftLate: "warning",
 };
 
 export function alertTitle(alert: AlertItem) {

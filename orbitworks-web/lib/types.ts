@@ -758,7 +758,10 @@ export type MobileAlertType =
   // per shift, ever (id = the shift id).
   | "shiftLate"
   | "shiftNoShow"
-  | "shiftLeftEarly";
+  | "shiftLeftEarly"
+  // 12/06: Overview feed only (never pushed), same once-per-shift rule.
+  | "shiftEarlyClockIn"
+  | "shiftLeftLate";
 
 export interface MobileAlert {
   id: string;
@@ -1022,12 +1025,6 @@ export interface SessionRecord {
   clockOut: string | null;
   hours: number | null;
   breakHours: number | null;
-  clockInPhotoUrl?: string;
-  clockOutPhotoUrl?: string;
-  // Phase 9: the photo was deleted by a retention sweep (photoRemovedAt) -
-  // Excel says "Photo removed" instead of "No photo".
-  clockInPhotoRemoved?: boolean;
-  clockOutPhotoRemoved?: boolean;
   // Phase 9: the clock-in or clock-out reached the server 5+ min late.
   syncedLate?: boolean;
   subcontractorId?: string | null;

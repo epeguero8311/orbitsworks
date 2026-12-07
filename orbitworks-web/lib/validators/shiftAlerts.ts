@@ -11,6 +11,8 @@ export const shiftAlertsSchema = z.object({
   shiftNoShowAlert: z.boolean(),
   shiftLeftEarlyAlert: z.boolean(),
   shiftLeftEarlyMinutes: z.number({ error: MINUTES_MSG }).int(MINUTES_MSG).min(0, MINUTES_MSG).max(240, MINUTES_MSG),
+  shiftEarlyClockInAlert: z.boolean(),
+  shiftLeftLateAlert: z.boolean(),
 });
 
 // First problem to show, or null. The other alert keys are left alone.

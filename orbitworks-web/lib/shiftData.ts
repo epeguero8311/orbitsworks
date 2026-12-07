@@ -99,6 +99,11 @@ export type ScheduleSessionEvent = {
   ms: number; // effective time
   siteId: string | null;
   shiftId: string | null;
+  // Early/late statuses: the clock-out's source and whether it is a system
+  // one (auto clock-out, deactivation, stale close). Absent on an older
+  // server = not a system clock-out.
+  source?: string | null;
+  systemOut?: boolean;
 };
 
 // { __ts: millis } (server) -> Timestamp, recursively.

@@ -556,3 +556,101 @@ test("trigger: only Late ON -> the old early alert still works for the clock-out
   await trigger(c, "out1", "out", outMs);
   assert.deepEqual(await types(c), ["earlyClockOut", "shiftLate"]);
 });
+
+// ---- 12/06: early clock-in + left late (Overview only, never pushed) ----
+
+const EXTRA = { shiftEarlyClockInAlert: true, shiftLeftLateAlert: true };
+
+test("early clock-in: Early after (default 5) or more, text, no push, once per shift", async () => {
+  const c = await freshCompany({ alerts: EXTRA });
+  await shift(c, "s", 16, H(15), H(23));
+  // Late / Left early toggles OFF: the return value stays false (old alerts keep working).
+  assert.equal(await punch(c, "in1", "in", at(16, H(14, 45))), false);
+  const [a] = await alerts(c);
+  assert.equal(a.id, "shiftearlyin-s");
+  assert.equal(a.alertType, "shiftEarlyClockIn");
+  assert.equal(a.message, "Juan clocked in early by 15 min (shift 3:00 PM)");
+  assert.equal(a.shiftId, "s");
+  assert.equal(pushes.length, 0);
+  // A second clock-in on the same shift never repeats it.
+  await put(c, "out1", "out", at(16, H(14, 50)));
+  await punch(c, "in2", "in", at(16, H(14, 52)));
+  assert.deepEqual(await ids(c), ["shiftearlyin-s"]);
+  // Exactly 5 = early, 4 = not.
+  const c2 = await freshCompany({ alerts: EXTRA });
+  await shift(c2, "s", 16, H(15), H(23));
+  await punch(c2, "in1", "in", at(16, H(14, 56)));
+  assert.deepEqual(await ids(c2), []);
+  const c3 = await freshCompany({ alerts: EXTRA });
+  await shift(c3, "s", 16, H(15), H(23));
+  await punch(c3, "in1", "in", at(16, H(14, 55)));
+  assert.deepEqual(await ids(c3), ["shiftearlyin-s"]);
+});
+
+test("early clock-in uses the Schedule setting Early after; toggle off = nothing", async () => {
+  const c = await freshCompany({ alerts: EXTRA, extra: { schedulingSettings: { earlyClockInAfterMin: 30 } } });
+  await shift(c, "s", 16, H(15), H(23));
+  await punch(c, "in1", "in", at(16, H(14, 40)));
+  assert.deepEqual(await ids(c), []);
+  const c2 = await freshCompany({ alerts: EXTRA, extra: { schedulingSettings: { earlyClockInAfterMin: 30 } } });
+  await shift(c2, "s", 16, H(15), H(23));
+  await punch(c2, "in1", "in", at(16, H(14, 30)));
+  assert.deepEqual(await ids(c2), ["shiftearlyin-s"]);
+  const c3 = await freshCompany({ alerts: { shiftLeftLateAlert: true } });
+  await shift(c3, "s", 16, H(15), H(23));
+  await punch(c3, "in1", "in", at(16, H(14)));
+  assert.deepEqual(await ids(c3), []);
+});
+
+test("left late: Left late after (default 15) or more, last clock-out only, text, no push", async () => {
+  const c = await freshCompany({ alerts: EXTRA });
+  await shift(c, "s", 16, H(9), H(17));
+  await put(c, "in1", "in", at(16, H(9)));
+  assert.equal(await punch(c, "out1", "out", at(16, H(17, 14))), false);
+  assert.deepEqual(await ids(c), []);
+  const c2 = await freshCompany({ alerts: EXTRA });
+  await shift(c2, "s", 16, H(9), H(17));
+  await put(c2, "in1", "in", at(16, H(9)));
+  await punch(c2, "out1", "out", at(16, H(17, 20)));
+  const [a] = await alerts(c2);
+  assert.equal(a.id, "shiftleftlate-s");
+  assert.equal(a.alertType, "shiftLeftLate");
+  assert.equal(a.message, "Juan left late by 20 min (shift ends 5:00 PM)");
+  assert.equal(pushes.length, 0);
+  const c3 = await freshCompany({ alerts: EXTRA, extra: { schedulingSettings: { leftLateAfterMin: 30 } } });
+  await shift(c3, "s", 16, H(9), H(17));
+  await put(c3, "in1", "in", at(16, H(9)));
+  await punch(c3, "out1", "out", at(16, H(17, 20)));
+  assert.deepEqual(await ids(c3), []);
+});
+
+test("left late: auto clock-out, deactivation and a closed stale session never count", async () => {
+  for (const extra of [
+    { source: "autoClockOut" },
+    { source: "employeeDeactivated" },
+    { source: "adminManual", note: "Auto-closed stale session from 2026-11-16 before clocking in today" },
+  ]) {
+    const c = await freshCompany({ alerts: EXTRA });
+    await shift(c, "s", 16, H(9), H(17));
+    await put(c, "in1", "in", at(16, H(9)));
+    assert.equal(await punch(c, "out1", "out", at(16, H(19)), extra), false);
+    assert.deepEqual(await ids(c), []);
+  }
+});
+
+test("early + left late with Late / Left early ON: return value and pushes unchanged", async () => {
+  const c = await freshCompany({ alerts: { ...ON, ...EXTRA } });
+  await shift(c, "s", 16, H(9), H(17));
+  assert.equal(await punch(c, "in1", "in", at(16, H(8, 30))), true);
+  assert.equal(await punch(c, "out1", "out", at(16, H(17, 30))), true);
+  assert.deepEqual(await types(c), ["shiftEarlyClockIn", "shiftLeftLate"]);
+  assert.equal(pushes.length, 0);
+});
+
+test("trigger: only the new toggles ON -> the old late / early alerts still fire", async () => {
+  const c = await liveCompany(EXTRA);
+  await shiftAtMs(c, "s", inMs - 30 * MIN, 8 * 60);
+  await trigger(c, "in1", "in", inMs);
+  await trigger(c, "out1", "out", outMs);
+  assert.deepEqual(await types(c), ["earlyClockOut", "lateClockIn"]);
+});

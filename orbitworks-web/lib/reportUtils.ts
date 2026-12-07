@@ -139,7 +139,7 @@ export function toPayrollCsv(
     "Completed Sessions",
     "Missing Clock-Outs",
     "Hourly Rate",
-    "Estimated Pay (Excluding Break)",
+    "Estimated Pay",
   ];
   const rows = summaries.map((s) => {
     const roundedTotal = roundedTotalsByEmployee.get(s.employeeId);
@@ -230,7 +230,7 @@ export function toPayrollCsvWithOvertime(
     "Completed Sessions",
     "Missing Clock-Outs",
     "Hourly Rate",
-    "Estimated Pay (Excluding Break)",
+    "Estimated Pay",
   ];
   const rows = summaries.map((s) => {
     const total = overtimeTotals.get(s.employeeId);

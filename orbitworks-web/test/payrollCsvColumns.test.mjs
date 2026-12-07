@@ -13,7 +13,7 @@ const SUMMARY = [{ employeeId: "juan", employeeName: "Juan", totalHours: 10, tot
 test("Overtime OFF CSV: same numbers, new labels only", () => {
   const daily = [{ key: "juan__2026-11-10", employeeId: "juan", employeeName: "Juan", date: "2026-11-10", overrideJobId: "", jobLabel: "Default", rate: 15, clockedMinutes: 600, breakMinutes: 0, workedMinutes: 600, hours: { shift: 10, brk: 0, regular: 10, overtime: 0, worked: 10 }, pay: 150 }];
   const lines = toPayrollCsv(SUMMARY, "2026-11-09", "2026-11-15", daily, new Map()).split("\n");
-  assert.equal(lines[1], "Employee,Shift Hours (decimal),Shift Hours (h:m),Break (decimal),Completed Sessions,Missing Clock-Outs,Hourly Rate,Estimated Pay (Excluding Break)");
+  assert.equal(lines[1], "Employee,Shift Hours (decimal),Shift Hours (h:m),Break (decimal),Completed Sessions,Missing Clock-Outs,Hourly Rate,Estimated Pay");
   assert.equal(lines[5], "Employee,Date,Job,Hourly Rate,Shift Hours,Break,Total Worked,Estimated Pay");
   assert.ok(lines[6].includes('"10.00","0.00","10.00","150.00"'));
 });
@@ -39,7 +39,7 @@ test("Overtime ON CSV: Shift | Break | Regular | Overtime | Total Worked, Regula
   });
   const out = parse(toPayrollCsvWithOvertime(SUMMARY, "2026-11-09", "2026-11-15", rows, computeOvertimeTotals(rows, 0)));
   const header = out[1].join(",").replace(/"/g, "");
-  assert.equal(header, "Employee,Shift Hours (decimal),Shift Hours (h:m),Break (decimal),Regular Hours (decimal),Overtime (decimal),Total Worked (decimal),Completed Sessions,Missing Clock-Outs,Hourly Rate,Estimated Pay (Excluding Break)");
+  assert.equal(header, "Employee,Shift Hours (decimal),Shift Hours (h:m),Break (decimal),Regular Hours (decimal),Overtime (decimal),Total Worked (decimal),Completed Sessions,Missing Clock-Outs,Hourly Rate,Estimated Pay");
   assert.deepEqual(out[2].slice(4, 7), ["8.00", "2.00", "10.00"]);
   assert.equal(out[2][9], "Mixed");
   assert.equal(out[2][10], "213.00");

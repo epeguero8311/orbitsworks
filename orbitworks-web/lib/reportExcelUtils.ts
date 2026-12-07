@@ -13,7 +13,6 @@ import {
   addDetailSheet,
   addNotesSheet,
   addSummarySheet,
-  addPhotosSheet,
   addEmployeesSheet,
   addAttendanceSheet,
   addSiteExitsSheet,
@@ -149,7 +148,6 @@ export async function exportTimesheetsExcel(
   addSummarySheet(workbook, summaries, companyName, startDate, endDate);
   addDetailSheet(workbook, sessions, companyName, startDate, endDate, siteExits);
   addNotesSheet(workbook, shiftNotes, startDate, endDate);
-  await addPhotosSheet(workbook, sessions, startDate, endDate);
   addSiteExitsSheet(workbook, siteExits, startDate, endDate);
 
   await downloadWorkbook(
@@ -308,7 +306,6 @@ export async function exportAllReportsExcel(
   addSummarySheet(workbook, summaries, companyName, startDate, endDate);
   addDetailSheet(workbook, sessions, companyName, startDate, endDate, siteExits);
   addNotesSheet(workbook, shiftNotes, startDate, endDate);
-  await addPhotosSheet(workbook, sessions, startDate, endDate);
   addEmployeesSheet(workbook, employeeRecords, companyName, startDate, endDate);
 
   addPayrollHoursSheet(

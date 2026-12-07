@@ -116,10 +116,14 @@ export const ALERT_TYPES = [
   "shiftLate",
   "shiftNoShow",
   "shiftLeftEarly",
+  // 12/06 - same rules, but the Overview feed only: written with
+  // createAlertIfNew, never pushed.
+  "shiftEarlyClockIn",
+  "shiftLeftLate",
 ] as const;
 
 export type AlertType = (typeof ALERT_TYPES)[number];
-export type ShiftAlertType = "shiftLate" | "shiftNoShow" | "shiftLeftEarly";
+export type ShiftAlertType = "shiftLate" | "shiftNoShow" | "shiftLeftEarly" | "shiftEarlyClockIn" | "shiftLeftLate";
 
 export const ALERT_SEVERITY: Record<AlertType, "urgent" | "warning" | "info"> = {
   maxHours: "urgent",
@@ -164,6 +168,8 @@ export const ALERT_SEVERITY: Record<AlertType, "urgent" | "warning" | "info"> = 
   shiftLate: "warning",
   shiftNoShow: "warning",
   shiftLeftEarly: "warning",
+  shiftEarlyClockIn: "warning",
+  shiftLeftLate: "warning",
 };
 
 // The untrusted-input boundary for alert generation: validates every id
@@ -335,6 +341,8 @@ const ALERT_ID_PREFIX: Record<AlertType, string> = {
   shiftLate: "shiftlate",
   shiftNoShow: "shiftnoshow",
   shiftLeftEarly: "shiftleftearly",
+  shiftEarlyClockIn: "shiftearlyin",
+  shiftLeftLate: "shiftleftlate",
 };
 
 // Step 10: no date in the id, so a shift moved to another day can't repeat
@@ -344,7 +352,7 @@ export function shiftAlertId(alertType: ShiftAlertType, shiftId: string): string
 }
 
 function isShiftAlertType(t: AlertType): t is ShiftAlertType {
-  return t === "shiftLate" || t === "shiftNoShow" || t === "shiftLeftEarly";
+  return t === "shiftLate" || t === "shiftNoShow" || t === "shiftLeftEarly" || t === "shiftEarlyClockIn" || t === "shiftLeftLate";
 }
 
 function buildAlertId(alertType: AlertType, subjectId: string, dateKey: string): string {

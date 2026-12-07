@@ -128,10 +128,10 @@ test("Payroll Hours Excel (OT ON) + Tips: Tips column before Est. Pay, Est. Pay 
   addPayrollSheetWithOvertime(wb, SUMMARY, JOB_LIST, juanRows(), 1.5, 0, "Acme", "2026-11-09", "2026-11-15", true);
   const sheet = wb.getWorksheet("Payroll Hours");
   assert.equal(sheet.getCell(2, 10).value, "Tips");
-  assert.equal(sheet.getCell(2, 11).value, "Estimated Pay (Excluding Break)");
+  assert.equal(sheet.getCell(2, 11).value, "Estimated Pay");
   assert.equal(sheet.getCell(2, 12).value, "Company");
   const header = [...Array(15)].map((_, i) => sheet.getCell(7, i + 1).value);
-  assert.deepEqual(header.slice(9, 15), ["Tips", "Estimated Pay (Excluding Break)", "Company", "Default Rate", "OT Rate", "Default OT Rate"]);
+  assert.deepEqual(header.slice(9, 15), ["Tips", "Estimated Pay", "Company", "Default Rate", "OT Rate", "Default OT Rate"]);
   assert.ok(sheet.getColumn(13).hidden && sheet.getColumn(14).hidden && sheet.getColumn(15).hidden);
   assert.ok(!sheet.getColumn(12).hidden);
 
@@ -160,7 +160,7 @@ test("Payroll Hours Excel (OT ON) with Tips OFF is unchanged", () => {
   const wb = new ExcelJS.Workbook();
   addPayrollSheetWithOvertime(wb, SUMMARY, JOB_LIST, juanRows(new Map()), 1.5, 0, "Acme", "2026-11-09", "2026-11-15");
   const sheet = wb.getWorksheet("Payroll Hours");
-  assert.equal(sheet.getCell(2, 10).value, "Estimated Pay (Excluding Break)");
+  assert.equal(sheet.getCell(2, 10).value, "Estimated Pay");
   assert.equal(sheet.getCell(9, 10).value.formula, "D9*(O9-P9)/60+M9*P9/60");
 });
 
@@ -171,9 +171,9 @@ test("Payroll Hours Excel (OT OFF) + Tips: H Tips, I Est. Pay = D*G + H, summary
   const wb = new ExcelJS.Workbook();
   addPayrollSheet(wb, SUMMARY, JOB_LIST, dayRows, 0, "Acme", "2026-11-09", "2026-11-15", true);
   const sheet = wb.getWorksheet("Payroll Hours");
-  assert.deepEqual([8, 9, 10].map((c) => sheet.getCell(2, c).value), ["Tips", "Estimated Pay (Excluding Break)", "Company"]);
+  assert.deepEqual([8, 9, 10].map((c) => sheet.getCell(2, c).value), ["Tips", "Estimated Pay", "Company"]);
   const dailyHeader = 7;
-  assert.deepEqual([8, 9, 10, 11].map((c) => sheet.getCell(dailyHeader, c).value), ["Tips", "Estimated Pay (Excluding Break)", "Company", "Default Rate"]);
+  assert.deepEqual([8, 9, 10, 11].map((c) => sheet.getCell(dailyHeader, c).value), ["Tips", "Estimated Pay", "Company", "Default Rate"]);
   assert.ok(sheet.getColumn(11).hidden);
   const r = dailyHeader + 1;
   assert.equal(sheet.getCell(r, 8).value, 45);
@@ -186,7 +186,7 @@ test("Payroll Hours Excel (OT OFF) + Tips: H Tips, I Est. Pay = D*G + H, summary
   const wb2 = new ExcelJS.Workbook();
   addPayrollSheet(wb2, SUMMARY, JOB_LIST, dayRows, 0, "Acme", "2026-11-09", "2026-11-15");
   const s2 = wb2.getWorksheet("Payroll Hours");
-  assert.equal(s2.getCell(2, 8).value, "Estimated Pay (Excluding Break)");
+  assert.equal(s2.getCell(2, 8).value, "Estimated Pay");
   assert.equal(s2.getCell(r, 8).value.formula, `D${r}*K${r}/60`);
   assert.ok(s2.getColumn(10).hidden);
 });
@@ -201,7 +201,7 @@ test("Reports daily rows + CSV (OT OFF): Est. Pay includes tips, Tips column onl
   assert.equal(totals.get("juan").totalPay, 195);
 
   const csvOn = toPayrollCsv(SUMMARY, "2026-11-09", "2026-11-15", rows, totals, true).replaceAll("\"", "").split("\n");
-  assert.match(csvOn[1], /Hourly Rate,Tips,Estimated Pay \(Excluding Break\)$/);
+  assert.match(csvOn[1], /Hourly Rate,Tips,Estimated Pay$/);
   assert.match(csvOn[2], /15\.00,45\.00,195\.00$/);
   const dailyHeaderIdx = csvOn.indexOf("Daily Breakdown") + 1;
   assert.match(csvOn[dailyHeaderIdx], /,Tips,Estimated Pay$/);
@@ -213,7 +213,7 @@ test("Reports daily rows + CSV (OT OFF): Est. Pay includes tips, Tips column onl
 test("CSV (OT ON) + Tips: job rows keep their own tip, Day total $258", () => {
   const rows = juanRows();
   const csv = toPayrollCsvWithOvertime(SUMMARY, "2026-11-09", "2026-11-15", rows, computeOvertimeTotals(rows, 0), true).replaceAll("\"", "").split("\n");
-  assert.match(csv[1], /,Tips,Estimated Pay \(Excluding Break\)$/);
+  assert.match(csv[1], /,Tips,Estimated Pay$/);
   assert.match(csv[2], /,45\.00,258\.00$/);
   const d = csv.indexOf("Daily Breakdown") + 1;
   assert.match(csv[d], /,Tips,Estimated Pay$/);
@@ -239,9 +239,9 @@ test("Time History (OT OFF) + Tips: Est. Pay adds tips; the OT premium is worked
   const wb = new ExcelJS.Workbook();
   addEmployeeHistorySheet(wb, "Juan", 15, "laborer", JOB_LIST, [HISTORY_ROW], [{ weekLabel: "Nov 9", hours: 5 }], 40, "2026-11-09", "2026-11-15", true);
   const sheet = wb.getWorksheet("Time History");
-  assert.deepEqual([5, 6].map((c) => sheet.getCell(2, c).value), ["Tips", "Estimated Pay (Excluding Break)"]);
+  assert.deepEqual([5, 6].map((c) => sheet.getCell(2, c).value), ["Tips", "Estimated Pay"]);
   const dailyHeader = 6;
-  assert.deepEqual([10, 11, 12, 13].map((c) => sheet.getCell(dailyHeader, c).value), ["Tips", "Estimated Pay (Excluding Break)", "Notes", "Adjusted"]);
+  assert.deepEqual([10, 11, 12, 13].map((c) => sheet.getCell(dailyHeader, c).value), ["Tips", "Estimated Pay", "Notes", "Adjusted"]);
   const r = dailyHeader + 1;
   assert.equal(sheet.getCell(r, 10).value, 45);
   assert.equal(sheet.getCell(r, 11).value.formula, `D${r}*P${r}+J${r}`);
@@ -254,7 +254,7 @@ test("Time History (OT OFF) + Tips: Est. Pay adds tips; the OT premium is worked
   const wb2 = new ExcelJS.Workbook();
   addEmployeeHistorySheet(wb2, "Juan", 15, "laborer", JOB_LIST, [HISTORY_ROW], [{ weekLabel: "Nov 9", hours: 5 }], 40, "2026-11-09", "2026-11-15");
   const s2 = wb2.getWorksheet("Time History");
-  assert.equal(s2.getCell(2, 5).value, "Estimated Pay (Excluding Break)");
+  assert.equal(s2.getCell(2, 5).value, "Estimated Pay");
   assert.equal(s2.getCell(r, 10).value.formula, `D${r}*O${r}`);
   assert.equal(s2.getCell(r, 14).value, "Nov 9");
 });
@@ -264,7 +264,7 @@ test("Time History (OT ON) + Tips: L Tips, M Est. Pay = D*I + Q*J + L (hidden he
   const row = { ...HISTORY_ROW, jobId: "foreman", jobName: "Foreman", rate: 23, overtimeHours: 2, overtimeRate: 34.5 };
   addEmployeeHistorySheetWithOvertime(wb, "Juan", 15, 22.5, false, JOB_LIST, 1.5, [row], ["Nov 9"], "2026-11-09", "2026-11-15", true);
   const sheet = wb.getWorksheet("Time History");
-  assert.deepEqual([7, 8].map((c) => sheet.getCell(2, c).value), ["Tips", "Estimated Pay (Excluding Break)"]);
+  assert.deepEqual([7, 8].map((c) => sheet.getCell(2, c).value), ["Tips", "Estimated Pay"]);
   const dailyHeader = 6;
   const r = dailyHeader + 1;
   assert.equal(sheet.getCell(dailyHeader, 12).value, "Tips");

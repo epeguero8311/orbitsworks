@@ -625,9 +625,9 @@ test("status: grace edge, 15-min no clock-in edge, covered never late, late stay
   assert.equal(St.shiftStatus(span, { session: sess(545, null), via: "clockIn" }, now, 5, 15).kind, "working"); // exactly 5 = on time
   const late = St.shiftStatus(span, { session: sess(546, null), via: "clockIn" }, now, 5, 15);
   assert.deepEqual([late.kind, late.lateMin, late.working], ["late", 6, true]);
-  assert.equal(St.statusLabel(late), "Late 6 min · working now");
+  assert.equal(St.statusLabel(late), "Late by 6 min - working now");
   const lateDone = St.shiftStatus(span, { session: sess(560, 1020), via: "clockIn" }, at("2026-12-01", 1100), 5, 15);
-  assert.equal(St.statusLabel(lateDone), "Late 20 min · done");
+  assert.equal(St.statusLabel(lateDone), "Late by 20 min - done");
   assert.equal(St.shiftStatus(span, { session: sess(300, null), via: "covered" }, now, 5, 15).kind, "working");
   assert.equal(St.shiftStatus(span, { session: sess(530, 1020), via: "clockIn" }, at("2026-12-01", 1100), 5, 15).kind, "done");
   assert.equal(St.shiftStatus(span, null, at("2026-12-01", 554), 5, 15).kind, "scheduled");
@@ -644,11 +644,12 @@ test("12/02 Not completed: out more than Early clock-out after before the end; e
   assert.equal(st(540, 1005).kind, "done"); // exactly 15 before = Done
   const nc = st(540, 1004);
   assert.deepEqual([nc.kind, nc.earlyOutMin, nc.lateMin, nc.working], ["notCompleted", 16, null, false]);
-  assert.equal(St.statusLabel(nc), "Not completed · left 16 min early");
+  assert.equal(St.statusLabel(nc), "Not completed - Left early by 16 min");
   // 3:40 PM out of a 5 PM shift, 20 min late too -> Not completed (purple), late kept in the label.
   const both = st(560, 940);
   assert.deepEqual([both.kind, both.lateMin, both.earlyOutMin], ["notCompleted", 20, 80]);
-  assert.equal(St.statusLabel(both), "Not completed · left 1 h 20 min early · late 20 min");
+  assert.equal(St.statusLabel(both), "Not completed - Late by 20 min - Left early by 1 h 20 min");
+  assert.equal(St.statusMinutesText(both), "Late by 20 min - Left early by 1 h 20 min");
   // Late but stayed to the end -> still Late.
   assert.equal(st(560, 1020).kind, "late");
   // Setting 0 = any minute early.
@@ -781,4 +782,69 @@ test("Filters panel: one count per picked value; clears and lists like the other
   assert.deepEqual(names([]), ["Alpha", "Beta"]);
   assert.deepEqual(names(["X", "A"]), ["Alpha", "Beta", "Closed"]);
   assert.deepEqual(sites.map((s) => s.id), ["B", "X", "A"]); // not sorted in place
+});
+
+test("Early clock-in + Left late: thresholds (>=), priority, system clock-outs never left late", () => {
+  const span = { startMs: at("2026-12-01", 540), endMs: at("2026-12-01", 1020) }; // 9 - 5
+  const sess = (inMin, outMin, outSystem = false) => ({ id: "x", employeeId: "e1", siteId: "A", siteName: "", inMs: at("2026-12-01", inMin), outMs: outMin === null ? null : at("2026-12-01", outMin), workedMs: 0, day: "2026-12-01", outSource: null, outSystem });
+  const more = { earlyInMin: 5, leftLateMin: 15 };
+  const st = (inMin, outMin, nowMin, opts = {}) =>
+    St.shiftStatus(span, { session: sess(inMin, outMin, opts.system), via: opts.via ?? "clockIn" }, at("2026-12-01", nowMin), 5, 15, { earlyOutMin: 15 }, opts.more ?? more);
+  // Early: exactly 5 min before = early; 4 = not. Before the start it is already Early (orange).
+  const e = st(535, null, 536);
+  assert.deepEqual([e.kind, e.earlyInMin, e.working], ["earlyIn", 5, true]);
+  assert.equal(St.statusMinutesText(e), "Early by 5 min");
+  assert.equal(st(536, null, 600).kind, "working");
+  // Stays Early for the whole shift, and after it (done on time).
+  assert.equal(st(530, null, 900).kind, "earlyIn");
+  assert.equal(st(530, 1020, 1100).kind, "earlyIn");
+  // A covered shift is never early.
+  assert.equal(st(300, null, 600, { via: "covered" }).kind, "working");
+  // Left late: exactly 15 after = left late; 14 = Done.
+  const ll = st(540, 1035, 1100);
+  assert.deepEqual([ll.kind, ll.leftLateMin], ["leftLate", 15]);
+  assert.equal(St.statusLabel(ll), "Left late by 15 min");
+  assert.equal(st(540, 1034, 1100).kind, "done");
+  // Early + left late: Left late wins the color, both minutes on the card.
+  const both = st(530, 1040, 1100);
+  assert.equal(both.kind, "leftLate");
+  assert.equal(St.statusMinutesText(both), "Early by 10 min - Left late by 20 min");
+  // Late + left late: Left late wins; Not completed beats everything.
+  assert.equal(st(560, 1040, 1100).kind, "leftLate");
+  assert.equal(st(530, 900, 1100).kind, "notCompleted");
+  assert.equal(St.statusMinutesText(st(530, 900, 1100)), "Early by 10 min - Left early by 2 h");
+  // Auto clock-out / stale close: never left late.
+  const sys = st(540, 1200, 1300, { system: true });
+  assert.deepEqual([sys.kind, sys.leftLateMin], ["done", null]);
+  // Without the settings (old callers): never Early / Left late.
+  assert.equal(st(500, 1100, 1200, { more: {} }).kind, "done");
+  // No clock-in: no minutes.
+  assert.equal(St.statusMinutesText(St.shiftStatus(span, null, at("2026-12-01", 600), 5, 15)), "");
+});
+
+test("buildWorkSessions: the clock-out's source; auto clock-out / deactivation / stale close / server flag = system", async () => {
+  const { isSystemClockOut } = await import("../lib/systemClockOut.ts");
+  assert.equal(isSystemClockOut({ source: "autoClockOut" }), true);
+  assert.equal(isSystemClockOut({ source: "employeeDeactivated" }), true);
+  assert.equal(isSystemClockOut({ source: "adminManual", note: "Auto-closed stale session from 2026-12-01 before clocking in today" }), true);
+  assert.equal(isSystemClockOut({ source: "adminManual", note: "fixed" }), false);
+  assert.equal(isSystemClockOut({ source: "pin" }), false);
+  const d = "2026-12-01";
+  const T = (min) => ({ toMillis: () => at(d, min) });
+  const ev = (id, employeeId, type, min, extra = {}) => ({ id, employeeId, type, siteId: "A", siteName: "A", timestamp: T(min), ...extra });
+  const events = [
+    ev("i1", "e1", "in", 540), ev("o1", "e1", "out", 1100, { source: "autoClockOut" }),
+    ev("i2", "e2", "in", 540), ev("o2", "e2", "out", 1100, { source: "pin" }),
+    ev("i3", "e3", "in", 540), ev("o3", "e3", "out", 1100, { systemOut: true }),
+  ];
+  const out = St.buildWorkSessions(events, new Map(), { minutes: 0, minShiftHours: 0 }, TZ, at(d, 1300));
+  const by = new Map(out.map((s) => [s.employeeId, s]));
+  assert.deepEqual([by.get("e1").outSource, by.get("e1").outSystem], ["autoClockOut", true]);
+  assert.deepEqual([by.get("e2").outSource, by.get("e2").outSystem], ["pin", false]);
+  assert.equal(by.get("e3").outSystem, true);
+  // scheduleStatuses: the e1 shift ended by an auto clock-out 80 min late = Done, e2 = Left late.
+  const spans = ["e1", "e2"].map((e) => ({ id: e, employeeId: e, siteId: "A", startMs: at(d, 540), endMs: at(d, 1020), dayStartMs: at(d, 0) }));
+  const { byShift } = St.scheduleStatuses({ spans, sessions: out, nowMs: at(d, 1300), graceMin: 5, noClockInMin: 15, earlyOutMin: 15, earlyInMin: 5, leftLateMin: 15, siteVisible: () => true });
+  assert.equal(byShift.get("e1").kind, "done");
+  assert.deepEqual([byShift.get("e2").kind, byShift.get("e2").leftLateMin], ["leftLate", 80]);
 });

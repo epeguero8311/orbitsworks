@@ -80,6 +80,24 @@ export function AlertsCard({
           />
         </div>
 
+        <div id="shift-early-clockin-alert" className="py-1">
+          <Toggle
+            label="Early clock-in for a scheduled shift"
+            description="Scheduled shifts only: clocked in Early after (Scheduling) or more before the start. Overview and Approve Hours only - not sent to the app."
+            checked={alerts.shiftEarlyClockInAlert}
+            onChange={(v) => setAlerts((prev) => ({ ...prev, shiftEarlyClockInAlert: v }))}
+          />
+        </div>
+
+        <div id="shift-left-late-alert" className="py-1">
+          <Toggle
+            label="Left a scheduled shift late"
+            description="Scheduled shifts only: clocked out Left late after (Scheduling) or more past the end. Auto clock-outs never count. Overview and Approve Hours only - not sent to the app."
+            checked={alerts.shiftLeftLateAlert}
+            onChange={(v) => setAlerts((prev) => ({ ...prev, shiftLeftLateAlert: v }))}
+          />
+        </div>
+
         <div id="max-hours-warning" className="py-1">
           <Toggle
             label="Max hours warning"

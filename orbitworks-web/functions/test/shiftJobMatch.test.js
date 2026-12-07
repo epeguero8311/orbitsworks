@@ -420,7 +420,7 @@ test("getShiftData 'schedule': a site-limited admin gets other-site sessions mat
       ["out1", "out", at(16, H(16)), "siteB", null],
     ]
   );
-  for (const e of r.scheduleSessions) assert.deepEqual(Object.keys(e).sort(), ["employeeId", "id", "ms", "shiftId", "siteId", "type"]);
+  for (const e of r.scheduleSessions) assert.deepEqual(Object.keys(e).sort(), ["employeeId", "id", "ms", "shiftId", "siteId", "source", "systemOut", "type"]);
   const s = await call("getShiftData", c, { purpose: "shifts", ...range, want: { clockEvents: true } }, limited);
   assert.deepEqual(s.clockEvents, []);
   assert.equal(s.scheduleSessions, undefined);

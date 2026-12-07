@@ -519,6 +519,8 @@ export function useTimesheetApprovals(startDate: string, endDate: string = start
                 sessionEvents,
                 siteNameOf: (id) => siteNameById.get(id),
                 earlyClockOutAfterMin: settings.schedulingSettings.earlyClockOutAfterMin,
+                earlyClockInAfterMin: settings.schedulingSettings.earlyClockInAfterMin,
+                leftLateAfterMin: settings.schedulingSettings.leftLateAfterMin,
                 ...(otInfo
                   ? {
                       overtimeOn: {

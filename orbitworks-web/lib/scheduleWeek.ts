@@ -81,11 +81,23 @@ export function otherJobLabel(
 // 12/02 multi-select: inside one filter = OR, across filters = AND, an
 // empty list = no filter. Statuses use the legend's keys (+ "worked" for
 // the dashed worked-with-no-shift item).
-export type StatusFilterKey = "scheduled" | "working" | "late" | "noClockIn" | "notCompleted" | "done" | "worked" | "deleted";
+export type StatusFilterKey =
+  | "scheduled"
+  | "working"
+  | "earlyIn"
+  | "late"
+  | "leftLate"
+  | "noClockIn"
+  | "notCompleted"
+  | "done"
+  | "worked"
+  | "deleted";
 export const STATUS_FILTER_KEYS: StatusFilterKey[] = [
   "scheduled",
   "working",
+  "earlyIn",
   "late",
+  "leftLate",
   "noClockIn",
   "notCompleted",
   "done",

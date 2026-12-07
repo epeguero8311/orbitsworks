@@ -8,7 +8,6 @@ import type {
   SiteExit,
 } from "@/lib/types";
 import type { Cell, Workbook } from "exceljs";
-import { PHOTO_REMOVED_TEXT } from "@/lib/clockPhoto";
 import { exitMinutes, groupSiteExitsByClockIn, siteExitTag, siteExitTone, summarizeSiteExits } from "@/lib/siteExits";
 import {
   parseMaybeDate,
@@ -19,7 +18,6 @@ import {
   companyLabelFor,
   sortByCompanyThen,
   addTitleRow,
-  fetchImageAsBuffer,
   styleHeaderRow,
   styleDataRows,
 } from "@/lib/excelHelpers";
@@ -34,12 +32,6 @@ function formatGeofenceColumn(status: "inside" | "outside" | undefined, distance
   if (!status) return "";
   if (status === "inside") return "Inside";
   return distanceM != null ? `Outside (${formatGeofenceDistance(distanceM)})` : "Outside";
-}
-
-// Phase 9: a photo a retention sweep deleted says so; any other gap is
-// "No photo".
-function noPhotoText(removed: boolean | undefined): string {
-  return removed ? PHOTO_REMOVED_TEXT : "No photo";
 }
 
 // ---- Reusable sheet builders, each adds one (or more) sheets to a given workbook ----
@@ -255,84 +247,6 @@ export function addSummarySheet(
 
     r += 1; // spacer row between company blocks
   });
-}
-
-export async function addPhotosSheet(
-  workbook: Workbook,
-  sessions: SessionRecord[],
-  startDate: string,
-  endDate: string
-) {
-  const photosSheet = workbook.addWorksheet("Photos");
-  const rangeLabel = formatDateRangeLabel(startDate, endDate);
-  const THUMB_SIZE = 90;
-
-  photosSheet.columns = [
-    { key: "employeeName", width: 22 },
-    { key: "date", width: 14 },
-    { key: "clockInPhoto", width: 20 },
-    { key: "clockOutPhoto", width: 20 },
-  ];
-
-  addTitleRow(photosSheet, `Photos: ${rangeLabel}`, 4);
-
-  const headerRow = photosSheet.getRow(2);
-  ["Employee", "Date", "Clock In", "Clock Out"].forEach(
-    (h, i) => (headerRow.getCell(i + 1).value = h)
-  );
-  styleHeaderRow(headerRow);
-
-  for (let i = 0; i < sessions.length; i++) {
-    const s = sessions[i];
-    const rowNumber = i + 3;
-    const clockInDate = parseMaybeDate(s.clockIn);
-    const dateLabel = clockInDate ? formatDatePart(clockInDate) : "-";
-
-    const row = photosSheet.getRow(rowNumber);
-    row.getCell(1).value = s.employeeName;
-    row.getCell(2).value = dateLabel;
-    row.height = THUMB_SIZE * 0.78;
-    row.getCell(1).alignment = { vertical: "middle" };
-    row.getCell(2).alignment = { vertical: "middle" };
-
-    if (s.clockInPhotoUrl) {
-      const img = await fetchImageAsBuffer(s.clockInPhotoUrl);
-      if (img) {
-        const imageId = workbook.addImage({
-          buffer: img.buffer,
-          extension: img.extension,
-        });
-        photosSheet.addImage(imageId, {
-          tl: { col: 2, row: rowNumber - 1 },
-          ext: { width: THUMB_SIZE, height: THUMB_SIZE },
-        });
-      } else {
-        row.getCell(3).value = noPhotoText(s.clockInPhotoRemoved);
-      }
-    } else {
-      row.getCell(3).value = noPhotoText(s.clockInPhotoRemoved);
-    }
-
-    if (s.clockOutPhotoUrl) {
-      const img = await fetchImageAsBuffer(s.clockOutPhotoUrl);
-      if (img) {
-        const imageId = workbook.addImage({
-          buffer: img.buffer,
-          extension: img.extension,
-        });
-        photosSheet.addImage(imageId, {
-          tl: { col: 3, row: rowNumber - 1 },
-          ext: { width: THUMB_SIZE, height: THUMB_SIZE },
-        });
-      } else {
-        row.getCell(4).value = noPhotoText(s.clockOutPhotoRemoved);
-      }
-    } else {
-      row.getCell(4).value = noPhotoText(s.clockOutPhotoRemoved);
-    }
-  }
-
-  photosSheet.views = [{ state: "frozen", ySplit: 2 }];
 }
 
 // Phase 9 (H7 a): one row per job site stretch in the range - left the job

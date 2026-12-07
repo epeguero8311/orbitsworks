@@ -37,9 +37,16 @@ test("wrong site replaces early (never both); names both sites", () => {
   assert.deepEqual(types(W.scheduledShiftWarnings(clockIn(START, null, shift()), 5, siteNameOf)), []);
 });
 
-test("late uses Late after (grace); within grace either side = no flag", () => {
+test("late uses Late after (grace); early uses Early after (12/06, >= Early after)", () => {
   assert.deepEqual(types(W.scheduledShiftWarnings(clockIn(START + 5 * M, KK, shift()), 5)), []);
-  assert.deepEqual(types(W.scheduledShiftWarnings(clockIn(START - 5 * M, KK, shift()), 5)), []);
+  // Default Early after = 5: exactly 5 before = early, 4 = no flag.
+  assert.deepEqual(types(W.scheduledShiftWarnings(clockIn(START - 5 * M, KK, shift()), 5)), ["shiftEarlyClockIn"]);
+  assert.deepEqual(types(W.scheduledShiftWarnings(clockIn(START - 4 * M, KK, shift()), 5)), []);
+  // Early after 30, Late after 5: 20 min early = none; 30 = early.
+  assert.deepEqual(types(W.scheduledShiftWarnings(clockIn(START - 20 * M, KK, shift()), 5, siteNameOf, 30)), []);
+  assert.deepEqual(types(W.scheduledShiftWarnings(clockIn(START - 30 * M, KK, shift()), 5, siteNameOf, 30)), ["shiftEarlyClockIn"]);
+  // Late after 60 no longer hides an early punch.
+  assert.deepEqual(types(W.scheduledShiftWarnings(clockIn(START - 10 * M, KK, shift()), 60, siteNameOf, 5)), ["shiftEarlyClockIn"]);
   assert.deepEqual(types(W.scheduledShiftWarnings(clockIn(START + 6 * M, KK, shift()), 5)), ["shiftLateClockIn"]);
   assert.deepEqual(types(W.scheduledShiftWarnings(clockIn(START + 20 * M, "other", shift()), 5, siteNameOf)), ["shiftWrongSite", "shiftLateClockIn"]);
 });
@@ -103,4 +110,18 @@ test("break with no clock-in: red warning, plus a Corruption Error when its punc
   assert.deepEqual(flagged.map((w) => w.type), ["breakNoClockIn", "captureIssue"]);
   assert.equal(flagged[1].punches[0].id, "b2");
   assert.equal(WARNING_SEVERITY.captureIssue, "red");
+});
+
+test("12/06 Left late: the clock-out's shiftCheck, Left late after or more past the end; never a system clock-out", () => {
+  const out = (ms, check, extra = {}) => ({ id: "out1", type: "out", employeeId: "e", timestamp: ts(ms), shiftCheck: check, ...extra });
+  const w = W.shiftLeftLateWarning(out(END + 20 * M, shift()), 15);
+  assert.deepEqual([w.type, w.outMs, w.endMs, w.severity], ["shiftLeftLate", END + 20 * M, END, "yellow"]);
+  assert.equal(W.shiftLeftLateWarning(out(END + 15 * M, shift()), 15).type, "shiftLeftLate"); // exactly 15 = left late
+  assert.equal(W.shiftLeftLateWarning(out(END + 14 * M, shift()), 15), null);
+  assert.equal(W.shiftLeftLateWarning(out(END - 30 * M, shift()), 15), null);
+  assert.equal(W.shiftLeftLateWarning(out(END + 60 * M, null), 15), null);
+  assert.equal(W.shiftLeftLateWarning(out(END + 60 * M, shift(), { source: "autoClockOut" }), 15), null);
+  assert.equal(W.shiftLeftLateWarning(out(END + 60 * M, shift(), { source: "employeeDeactivated" }), 15), null);
+  assert.equal(W.shiftLeftLateWarning(out(END + 60 * M, shift(), { source: "adminManual", note: "Auto-closed stale session from 2026-12-01 before clocking in today" }), 15), null);
+  assert.equal(W.shiftLeftLateWarning(out(END + 60 * M, shift(), { source: "adminManual", note: "forgot" }), 15).type, "shiftLeftLate");
 });

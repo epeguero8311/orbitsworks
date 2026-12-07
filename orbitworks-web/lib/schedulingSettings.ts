@@ -9,6 +9,8 @@
 export type SchedulingSettings = {
   noClockInAfterMin: number; // a shift with no clock-in turns red
   earlyClockOutAfterMin: number; // clocked out more than this before the end = Not completed (12/02)
+  earlyClockInAfterMin: number; // clocked in this many min or more before the start = Early clock-in
+  leftLateAfterMin: number; // real last clock-out this many min or more after the end = Left late
   dayViewOpensAtMin: number; // minutes from midnight
   minRestHours: number; // between shifts on DIFFERENT days; 0 = off
   maxDayHours: number; // scheduled hours in one day
@@ -18,6 +20,8 @@ export type SchedulingSettings = {
 export const DEFAULT_SCHEDULING_SETTINGS: SchedulingSettings = {
   noClockInAfterMin: 15,
   earlyClockOutAfterMin: 15,
+  earlyClockInAfterMin: 5,
+  leftLateAfterMin: 15,
   dayViewOpensAtMin: 8 * 60,
   minRestHours: 8,
   maxDayHours: 12,
@@ -31,6 +35,8 @@ export const SCHEDULING_SETTING_KEYS = Object.keys(DEFAULT_SCHEDULING_SETTINGS) 
 export const SCHEDULING_RANGES: Record<SchedulingSettingKey, { min: number; max: number; step: number }> = {
   noClockInAfterMin: { min: 1, max: 240, step: 1 },
   earlyClockOutAfterMin: { min: 0, max: 240, step: 1 },
+  earlyClockInAfterMin: { min: 1, max: 240, step: 1 },
+  leftLateAfterMin: { min: 1, max: 240, step: 1 },
   dayViewOpensAtMin: { min: 0, max: 1410, step: 30 },
   minRestHours: { min: 0, max: 24, step: 1 },
   maxDayHours: { min: 1, max: 24, step: 1 },
@@ -64,7 +70,7 @@ export type SchedulingValues = SchedulingSettings & {
 };
 
 export const LATE_OVER_NO_CLOCK_IN_NOTE =
-  "Late after is longer than No clock-in after, so a late shift shows red before it can show orange.";
+  "Late after is longer than No clock-in after, so a late shift shows red before it can show yellow.";
 export const SHARED_FIELDS_NOTE = "Late after and Overtime after are also used by Reports, alerts and overtime.";
 
 export function lateOverNoClockIn(v: Pick<SchedulingValues, "lateAfterMin" | "noClockInAfterMin">): boolean {

@@ -195,10 +195,13 @@ service cloud.firestore {
         'schedulingSettings' in d &&
         d.schedulingSettings is map &&
         d.schedulingSettings.keys().hasOnly([
-          'noClockInAfterMin', 'earlyClockOutAfterMin', 'dayViewOpensAtMin', 'minRestHours', 'maxDayHours'
+          'noClockInAfterMin', 'earlyClockOutAfterMin', 'earlyClockInAfterMin', 'leftLateAfterMin',
+          'dayViewOpensAtMin', 'minRestHours', 'maxDayHours'
         ]) &&
         isIntBetween(d.schedulingSettings.get('noClockInAfterMin', 15), 1, 240) &&
         isIntBetween(d.schedulingSettings.get('earlyClockOutAfterMin', 15), 0, 240) &&
+        isIntBetween(d.schedulingSettings.get('earlyClockInAfterMin', 5), 1, 240) &&
+        isIntBetween(d.schedulingSettings.get('leftLateAfterMin', 15), 1, 240) &&
         isIntBetween(d.schedulingSettings.get('dayViewOpensAtMin', 480), 0, 1410) &&
         d.schedulingSettings.get('dayViewOpensAtMin', 480) % 30 == 0 &&
         isIntBetween(d.schedulingSettings.get('minRestHours', 8), 0, 24) &&
@@ -218,7 +221,9 @@ service cloud.firestore {
         d.alerts.get('shiftLateAlert', false) is bool &&
         d.alerts.get('shiftNoShowAlert', false) is bool &&
         d.alerts.get('shiftLeftEarlyAlert', false) is bool &&
-        isIntBetween(d.alerts.get('shiftLeftEarlyMinutes', 15), 0, 240)
+        isIntBetween(d.alerts.get('shiftLeftEarlyMinutes', 15), 0, 240) &&
+        d.alerts.get('shiftEarlyClockInAlert', false) is bool &&
+        d.alerts.get('shiftLeftLateAlert', false) is bool
       );
     }
 

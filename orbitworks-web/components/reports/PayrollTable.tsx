@@ -66,7 +66,7 @@ export default function PayrollTable({
         </div>
         <div className="rounded-lg border border-gray-200 bg-white p-4">
           <p className="text-xs font-medium text-gray-600">
-            Estimated payroll - excluding break
+            Estimated payroll
           </p>
           <p className="mt-1 text-2xl font-semibold text-gray-950">
             ${totalEstimatedPay.toFixed(2)}
@@ -109,7 +109,7 @@ export default function PayrollTable({
                 <th className="px-4 py-2 font-medium">Sessions</th>
                 <th className="px-4 py-2 font-medium">Missing clock-out</th>
                 {tipsEnabled && <th className="px-4 py-2 font-medium">Tips</th>}
-                <th className="px-4 py-2 font-medium">Est. pay (excl. break)</th>
+                <th className="px-4 py-2 font-medium">Estimated Pay</th>
               </tr>
             </thead>
             <tbody>
