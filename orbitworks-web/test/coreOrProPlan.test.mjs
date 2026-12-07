@@ -9,7 +9,7 @@ for (const t of ["TIER1", "TIER2", "TIER3", "TIER4", "TIER5"]) {
   for (const p of ["", "CORE2_", "PRO_", "CORE2_DEC26_", "PRO_DEC26_"]) process.env[`NEXT_PUBLIC_STRIPE_PRICE_${p}${t}`] ??= `price_test_${p}${t}`;
 }
 process.env.NEXT_PUBLIC_STRIPE_PRICE_PRO_TIER ??= "price_test_PRO";
-const { isCoreOrProPlan, isProPlan, getTiersByProduct, getTierByKey, getTierByPriceId, PRO_PLAN_ENABLED } =
+const { isCoreOrProPlan, isProPlan, getTiersByProduct, getTierByKey, getTierByPriceId, PRO_PLAN_ENABLED, isCustomPlanCompany } =
   await import("../lib/stripe/tiers.ts");
 
 test("Core and Pro tiers can send invites", () => {
@@ -69,4 +69,35 @@ test("dec26 keys keep the prefixes Functions/rules/app rely on", () => {
     assert.ok(`pro_dec26_tier${i}`.startsWith("pro_"));
     assert.ok(`core2_dec26_tier${i}`.startsWith("core2_"));
   }
+});
+
+// Custom plans (paid planTier, no Stripe subscription - e.g. Crescent Krewe on
+// pro_tier5 with hand-set 325/325 caps): Billing hides plan buttons + cancel
+// and create-subscription refuses, so the webhook can never overwrite caps.
+test("custom plan = paid planTier with no Stripe subscription", () => {
+  assert.equal(isCustomPlanCompany({ planTier: "pro_tier5", stripeSubscriptionId: null }), true);
+  assert.equal(isCustomPlanCompany({ planTier: "pro_tier5" }), true);
+  assert.equal(isCustomPlanCompany({ planTier: "custom" }), true);
+  assert.equal(isCustomPlanCompany({ planTier: "core2_dec26_tier2", stripeSubscriptionId: "" }), true);
+  // Stripe-billed companies (legacy tier2, ShipMate pro_tier2, new tiers) are not custom.
+  assert.equal(isCustomPlanCompany({ planTier: "tier2", stripeSubscriptionId: "sub_123" }), false);
+  assert.equal(isCustomPlanCompany({ planTier: "pro_tier2", stripeSubscriptionId: "sub_456" }), false);
+  assert.equal(isCustomPlanCompany({ planTier: "pro_dec26_tier1", stripeSubscriptionId: "sub_789" }), false);
+  // Free (with or without a leftover subscription id) and missing data are not custom.
+  assert.equal(isCustomPlanCompany({ planTier: "free" }), false);
+  assert.equal(isCustomPlanCompany({ planTier: "free", stripeSubscriptionId: "sub_old" }), false);
+  for (const c of [null, undefined, {}, { planTier: "" }]) assert.equal(isCustomPlanCompany(c), false);
+});
+
+test("Billing UI and create-subscription gate on the custom-plan check", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const read = (f) => readFile(new URL("../" + f, import.meta.url), "utf8");
+  const plans = await read("components/dashboard/billing/PlansList.tsx");
+  assert.match(plans, /\{!isCustomPlan && \(\s*<button/, "Choose plan buttons hidden for custom plans");
+  const card = await read("components/dashboard/billing/CurrentPlanCard.tsx");
+  assert.match(card, /!isFreePlan && !isPastDue && !isCustomPlan/, "cancel link hidden for custom plans");
+  assert.match(card, /Custom plan - contact/);
+  assert.match(card, /mailto:info@orbitsworks\.com/);
+  const route = await read("app/api/stripe/create-subscription/route.ts");
+  assert.match(route, /if \(isCustomPlanCompany\(company\)\)/, "server refuses custom plans");
 });

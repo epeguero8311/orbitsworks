@@ -387,3 +387,16 @@ export function isCoreOrProPlan(planTier: string | undefined | null): boolean {
   const product = getTierByKey(planTier)?.product;
   return product === "pro" || product === "core";
 }
+
+// A paid plan with no Stripe subscription behind it: caps were set by hand
+// (e.g. Crescent Krewe - pro_tier5 key, 325/325 caps, pays by check) or the
+// planTier is "custom". Billing must not offer self-serve plan changes or
+// cancel to these: picking a tier would start a Stripe subscription and the
+// webhook would overwrite the custom caps. Every Stripe-billed paid company
+// has stripeSubscriptionId (the webhook writes it together with planTier).
+export function isCustomPlanCompany(
+  company: { planTier?: string | null; stripeSubscriptionId?: string | null } | null | undefined
+): boolean {
+  if (!company?.planTier || company.planTier === "free") return false;
+  return !company.stripeSubscriptionId;
+}

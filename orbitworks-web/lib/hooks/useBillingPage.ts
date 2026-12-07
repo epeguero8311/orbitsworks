@@ -14,7 +14,7 @@ import { httpsCallable } from "firebase/functions";
 import { db, auth, functions } from "@/lib/firebase";
 import { authedFetch } from "@/lib/authedFetch";
 import { useAuth } from "@/lib/AuthContext";
-import { PRICE_TIERS, getTierByKey } from "@/lib/stripe/tiers";
+import { PRICE_TIERS, getTierByKey, isCustomPlanCompany } from "@/lib/stripe/tiers";
 import { usePaymentMethod } from "@/lib/hooks/usePaymentMethod";
 import { ToastVariant } from "@/components/Toast";
 import { BulkPartialError, realFailures } from "@/lib/bulkResult";
@@ -28,6 +28,7 @@ export type CompanyBilling = {
   totalEmployeeCap: number | null;
   totalEmployeeCount: number;
   subscriptionStatus: string;
+  stripeSubscriptionId?: string | null;
   pendingPromotionCodeLabel?: string | null;
 };
 
@@ -537,6 +538,7 @@ export function useBillingPage() {
 
   const isFreePlan = company?.planTier === "free";
   const isPastDue = company?.subscriptionStatus === "past_due";
+  const isCustomPlan = isCustomPlanCompany(company);
   const confirmTier =
     confirmAction?.type === "tier"
       ? PRICE_TIERS.find((t) => t.key === confirmAction.tierKey)
@@ -564,6 +566,7 @@ export function useBillingPage() {
     paymentMethodError,
     isFreePlan,
     isPastDue,
+    isCustomPlan,
     freeCap: FREE_CAP,
     handleTierClick,
     handleCancelClick,

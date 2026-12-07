@@ -8,6 +8,7 @@ import {
   type PlanProduct,
   type PriceTier,
 } from "@/lib/stripe/tiers";
+import { CustomPlanNote } from "@/components/dashboard/billing/CurrentPlanCard";
 
 const PLAN_DESCRIPTIONS: Record<PlanProduct, string> = {
   core: "Clock-in/out, timesheets, and approvals.",
@@ -48,12 +49,14 @@ function PlanGroup({
   description,
   tiers,
   currentPlanTier,
+  isCustomPlan,
   busy,
   onTierClick,
 }: {
   description: string;
   tiers: PriceTier[];
   currentPlanTier: string;
+  isCustomPlan: boolean;
   busy: string | null;
   onTierClick: (tierKey: string) => void;
 }) {
@@ -82,22 +85,25 @@ function PlanGroup({
                   </span>
                 </p>
               </div>
-              <button
-                type="button"
-                disabled={isCurrent || busy === tier.key}
-                onClick={() => onTierClick(tier.key)}
-                className={`rounded-lg border px-4 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
-                  isCurrent
-                    ? "border-gray-200 text-gray-600"
-                    : "border-accent text-accent hover:bg-accent/10"
-                }`}
-              >
-                {isCurrent
-                  ? "Current plan"
-                  : busy === tier.key
-                  ? "Loading..."
-                  : "Choose plan"}
-              </button>
+              {/* Custom plans: no plan buttons at all (see the note above the list). */}
+              {!isCustomPlan && (
+                <button
+                  type="button"
+                  disabled={isCurrent || busy === tier.key}
+                  onClick={() => onTierClick(tier.key)}
+                  className={`rounded-lg border px-4 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
+                    isCurrent
+                      ? "border-gray-200 text-gray-600"
+                      : "border-accent text-accent hover:bg-accent/10"
+                  }`}
+                >
+                  {isCurrent
+                    ? "Current plan"
+                    : busy === tier.key
+                    ? "Loading..."
+                    : "Choose plan"}
+                </button>
+              )}
             </div>
           );
         })}
@@ -123,10 +129,12 @@ function PlanGroup({
 
 export function PlansList({
   currentPlanTier,
+  isCustomPlan = false,
   busy,
   onTierClick,
 }: {
   currentPlanTier: string;
+  isCustomPlan?: boolean;
   busy: string | null;
   onTierClick: (tierKey: string) => void;
 }) {
@@ -152,11 +160,16 @@ export function PlansList({
         )}
       </div>
 
+      {isCustomPlan && (
+        <CustomPlanNote className="mt-4 rounded-lg bg-accent/10 px-3.5 py-2 text-xs font-medium text-gray-950" />
+      )}
+
       <div className="mt-5">
         <PlanGroup
           description={PLAN_DESCRIPTIONS[selected]}
           tiers={tiers}
           currentPlanTier={currentPlanTier}
+          isCustomPlan={isCustomPlan}
           busy={busy}
           onTierClick={onTierClick}
         />

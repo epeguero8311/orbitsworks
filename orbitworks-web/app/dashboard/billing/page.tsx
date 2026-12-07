@@ -35,6 +35,7 @@ export default function BillingPage() {
             company={b.company}
             isFreePlan={b.isFreePlan}
             isPastDue={b.isPastDue}
+            isCustomPlan={b.isCustomPlan}
             planLabel={formatTierLabel(b.company.planTier)}
             busy={b.busy}
             onUpdatePaymentClick={b.handleUpdatePaymentClick}
@@ -49,13 +50,17 @@ export default function BillingPage() {
             onUpdateClick={b.handleUpdatePaymentClick}
           />
 
-          <PromoCodeCard
-            pendingLabel={b.company.pendingPromotionCodeLabel}
-            onApply={b.handleApplyPromo}
-          />
+          {/* Custom plans can't pick a plan, so a promo code has nothing to apply to. */}
+          {!b.isCustomPlan && (
+            <PromoCodeCard
+              pendingLabel={b.company.pendingPromotionCodeLabel}
+              onApply={b.handleApplyPromo}
+            />
+          )}
 
           <PlansList
             currentPlanTier={b.company.planTier}
+            isCustomPlan={b.isCustomPlan}
             busy={b.busy}
             onTierClick={b.handleTierClick}
           />

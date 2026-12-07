@@ -2,10 +2,27 @@
 
 import type { CompanyBilling } from "@/lib/hooks/useBillingPage";
 
+// Shown instead of plan changes/cancel for a paid plan with no Stripe
+// subscription (isCustomPlanCompany in lib/stripe/tiers.ts).
+export function CustomPlanNote({ className }: { className?: string }) {
+  return (
+    <p className={className}>
+      Custom plan - contact{" "}
+      <a
+        href="mailto:info@orbitsworks.com"
+        className="font-medium text-accent hover:underline"
+      >
+        info@orbitsworks.com
+      </a>
+    </p>
+  );
+}
+
 export function CurrentPlanCard({
   company,
   isFreePlan,
   isPastDue,
+  isCustomPlan,
   planLabel,
   busy,
   onUpdatePaymentClick,
@@ -14,6 +31,7 @@ export function CurrentPlanCard({
   company: CompanyBilling;
   isFreePlan: boolean;
   isPastDue: boolean;
+  isCustomPlan: boolean;
   planLabel: string;
   busy: string | null;
   onUpdatePaymentClick: () => void;
@@ -43,7 +61,11 @@ export function CurrentPlanCard({
 
       <div className="rounded-xl border border-gray-200 bg-white p-6">
         <h2 className="text-base font-semibold text-gray-950">Current plan</h2>
-        <p className="mt-2 text-sm text-gray-950">{planLabel}</p>
+        {isCustomPlan ? (
+          <CustomPlanNote className="mt-2 text-sm text-gray-950" />
+        ) : (
+          <p className="mt-2 text-sm text-gray-950">{planLabel}</p>
+        )}
         <p className="mt-1 text-xs text-gray-600">
           {company.activeEmployeeCount} of{" "}
           {company.employeeCap === null ? "unlimited" : company.employeeCap} active employees used
@@ -58,7 +80,7 @@ export function CurrentPlanCard({
             You're on the free plan. Upgrade below once you need more than 8 employees.
           </p>
         )}
-        {!isFreePlan && !isPastDue && (
+        {!isFreePlan && !isPastDue && !isCustomPlan && (
           <button
             type="button"
             onClick={onCancelClick}

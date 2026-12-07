@@ -4,7 +4,7 @@ import { FieldValue } from "firebase-admin/firestore";
 import { canUseBilling } from "@/lib/stripe/billingAccess";
 import { adminAuth, adminDb } from "@/lib/firebase/admin";
 import { stripe } from "@/lib/stripe/server";
-import { getTierByKey } from "@/lib/stripe/tiers";
+import { getTierByKey, isCustomPlanCompany } from "@/lib/stripe/tiers";
 import { toClientMessage } from "@/lib/stripe/errors";
 
 type InvoiceWithPaymentIntent = Stripe.Invoice & {
@@ -49,11 +49,22 @@ export async function POST(request: NextRequest) {
     }
     const company = companySnap.data() as {
       name?: string;
+      planTier?: string | null;
       stripeCustomerId?: string | null;
       stripeSubscriptionId?: string | null;
       pendingPromotionCode?: string | null;
       totalEmployeeCount?: number;
     };
+
+    // Custom plan (paid, no Stripe subscription, hand-set caps): Billing
+    // hides the plan buttons; this is the server-side backstop, since a new
+    // subscription would make the webhook overwrite the custom caps.
+    if (isCustomPlanCompany(company)) {
+      return NextResponse.json(
+        { error: "Your company is on a custom plan. Contact info@orbitsworks.com to change it." },
+        { status: 400 }
+      );
+    }
 
     // Server-side backstop matching useBillingPage.ts's proceedWithTierChange
     // guard - deactivating employees can't fix a total-record overage (only
