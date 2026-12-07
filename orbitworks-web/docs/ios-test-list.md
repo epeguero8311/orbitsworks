@@ -839,6 +839,7 @@ Sources:
 | Date | Build | ID | Result | Note |
 |---|---|---|---|---|
 | 2026-11-20 | 29 | RC1 (unlisted: role change mid-session) | **FAIL** | Drops (employee app, clocked in 23:43 UTC) made supervisor on the website at 00:23:15 UTC. The next app launches showed the supervisor app with an empty list, 0 active and the email instead of the name. Logging out and back in fixed it. See Open fails. |
+| 2026-12-06 | 37 (dev TestFlight) | Session 3d: PC-1..PC-11 + Excel | **PASS** | Session 3d: PC-1..PC-11 + Excel all pass (build 37, Dec 6). Early/late shift statuses + Excel cleanup (no Photos sheet, "Estimated Pay") also checked on dev, all pass. |
 
 ## Open fails
 
