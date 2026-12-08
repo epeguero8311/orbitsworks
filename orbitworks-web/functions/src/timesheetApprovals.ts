@@ -1,6 +1,6 @@
 import { HttpsError } from "firebase-functions/v2/https";
 import { onCall } from "./lib/callable";
-import { APPROVED_SESSION_MESSAGE, isApproved, isDeclined, isLocked, lockedMessage } from "./approvalLock";
+import { APPROVED_SESSION_MESSAGE, blocksDelete, deleteBlockedMessage, isApproved, isDeclined } from "./approvalLock";
 import { setApprovalStatusSchema } from "./approvalStatusValidators";
 import * as admin from "firebase-admin";
 import { db, localDateKey } from "./shared";
@@ -515,8 +515,8 @@ export const deleteTimesheetSession = onCall(async (request) => {
   // Approved = locked (Nov 29): set it to Pending before deleting it.
   // Declined (12/08): same - never deleted.
   const approvalData = (await approvalRef.get()).data();
-  if (isLocked(approvalData)) {
-    throw new HttpsError("failed-precondition", lockedMessage(approvalData));
+  if (blocksDelete(approvalData)) {
+    throw new HttpsError("failed-precondition", deleteBlockedMessage(approvalData));
   }
 
   // Verify every event actually belongs to this company before deleting

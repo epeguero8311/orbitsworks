@@ -9,19 +9,21 @@ export function isApproved(data: { status?: unknown } | undefined | null): boole
   return data?.status === "approved";
 }
 
-// Declined (12/08): a declined session is locked exactly like an approved
-// one until it is set back to Pending or Approved.
-export const DECLINED_SESSION_MESSAGE =
-  "This session is declined. Set it to Pending on Timesheet Approvals before changing it.";
+// Declined (12/08, revised): a declined session edits like Pending (times,
+// job, site, employee, tips, job rematch) - only DELETE is refused, like
+// Approved. Its edits still count nowhere while it stays declined.
+export const DECLINED_DELETE_MESSAGE =
+  "This shift is declined and can't be deleted. Set it to Pending on Timesheet Approvals first.";
 
 export function isDeclined(data: { status?: unknown } | undefined | null): boolean {
   return data?.status === "declined";
 }
 
-export function isLocked(data: { status?: unknown } | undefined | null): boolean {
+// deleteTimesheetSession only: approved and declined shifts are never deleted.
+export function blocksDelete(data: { status?: unknown } | undefined | null): boolean {
   return isApproved(data) || isDeclined(data);
 }
 
-export function lockedMessage(data: { status?: unknown } | undefined | null): string {
-  return isDeclined(data) ? DECLINED_SESSION_MESSAGE : APPROVED_SESSION_MESSAGE;
+export function deleteBlockedMessage(data: { status?: unknown } | undefined | null): string {
+  return isDeclined(data) ? DECLINED_DELETE_MESSAGE : APPROVED_SESSION_MESSAGE;
 }

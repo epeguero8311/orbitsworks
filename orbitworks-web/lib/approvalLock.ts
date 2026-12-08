@@ -9,5 +9,5 @@ export function formatTrailWhen(d: Date | null): string {
   if (!d) return "";
   return d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
-// Declined (12/08): locked like Approved until set back.
-export const DECLINED_LOCKED_TITLE = "Declined - set to Pending to change this";
+// Declined (12/08, revised): editable like Pending, but never deleted.
+export const DECLINED_LOCKED_TITLE = "Declined - set to Pending to delete it";

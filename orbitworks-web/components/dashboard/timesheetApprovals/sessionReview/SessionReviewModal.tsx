@@ -226,8 +226,8 @@ function SessionReviewBody({
       {status === "declined" && (
         <p className="mt-3 rounded-md bg-red-50 px-3 py-2 text-xs text-red-700">
           Declined{row.declinedByName ? ` by ${row.declinedByName}` : ""}
-          {row.declineReason ? `: ${row.declineReason}` : ""}. Left out of every total; set it back to Pending or
-          Approved to change it.
+          {row.declineReason ? `: ${row.declineReason}` : ""}. Left out of every total (edits too) until it is set
+          back to Pending or Approved.
         </p>
       )}
 
@@ -332,7 +332,7 @@ function SessionReviewBody({
                 tipCents={row.tipCents}
                 lastEditedByName={row.tipUpdatedByName}
                 onSave={onSaveTip}
-                locked={status !== "pending" || !canTip}
+                locked={status === "approved" || !canTip}
                 lockedTitle={!canTip ? "Needs the Edit pay rates & wages permission" : undefined}
               />
             </div>

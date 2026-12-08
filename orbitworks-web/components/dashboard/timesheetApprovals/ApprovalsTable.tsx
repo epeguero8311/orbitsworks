@@ -441,8 +441,9 @@ export function ApprovalsTable({
               value={effectiveJobId(row)}
               onChange={(e) => handleJobChange(row, e.target.value)}
               // Approved = locked (Nov 29): set to Pending to change the job.
-              disabled={!canApprove || (optimisticStatus.get(row.key) ?? row.status) !== "pending"}
-              title={!canApprove ? "Needs the Approve hours permission" : (optimisticStatus.get(row.key) ?? row.status) === "approved" ? APPROVED_LOCKED_TITLE : (optimisticStatus.get(row.key) ?? row.status) === "declined" ? DECLINED_LOCKED_TITLE : undefined}
+              // Declined (12/08, revised): editable like Pending.
+              disabled={!canApprove || (optimisticStatus.get(row.key) ?? row.status) === "approved"}
+              title={!canApprove ? "Needs the Approve hours permission" : (optimisticStatus.get(row.key) ?? row.status) === "approved" ? APPROVED_LOCKED_TITLE : undefined}
               className="w-full max-w-[160px] rounded-md border border-gray-200 px-2 py-1.5 text-xs text-gray-950 outline-none focus:border-accent focus:ring-1 focus:ring-accent disabled:cursor-not-allowed disabled:bg-gray-50 disabled:text-gray-500"
             >
               <option value="">{defaultJobLabel(row)}</option>
@@ -511,13 +512,13 @@ export function ApprovalsTable({
               <div className="flex shrink-0 items-center gap-1">
                 <button
                   type="button"
-                  onClick={() => displayStatus === "pending" && !row.missingClockIn && setEditingRow(row)}
+                  onClick={() => displayStatus !== "approved" && !row.missingClockIn && setEditingRow(row)}
                   // Read-only without Approve hours: the modal still opens to view.
-                  // Declined (12/08): locked like Approved.
-                  disabled={(canApprove && displayStatus !== "pending") || row.missingClockIn}
+                  // Declined (12/08, revised): editable like Pending.
+                  disabled={(canApprove && displayStatus === "approved") || row.missingClockIn}
                   className="rounded-md p-1 text-gray-600 hover:bg-gray-100 disabled:cursor-not-allowed disabled:text-gray-300 disabled:hover:bg-transparent"
-                  aria-label={displayStatus !== "pending" ? "Set to Pending to edit" : "Edit timestamp"}
-                  title={displayStatus !== "pending" ? "Set to Pending to edit" : undefined}
+                  aria-label={displayStatus === "approved" ? "Set to Pending to edit" : "Edit timestamp"}
+                  title={displayStatus === "approved" ? "Set to Pending to edit" : undefined}
                 >
                   <Pencil className="h-4 w-4" />
                 </button>

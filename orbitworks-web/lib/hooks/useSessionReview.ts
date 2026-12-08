@@ -33,8 +33,8 @@ function reassignErrorText(err: unknown): string {
 // read-only here and refused by the server too.
 export function useSessionReview(row: ApprovalRow, status: ApprovalStatus) {
   const detail = useClockEventDetail({ event: row.clockInEvent, allEvents: row.employeeEvents });
-  // Declined (12/08): read-only like Approved.
-  const isApproved = status !== "pending";
+  // Declined (12/08, revised): editable like Pending.
+  const isApproved = status === "approved";
   // Punch capture fix: a break with no clock-in is view-only here.
   const canEdit = detail.canEdit && !isApproved && !row.missingClockIn;
 
