@@ -16,8 +16,8 @@ running. Nothing merges or deploys to prod without Emilio's OK.
 and tested on localhost - results in "Phase B test results" at the end. Dev
 Firestore rules deployed (Phase B denylist + `unpaid`). Nothing else deployed:
 the two new Cloud Functions were run through the test-clock script, not
-deployed. **Open:** Stripe TEST still cancels at retry exhaustion instead of
-marking unpaid (see results, B3).
+deployed. Stripe TEST "mark unpaid" fixed by Emilio 12/08 and the unpaid
+checks rerun - all OK (see "Rerun 12/08" in the results).
 
 ## Goal
 
@@ -280,12 +280,12 @@ Fixture: company `PhaseA Cancel Test` (y3oBtaYix3c2Vy4ecrLT,
 | B1 | Monthly: start via "Add card to start" (4242) -> charged, Custom Pro 325/325; +1 month charged again same day; "Next charge" shown | OK |
 | B2 | $1,250 -> $1,500 in console: no proration invoice, next charge $1,500, next cycle charged $1,500, old Price archived | OK |
 | B3a | 0341 card -> renewal fails -> `past_due`, red banner, nothing locked | OK |
-| B3b | Retries exhausted -> `unpaid` | **FAILED (Stripe setting)** - twice, Stripe TEST *canceled* the subscription after the retry week instead of marking it unpaid. Company went straight to Free. The "mark unpaid" setting is not in effect in TEST; please re-check Settings -> Billing -> Subscriptions and emails -> Manage failed payments. |
-| B3c | Unpaid lock UI (state set on the fixture in Firestore): owner sent from Employees to Billing with locked banner + Free date; admin without billing sees lock screen on every page; Cancel hidden | OK (simulated) |
+| B3b | Retries exhausted -> `unpaid` | OK on rerun (first run FAILED: Stripe canceled, setting not in effect; fixed by Emilio) |
+| B3c | Unpaid lock: owner sent from Employees to Billing with locked banner + Free date; admin without billing sees lock screen on every page; Cancel hidden | OK (real unpaid on rerun) |
 | B3d | Apps still punch: no billing check in any punch/break path (employeeClock, queued, kiosk, photo, temp links, admin clock) | OK (code) |
 | B3e | Adding employees blocked when unpaid/past_due: rules tests + functions `isBillingBlocked` | OK (tests) |
-| B3f | Card update unlocks: past_due -> update card to 4242 in UI -> invoice paid -> active, banner gone, next charge moved | OK (from past_due; same path for unpaid) |
-| B3g | `cancelLongUnpaid`: skips under 14 days, skips when Stripe sub isn't unpaid | OK; the actual cancel of a Stripe-unpaid sub not run (no unpaid sub possible, see B3b) |
+| B3f | Card update while UNPAID pays the open invoice -> active, lock lifted, Employees loads, next charge moved | OK (rerun) |
+| B3g | 14+ days unpaid -> `cancelLongUnpaid` cancels -> `subscription.deleted` -> Free + auto-trim | OK (rerun): skipped at +5 days ("under 14 days"), canceled at +15 days; company Free cap 8, 10 -> 8 active (2 non-supervisors deactivated), lock gone |
 | B4 | Cancel at period end on a card-custom company (yearly, after an interval switch): schedule released, picker, "Ends on", next charge cleared; past end -> Free, 2 picked employees deactivated | OK |
 | B5 | Yearly: start $12,000/yr ("/yr" + "every year"), +1 year charged again, next charge a year out | OK |
 | B6 | Month -> year ($1,500/mo -> $15,000/yr): no charge now, schedule; next charge shows $15,000; at period end charged $15,000, sub now yearly | OK |
@@ -301,7 +301,7 @@ Bugs found + fixed while testing:
   `payment-method` now reads the subscription's card first.
 
 Before release:
-- Stripe LIVE (and TEST, B3b): retries -> mark unpaid + leave invoice past due.
+- Stripe LIVE: retries -> mark unpaid + leave invoice past due (TEST done 12/08).
 - Deploy functions: `onCustomPlanPriceChange`, `cancelLongUnpaid` need
   `STRIPE_SECRET_KEY` in Secret Manager (dev + prod) with access for the
   functions service account.
@@ -309,4 +309,23 @@ Before release:
   only in `.env.development.local`.
 - Notes: an interval change doesn't archive the old Price (the schedule still
   uses it until the switch); console cap edits apply at the next Stripe event.
+
+### Rerun 12/08 (after the Stripe TEST "mark unpaid" fix)
+
+Fresh test clock + customer on the fixture company (custom Core $1,000/mo,
+10 active employees). Run 1: started with 4242, switched the sub to a
+decline card, advanced through the retry week -> Stripe sub `unpaid`
+(invoice left open, 9 attempts), Firestore `unpaid` + `unpaidSince`; lock
+checked as owner and as phasea-admin; card updated to 4242 in the UI while
+unpaid -> invoice paid, `active`, unlocked. Run 2: same sub failed again ->
+`unpaid`; `cancel-unpaid` at +5 days skipped, at +15 days canceled -> Free.
+
+Observations (not bugs):
+- `unpaidSince` = the Stripe event's time, which is real time even under a
+  test clock, so the Free date on screen during clock tests is today + 14, not
+  clock time + 14. In production the two are the same.
+- After a card-custom company drops to Free, `customPlan` stays in Firestore,
+  so Billing offers "Add card to start" again. Remove `customPlan` (or set
+  `billing: "check"`) in the console if the company should see the standard
+  plans instead.
 
