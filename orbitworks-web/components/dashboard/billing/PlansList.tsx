@@ -8,7 +8,9 @@ import {
   PieChart,
   Radar,
   ScanFace,
+  QrCode,
   Smartphone,
+  Tablet,
 } from "lucide-react";
 import {
   getTierByKey,
@@ -56,9 +58,9 @@ const PRO_FEATURES: {
   { icon: Smartphone, title: "Device recognition", line: "Know which device clocked in." },
   { icon: PieChart, title: "Job cost analytics", line: "Labor cost per job site." },
   { icon: LinkIcon, title: "Temp clock-in links", line: "Short-term access, no app." },
+  { icon: Tablet, title: "Kiosk mode", line: "Shared tablet for clock-ins on site." },
+  { icon: QrCode, title: "QR group sign-up", line: "Employees join with one scan." },
 ];
-
-const PRO_ALSO_LINE = "+ Also: Kiosk mode and QR group sign-up";
 
 const PLAN_COPY: Record<PlanProduct, { eyebrow: string; headline: string; subtitle: string }> = {
   core: {
@@ -114,20 +116,6 @@ function SizePicker({
         );
       })}
     </div>
-  );
-}
-
-function FitNote({ size, activeCount }: { size: SizeChoice; activeCount: number }) {
-  const fits = size === "custom" || size >= activeCount;
-  const noun = activeCount === 1 ? "employee" : "employees";
-  return fits ? (
-    <p className="mt-2 text-xs font-medium text-green-700">
-      Fits your {activeCount} active {noun}
-    </p>
-  ) : (
-    <p className="mt-2 text-xs font-medium text-amber-700">
-      You have {activeCount} active {noun}, too many for this size
-    </p>
   );
 }
 
@@ -194,7 +182,6 @@ function PlanCard({
 
       <div className="flex-1">
         {isPro ? (
-          <>
             <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               {PRO_FEATURES.map(({ icon: Icon, title, line }) => (
                 <li key={title} className="flex items-start gap-2.5">
@@ -208,8 +195,6 @@ function PlanCard({
                 </li>
               ))}
             </ul>
-            <p className="mt-4 text-xs text-gray-500">{PRO_ALSO_LINE}</p>
-          </>
         ) : (
           <ul className="space-y-2.5">
             {CORE_FEATURES.map((f) => (
@@ -400,7 +385,6 @@ function TierPickerView({
         <div className="mt-4">
           <SizePicker sizes={sizes} selected={size} onSelect={setSize} />
         </div>
-        <FitNote size={size} activeCount={activeEmployeeCount} />
       </div>
 
       <div

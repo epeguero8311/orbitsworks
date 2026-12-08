@@ -36,7 +36,7 @@ export default function PromoCodeCard({ pendingLabel, onApply }: Props) {
 
       {pendingLabel && (
         <p className="mt-2 rounded-lg bg-accent/10 px-3.5 py-2 text-xs font-medium text-accent">
-          {pendingLabel} will be applied when you pick a plan below.
+          {pendingLabel} will be applied when you pick a plan above.
         </p>
       )}
 

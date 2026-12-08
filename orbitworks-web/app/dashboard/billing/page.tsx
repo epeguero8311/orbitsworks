@@ -1,16 +1,16 @@
 "use client";
 
-import { useBillingPage, formatTierLabel } from "@/lib/hooks/useBillingPage";
+import { useBillingPage } from "@/lib/hooks/useBillingPage";
 import CheckoutModal from "@/components/dashboard/billing/CheckoutModal";
 import DowngradeModal from "@/components/dashboard/billing/DowngradeModal";
 import DeleteModal from "@/components/dashboard/billing/DeleteModal";
 import { LoadingOverlay } from "@/components/dashboard/billing/LoadingOverlay";
 import ConfirmModal from "@/components/dashboard/billing/ConfirmModal";
 import UpdatePaymentModal from "@/components/dashboard/billing/UpdatePaymentModal";
-import PaymentMethodCard from "@/components/dashboard/billing/PaymentMethodCard";
-import PromoCodeCard from "@/components/dashboard/billing/PromoCodeCard";
-import { CurrentPlanCard } from "@/components/dashboard/billing/CurrentPlanCard";
-import { PlansList } from "@/components/dashboard/billing/PlansList";
+import {
+  CustomPlanBillingSections,
+  StandardBillingSections,
+} from "@/components/dashboard/billing/BillingSections";
 import { Toast } from "@/components/Toast";
 import { planChangeConfirmMessage } from "@/lib/stripe/planChange";
 
@@ -30,49 +30,10 @@ export default function BillingPage() {
         <p className="mt-8 text-sm text-gray-600">
           {b.loadError || "Couldn't load billing info."}
         </p>
+      ) : b.isCustomPlan ? (
+        <CustomPlanBillingSections b={{ ...b, company: b.company }} />
       ) : (
-        <div className="mx-auto mt-8 max-w-2xl space-y-6">
-          <CurrentPlanCard
-            company={b.company}
-            isFreePlan={b.isFreePlan}
-            isPastDue={b.isPastDue}
-            isCustomPlan={b.isCustomPlan}
-            planLabel={formatTierLabel(b.company.planTier)}
-            busy={b.busy}
-            onUpdatePaymentClick={b.handleUpdatePaymentClick}
-            onCancelClick={b.handleCancelClick}
-          />
-
-          <PaymentMethodCard
-            paymentMethod={b.paymentMethod}
-            loading={b.paymentMethodLoading}
-            error={b.paymentMethodError}
-            busy={b.busy === "update-payment"}
-            onUpdateClick={b.handleUpdatePaymentClick}
-          />
-
-          {/* Custom plans can't pick a plan, so a promo code has nothing to apply to. */}
-          {!b.isCustomPlan && (
-            <PromoCodeCard
-              pendingLabel={b.company.pendingPromotionCodeLabel}
-              onApply={b.handleApplyPromo}
-            />
-          )}
-        </div>
-      )}
-
-      {/* Wider than the cards above so Core and Pro fit side by side; the
-          custom-plan view keeps the narrow column it always had. */}
-      {!b.loading && b.company && (
-        <div className={`mx-auto mt-6 ${b.isCustomPlan ? "max-w-2xl" : "max-w-5xl"}`}>
-          <PlansList
-            currentPlanTier={b.company.planTier}
-            activeEmployeeCount={b.company.activeEmployeeCount}
-            isCustomPlan={b.isCustomPlan}
-            busy={b.busy}
-            onTierClick={b.handleTierClick}
-          />
-        </div>
+        <StandardBillingSections b={{ ...b, company: b.company }} />
       )}
 
       {b.confirmStep === 1 && b.confirmAction?.type === "tier" && b.confirmTier && (
