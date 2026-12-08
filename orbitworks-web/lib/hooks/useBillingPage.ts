@@ -78,6 +78,12 @@ export function formatTierLabel(planTier: string): string {
   return `${productLabel} - ${tier.label}`;
 }
 
+// A plan change has landed once the webhook wrote the new planTier and (Phase
+// A) cleared any pending cancel - a plan change always keeps the subscription.
+function planChangeLanded(c: CompanyBilling, tierKey: string): boolean {
+  return c.planTier === tierKey && c.cancelAtPeriodEnd !== true;
+}
+
 export function useBillingPage() {
   const { userData } = useAuth();
   const [loading, setLoading] = useState(true);
@@ -208,7 +214,7 @@ export function useBillingPage() {
         setOverlayMessage(null);
         setClientSecret(data.clientSecret);
       } else {
-        const landed = await waitForCompanyUpdate((c) => c.planTier === tierKey);
+        const landed = await waitForCompanyUpdate((c) => planChangeLanded(c, tierKey));
         setBusy(null);
         setOverlayMessage(null);
         if (landed) {
@@ -605,7 +611,7 @@ export function useBillingPage() {
     setClientSecret(null);
     setOverlayMessage("Updating your plan...");
     const landed = tierKey
-      ? await waitForCompanyUpdate((c) => c.planTier === tierKey)
+      ? await waitForCompanyUpdate((c) => planChangeLanded(c, tierKey))
       : true;
     setBusy(null);
     setOverlayMessage(null);
