@@ -167,6 +167,11 @@ env:
     secret: STRIPE_SECRET_KEY
   - variable: STRIPE_WEBHOOK_SECRET
     secret: STRIPE_WEBHOOK_SECRET
+  # Custom card plans: Stripe product the per-company Prices are created on (server-only).
+  - variable: STRIPE_CUSTOM_PRODUCT_ID
+    value: "prod_Vm5uQsWN0eDisG"
+    availability:
+      - RUNTIME
   - variable: NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY
     secret: NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY
   - variable: GOOGLE_PLACES_API_KEY
