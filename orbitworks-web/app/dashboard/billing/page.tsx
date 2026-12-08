@@ -58,9 +58,16 @@ export default function BillingPage() {
               onApply={b.handleApplyPromo}
             />
           )}
+        </div>
+      )}
 
+      {/* Wider than the cards above so Core and Pro fit side by side; the
+          custom-plan view keeps the narrow column it always had. */}
+      {!b.loading && b.company && (
+        <div className={`mx-auto mt-6 ${b.isCustomPlan ? "max-w-2xl" : "max-w-5xl"}`}>
           <PlansList
             currentPlanTier={b.company.planTier}
+            activeEmployeeCount={b.company.activeEmployeeCount}
             isCustomPlan={b.isCustomPlan}
             busy={b.busy}
             onTierClick={b.handleTierClick}
