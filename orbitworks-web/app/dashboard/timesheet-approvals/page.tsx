@@ -17,6 +17,7 @@ import {
   type ApprovalsFilters,
 } from "@/lib/approvalsFilters";
 import { ApprovalsFilterPanel } from "@/components/dashboard/timesheetApprovals/ApprovalsFilterPanel";
+import type { ApprovalStatus } from "@/lib/types";
 
 function clampToCutover(d: string) {
   return d < APPROVALS_CUTOVER_DATE ? APPROVALS_CUTOVER_DATE : d;
@@ -45,8 +46,7 @@ export default function TimesheetApprovalsPage() {
   const rangeEnd = mode === "week" ? weekEnd : date;
 
   const {
-    rows,
-    pendingCount,
+    rows: loadedRows,
     loading,
     addManualTimestamp,
     setApprovalStatus,
@@ -63,6 +63,41 @@ export default function TimesheetApprovalsPage() {
   // Filter: kept while the day / week changes. Options come from the rows
   // in range, so a site-limited admin only sees their own sites.
   const [filters, setFilters] = useState<ApprovalsFilters>(EMPTY_APPROVALS_FILTERS);
+  // Declined (12/08): decline / restore are instant - the new status is
+  // applied here, before the filters, so the row leaves its view and the
+  // counts move at once. Dropped once the real data matches (same
+  // "adjust state when a prop changes" pattern as ApprovalsTable), or
+  // removed by the table if the server call fails (row goes back).
+  const [statusOverride, setStatusOverride] = useState<Map<string, ApprovalStatus>>(new Map());
+  const [prevLoadedRows, setPrevLoadedRows] = useState(loadedRows);
+  if (prevLoadedRows !== loadedRows) {
+    setPrevLoadedRows(loadedRows);
+    setStatusOverride((prev) => {
+      if (prev.size === 0) return prev;
+      const next = new Map(prev);
+      for (const row of loadedRows) if (next.get(row.key) === row.status) next.delete(row.key);
+      return next.size === prev.size ? prev : next;
+    });
+  }
+  const rows = useMemo(
+    () =>
+      statusOverride.size === 0
+        ? loadedRows
+        : loadedRows.map((r) => {
+            const s = statusOverride.get(r.key);
+            return s && s !== r.status ? { ...r, status: s } : r;
+          }),
+    [loadedRows, statusOverride]
+  );
+  const pendingCount = useMemo(() => rows.filter((r) => r.status === "pending").length, [rows]);
+  function overrideStatus(key: string, status: ApprovalStatus | null) {
+    setStatusOverride((prev) => {
+      const next = new Map(prev);
+      if (status) next.set(key, status);
+      else next.delete(key);
+      return next;
+    });
+  }
   const [filterOpen, setFilterOpen] = useState(false);
   const visibleColumns = approvalsColumns.visible;
   const filteredRows = useMemo(
@@ -132,6 +167,7 @@ export default function TimesheetApprovalsPage() {
         weekDays={mode === "week" ? weekDays : undefined}
         jobs={jobs}
         onSetStatus={setApprovalStatus}
+        onStatusOverride={overrideStatus}
         onSetStatusBulk={setApprovalStatusBulk}
         onDeleteSession={deleteTimesheetSession}
         onAssignSite={assignSessionSite}

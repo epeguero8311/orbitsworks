@@ -73,6 +73,7 @@ export function ApprovalsTable({
   jobs,
   onSetStatus,
   onSetStatusBulk,
+  onStatusOverride,
   onDeleteSession,
   onAssignSite,
   onAddTimestamp,
@@ -98,6 +99,9 @@ export function ApprovalsTable({
     status: "pending" | "approved",
     jobIdByEventId?: Record<string, string | null>
   ) => Promise<void>;
+  // Declined (12/08): instant decline / restore (the page re-filters with
+  // it); null = put the row back (the server call failed).
+  onStatusOverride: (key: string, status: ApprovalStatus | null) => void;
   onDeleteSession: (approvalId: string, eventIds: string[]) => Promise<void>;
   onAssignSite: (approvalId: string, eventIds: string[], siteId: string) => Promise<void>;
   onAddTimestamp: () => void;
@@ -281,14 +285,27 @@ export function ApprovalsTable({
 
   // Declined (12/08): decline / restore go through DeclineShiftModal, which
   // shows the server's error itself (e.g. shift not finished).
+  // Instant: the row moves now, the call runs in the background, and a
+  // failure puts it back with the error.
   async function confirmDeclineChange(row: ApprovalRow, to: ApprovalStatus, text: string) {
-    await onSetStatus(
+    setOptimisticStatus((prev) => {
+      if (!prev.has(row.key)) return prev;
+      const next = new Map(prev);
+      next.delete(row.key);
+      return next;
+    });
+    onStatusOverride(row.key, to);
+    onSetStatus(
       row.eventId,
       to,
       to === "approved" ? effectiveJobId(row) || null : undefined,
       to === "declined" ? { reason: text } : text ? { note: text } : undefined
-    );
-    setOptimisticStatus((prev) => new Map(prev).set(row.key, to));
+    ).catch((err) => {
+      console.error("Failed to change declined status:", err);
+      onStatusOverride(row.key, null);
+      if (toastIfPermissionDenied(err, { action: "approve hours", permission: "approveHours" })) return;
+      showPermissionToast(err instanceof Error && err.message ? err.message : "Couldn't save this change. Try again.");
+    });
   }
 
   async function handleStatusChange(row: ApprovalRow, status: ApprovalStatus) {
@@ -462,51 +479,35 @@ export function ApprovalsTable({
         return (
           <td className="px-3 py-4 xl:px-4 xl:py-5">
             <div className="flex items-center gap-2">
-              {displayStatus === "declined" ? (
-                // Declined (12/08): a red tag + the two ways back.
-                <span className="flex flex-wrap items-center gap-1.5">
-                  <span
-                    className="shrink-0 rounded-full bg-red-50 px-2.5 py-1 text-xs font-medium text-red-700"
-                    title={row.declineReason ? `Declined: ${row.declineReason}` : undefined}
-                  >
-                    Declined
-                  </span>
-                  {canApprove && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => setDeclineTarget({ row, to: "pending" })}
-                        className="rounded-md border border-gray-200 px-2 py-0.5 text-xs font-medium text-gray-700 hover:border-gray-300"
-                      >
-                        Set Pending
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDeclineTarget({ row, to: "approved" })}
-                        className="rounded-md border border-gray-200 px-2 py-0.5 text-xs font-medium text-gray-700 hover:border-gray-300"
-                      >
-                        Set Approved
-                      </button>
-                    </>
-                  )}
-                </span>
-              ) : (
-                <select
-                  value={displayStatus}
-                  onChange={(e) => handleStatusChange(row, e.target.value as ApprovalStatus)}
-                  disabled={!canApprove || row.missingClockIn}
-                  title={!canApprove ? "Needs the Approve hours permission" : row.missingClockIn ? MISSING_CLOCK_IN_TITLE : undefined}
-                  className={`min-w-[88px] shrink-0 rounded-full border-0 px-2.5 py-1 text-xs font-medium outline-none ${
-                    displayStatus === "approved"
-                      ? "bg-green-50 text-green-700"
+              {/* Declined (12/08): one status menu for every row - a declined
+                  row shows Declined (red) with Pending / Approved (note asked in
+                  DeclineShiftModal); the others offer Decline... */}
+              <select
+                value={displayStatus}
+                onChange={(e) => handleStatusChange(row, e.target.value as ApprovalStatus)}
+                disabled={!canApprove || row.missingClockIn}
+                title={
+                  !canApprove
+                    ? "Needs the Approve hours permission"
+                    : row.missingClockIn
+                      ? MISSING_CLOCK_IN_TITLE
+                      : displayStatus === "declined" && row.declineReason
+                        ? `Declined: ${row.declineReason}`
+                        : undefined
+                }
+                className={`min-w-[88px] shrink-0 rounded-full border-0 px-2.5 py-1 text-xs font-medium outline-none ${
+                  displayStatus === "approved"
+                    ? "bg-green-50 text-green-700"
+                    : displayStatus === "declined"
+                      ? "bg-red-50 text-red-700"
                       : "bg-amber-50 text-amber-700"
-                  }`}
-                >
-                  <option value="pending">Pending</option>
-                  <option value="approved">Approved</option>
-                  <option value="declined">Decline...</option>
-                </select>
-              )}
+                }`}
+              >
+                {displayStatus === "declined" && <option value="declined">Declined</option>}
+                <option value="pending">Pending</option>
+                <option value="approved">Approved</option>
+                {displayStatus !== "declined" && <option value="declined">Decline...</option>}
+              </select>
               <div className="flex shrink-0 items-center gap-1">
                 <button
                   type="button"
