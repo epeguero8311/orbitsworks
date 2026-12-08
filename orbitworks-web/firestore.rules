@@ -573,7 +573,13 @@ service cloud.firestore {
           'biometricPhotosWipedAt',
           // Task 5 (K20): when planTier last changed - written only by the
           // Stripe webhook; a kiosk punch made after a downgrade is refused.
-          'planTierChangedAt'
+          'planTierChangedAt',
+          // Cancel at period end (docs/custom-card-plan.md): written only by
+          // the Stripe webhook and the cancel/resume routes - pendingCancel
+          // holds who gets deactivated when the plan ends.
+          'cancelAtPeriodEnd',
+          'cancelAt',
+          'pendingCancel'
         ]) &&
         // Face Verification (Pro) - checks themselves always run for Pro,
         // never for Core, with no company opt-out (functions/src/

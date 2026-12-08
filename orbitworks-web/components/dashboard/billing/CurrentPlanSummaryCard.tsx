@@ -25,6 +25,10 @@ function customMonthlyPrice(company: CompanyBilling): string | null {
   return typeof v === "number" && Number.isFinite(v) && v > 0 ? formatMonthly(v) : null;
 }
 
+export function formatDate(d: Date): string {
+  return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+}
+
 function statusInfo(status: string): { label: string; dot: string } {
   if (status === "active" || status === "trialing") return { label: "Active", dot: "bg-green-500" };
   if (status === "past_due") return { label: "Payment failed", dot: "bg-red-500" };
@@ -37,13 +41,17 @@ export function CurrentPlanSummaryCard({
   isFreePlan,
   isPastDue,
   isCustomPlan = false,
+  busy = null,
   onCancelClick,
+  onResumeClick,
 }: {
   company: CompanyBilling;
   isFreePlan: boolean;
   isPastDue: boolean;
   isCustomPlan?: boolean;
+  busy?: string | null;
   onCancelClick: () => void;
+  onResumeClick?: () => void;
 }) {
   const tier = getTierByKey(company.planTier);
   // Same rule as the feature gates (isProPlan): a custom plan on a pro_ key
@@ -61,8 +69,13 @@ export function CurrentPlanSummaryCard({
   const price = isCustomPlan
     ? customMonthlyPrice(company)
     : isFreePlan ? "$0" : tier ? tier.priceLabel.replace(/\/mo$/, "") : null;
+  // Cancel at period end (Phase A): the plan runs until cancelAt.
+  const isCancelPending = !isCustomPlan && !isFreePlan && company.cancelAtPeriodEnd === true;
+  const endsOn = isCancelPending && company.cancelAt ? formatDate(company.cancelAt.toDate()) : null;
   const status = isCustomPlan
     ? { label: "Active", dot: "bg-green-500" }
+    : isCancelPending
+    ? { label: endsOn ? `Ends on ${endsOn}` : "Ending at the end of this billing period", dot: "bg-amber-500" }
     : statusInfo(company.subscriptionStatus);
 
   const cap = company.employeeCap;
@@ -121,13 +134,32 @@ export function CurrentPlanSummaryCard({
           You&apos;re on the free plan. Pick a plan above once you need more than 8 employees.
         </p>
       )}
-      {!isFreePlan && !isPastDue && !isCustomPlan && (
+      {isCancelPending && (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-amber-50 px-3.5 py-3">
+          <p className="text-sm text-amber-900">
+            Your plan ends on {endsOn ?? "the last day of this billing period"}. You won&apos;t be
+            charged again, and your company moves to the free plan then.
+          </p>
+          {onResumeClick && (
+            <button
+              type="button"
+              disabled={busy === "resume"}
+              onClick={onResumeClick}
+              className="rounded-lg border border-accent bg-white px-4 py-2 text-sm font-medium text-accent transition-colors hover:bg-accent/10 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {busy === "resume" ? "Loading..." : "Keep my subscription"}
+            </button>
+          )}
+        </div>
+      )}
+      {!isFreePlan && !isPastDue && !isCustomPlan && !isCancelPending && (
         <button
           type="button"
+          disabled={busy === "cancel-preview"}
           onClick={onCancelClick}
-          className="mt-4 text-sm font-medium text-gray-600 hover:text-red-600 hover:underline"
+          className="mt-4 text-sm font-medium text-gray-600 hover:text-red-600 hover:underline disabled:opacity-60"
         >
-          Cancel subscription and return to the free plan
+          {busy === "cancel-preview" ? "Loading..." : "Cancel subscription and return to the free plan"}
         </button>
       )}
     </div>

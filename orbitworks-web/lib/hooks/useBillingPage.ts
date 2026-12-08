@@ -9,6 +9,7 @@ import {
   where,
   orderBy,
   getDocs,
+  type Timestamp,
 } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import { db, auth, functions } from "@/lib/firebase";
@@ -34,6 +35,11 @@ export type CompanyBilling = {
   // Custom (check-paying) plans only: set by hand in the Firestore console,
   // never written by the app. Shown on the Billing current-plan card.
   customPlan?: { monthlyPrice?: number | null } | null;
+  // Cancel at period end (server-only, written by the Stripe webhook and the
+  // cancel/resume routes). cancelAt = when the plan ends (Stripe cancel_at).
+  cancelAtPeriodEnd?: boolean;
+  cancelAt?: Timestamp | null;
+  pendingCancel?: { deactivateEmployeeIds?: string[] } | null;
 };
 
 type EmployeeLite = {
@@ -90,6 +96,9 @@ export function useBillingPage() {
   // step 2 says exactly how this switch is billed (charged now vs credited).
   const [confirmPreview, setConfirmPreview] = useState<{ kind: PlanChangeKind; newAmount: number } | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
+  // From /api/stripe/cancel-preview when Cancel is clicked: when the plan
+  // would end (periodEndMs), or immediate when no paid period is running.
+  const [cancelPreview, setCancelPreview] = useState<{ immediate: boolean; periodEndMs: number | null } | null>(null);
   const [toast, setToast] = useState<{ message: string; variant: ToastVariant } | null>(null);
   // Drives the full-screen dimmed overlay shown while a plan change is
   // actually being committed (Stripe call + the webhook-driven Firestore
@@ -219,7 +228,11 @@ export function useBillingPage() {
     }
   }
 
-  async function startCancel() {
+  // Cancel at period end (docs/custom-card-plan.md, Phase A): Stripe keeps
+  // the plan until the paid period ends; deactivateEmployeeIds are saved
+  // and applied by the webhook then. immediate = no paid period running
+  // (the route cancels right away, as before).
+  async function startCancel(deactivateEmployeeIds: string[]) {
     if (!auth.currentUser) return;
     setBusy("cancel");
     setOverlayMessage("Canceling your subscription...");
@@ -228,16 +241,23 @@ export function useBillingPage() {
       const res = await authedFetch("/api/stripe/cancel-subscription", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ deactivateEmployeeIds }),
       });
       const data = await res.json();
       if (!res.ok) {
         throw new Error(data.error || "Something went wrong.");
       }
-      const landed = await waitForCompanyUpdate((c) => c.planTier === "free");
+      const immediate = data.immediate === true;
+      const landed = await waitForCompanyUpdate((c) =>
+        immediate ? c.planTier === "free" : c.cancelAtPeriodEnd === true
+      );
       setBusy(null);
       setOverlayMessage(null);
       if (landed) {
-        showToast("Subscription canceled.", "success");
+        showToast(
+          immediate ? "Subscription canceled." : "Canceled. You keep your plan until the end of this billing period.",
+          "success"
+        );
       } else {
         showToast(
           "Your cancellation is still processing. Refresh in a moment to confirm it went through.",
@@ -366,8 +386,61 @@ export function useBillingPage() {
     await checkActiveCapAndProceed(tierKey, tier, company.activeEmployeeCount);
   }
 
+  // Over the free cap: the admin picks who to deactivate when the plan ends
+  // (DowngradeModal in period-end mode - nothing is deactivated now).
   async function proceedWithCancel() {
-    await startCancel();
+    if (!company) return;
+    if (cancelPreview?.immediate || company.activeEmployeeCount <= FREE_CAP) {
+      await startCancel([]);
+      return;
+    }
+    setOverlayMessage("Checking your employees...");
+    let employees: EmployeeLite[];
+    try {
+      employees = await loadEmployeesForDowngrade();
+    } catch (err) {
+      console.error("Load employees for cancel error:", err);
+      showToast("Couldn't load your employee list. Try again.", "error");
+      setOverlayMessage(null);
+      return;
+    }
+    setOverlayMessage(null);
+    // Kiosk records never count toward a cap (loadEmployeesForDowngrade
+    // already leaves them out), so the count comes from the real list.
+    const requiredCount = employees.length - FREE_CAP;
+    if (requiredCount <= 0) {
+      await startCancel([]);
+      return;
+    }
+    setPendingDowngrade({ action: "cancel", tierKey: null, requiredCount, employees });
+  }
+
+  // "Keep my subscription": undoes a pending cancel at period end.
+  async function handleResume() {
+    if (!auth.currentUser) return;
+    setBusy("resume");
+    setOverlayMessage("Keeping your subscription...");
+    try {
+      const res = await authedFetch("/api/stripe/resume-subscription", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Something went wrong.");
+      const landed = await waitForCompanyUpdate((c) => c.cancelAtPeriodEnd !== true && !c.pendingCancel);
+      if (landed) {
+        showToast("Your subscription will continue.", "success");
+      } else {
+        showToast("Still processing. Refresh in a moment to confirm it went through.", "error");
+      }
+    } catch (err) {
+      console.error("Resume error:", err);
+      showToast((err as { message?: string } | null)?.message || "Couldn't keep your subscription. Try again.", "error");
+    } finally {
+      setBusy(null);
+      setOverlayMessage(null);
+    }
   }
 
   function handleTierClick(tierKey: string) {
@@ -376,9 +449,25 @@ export function useBillingPage() {
     setConfirmStep(1);
   }
 
-  function handleCancelClick() {
-    setConfirmAction({ type: "cancel" });
-    setConfirmStep(1);
+  async function handleCancelClick() {
+    if (!auth.currentUser || busy) return;
+    setBusy("cancel-preview");
+    try {
+      const res = await authedFetch("/api/stripe/cancel-preview");
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Something went wrong.");
+      setCancelPreview({
+        immediate: data.immediate === true,
+        periodEndMs: typeof data.periodEndMs === "number" ? data.periodEndMs : null,
+      });
+      setConfirmAction({ type: "cancel" });
+      setConfirmStep(1);
+    } catch (err) {
+      console.error("Cancel preview error:", err);
+      showToast((err as { message?: string } | null)?.message || "Couldn't check your billing period. Try again.", "error");
+    } finally {
+      setBusy(null);
+    }
   }
 
   async function handleConfirmStep1() {
@@ -430,6 +519,15 @@ export function useBillingPage() {
 
   async function handleConfirmDowngrade(selectedIds: string[]) {
     if (!pendingDowngrade || !userData?.companyId) return;
+
+    // Cancel at period end: the picks are saved with the cancel and applied
+    // when the plan ends - nobody is deactivated now.
+    if (pendingDowngrade.action === "cancel") {
+      setPendingDowngrade(null);
+      await startCancel(selectedIds);
+      return;
+    }
+
     setIsDeactivating(true);
 
     try {
@@ -443,9 +541,7 @@ export function useBillingPage() {
       const { action, tierKey } = pendingDowngrade;
       setPendingDowngrade(null);
 
-      if (action === "cancel") {
-        await startCancel();
-      } else if (tierKey) {
+      if (action === "tier" && tierKey) {
         const tier = PRICE_TIERS.find((t) => t.key === tierKey);
         await checkTotalCapAndProceed(tierKey, tier, company?.totalEmployeeCount ?? 0);
       }
@@ -595,6 +691,8 @@ export function useBillingPage() {
     confirmTier,
     confirmPreview,
     previewLoading,
+    cancelPreview,
+    isCancelPending: company?.cancelAtPeriodEnd === true,
     toast,
     dismissToast,
     paymentMethod,
@@ -606,6 +704,7 @@ export function useBillingPage() {
     freeCap: FREE_CAP,
     handleTierClick,
     handleCancelClick,
+    handleResume,
     handleConfirmStep1,
     handleConfirmStep2,
     handleCancelConfirm,

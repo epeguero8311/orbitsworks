@@ -13,6 +13,7 @@ import {
 } from "@/components/dashboard/billing/BillingSections";
 import { Toast } from "@/components/Toast";
 import { planChangeConfirmMessage } from "@/lib/stripe/planChange";
+import { cancelStep1Message, cancelStep2Message, endsOnLabel } from "@/lib/stripe/cancelMessages";
 
 export default function BillingPage() {
   const b = useBillingPage();
@@ -39,7 +40,11 @@ export default function BillingPage() {
       {b.confirmStep === 1 && b.confirmAction?.type === "tier" && b.confirmTier && (
         <ConfirmModal
           title={`Switch to ${b.confirmTier.label}?`}
-          message="Your billing will change to this plan. This is not final yet - you'll get one more chance to confirm."
+          message={
+            b.isCancelPending
+              ? "Your billing will change to this plan, and your pending cancellation will be removed. This is not final yet - you'll get one more chance to confirm."
+              : "Your billing will change to this plan. This is not final yet - you'll get one more chance to confirm."
+          }
           confirmLabel={b.previewLoading ? "Checking price..." : "Continue"}
           onCancel={b.handleCancelConfirm}
           onConfirm={b.handleConfirmStep1}
@@ -59,7 +64,7 @@ export default function BillingPage() {
       {b.confirmStep === 1 && b.confirmAction?.type === "cancel" && (
         <ConfirmModal
           title="Cancel your subscription?"
-          message="You'll be moved to the free plan, capped at 8 employees. This is not final yet - you'll get one more chance to confirm."
+          message={cancelStep1Message(b.cancelPreview)}
           confirmLabel="Continue"
           onCancel={b.handleCancelConfirm}
           onConfirm={b.handleConfirmStep1}
@@ -68,12 +73,8 @@ export default function BillingPage() {
       {b.confirmStep === 2 && b.confirmAction?.type === "cancel" && (
         <ConfirmModal
           title="Are you sure?"
-          message={
-            b.company && b.company.activeEmployeeCount > b.freeCap
-              ? `This cancels your paid subscription immediately and moves your company to the free plan (8 employees). You currently have ${b.company.activeEmployeeCount} active - ${b.company.activeEmployeeCount - b.freeCap} will be automatically deactivated, non-supervisors first.`
-              : "This cancels your paid subscription immediately and moves your company to the free plan."
-          }
-          confirmLabel="Yes, cancel my plan"
+          message={cancelStep2Message(b.cancelPreview, b.company?.activeEmployeeCount ?? 0)}
+          confirmLabel={b.cancelPreview?.immediate ? "Yes, cancel my plan" : "Yes, cancel at the end of this period"}
           isDanger
           onCancel={b.handleCancelConfirm}
           onConfirm={b.handleConfirmStep2}
@@ -101,6 +102,8 @@ export default function BillingPage() {
           requiredCount={b.pendingDowngrade.requiredCount}
           employees={b.pendingDowngrade.employees}
           isSubmitting={b.isDeactivating}
+          mode={b.pendingDowngrade.action === "cancel" ? "periodEnd" : "now"}
+          endsOnLabel={endsOnLabel(b.cancelPreview?.periodEndMs ?? null)}
           onCancel={b.handleCancelDowngrade}
           onConfirm={b.handleConfirmDowngrade}
         />

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { stripe } from "@/lib/stripe/server";
 import { getTierByPriceId } from "@/lib/stripe/tiers";
+import { pickEmployeesToDeactivate } from "@/lib/stripe/freeRevertSelection";
 import { adminDb, adminAuth } from "@/lib/firebase/admin";
 import { Timestamp, FieldValue } from "firebase-admin/firestore";
 import Stripe from "stripe";
@@ -93,15 +94,22 @@ async function closeOpenSessionForDeactivation(companyId: string, employeeId: st
 }
 
 // Reverts a company to the permanent free tier, whether triggered by a
-// deliberate cancel or by Stripe giving up after failed payment retries.
-// If the company is over the free cap, employees are deactivated down to
-// 8 automatically - non-supervisors first (randomly among them),
-// touching supervisors only if that alone isn't enough. Anyone with a
-// real login (linkedUserId) also gets their Auth account disabled and
-// refresh tokens revoked, not just their Firestore "active" field flipped.
+// deliberate cancel (at the end of the paid period, Phase A) or by Stripe
+// giving up after failed payment retries. If the company is over the free
+// cap, employees are deactivated down to 8: first the ones the admin picked
+// when they canceled (pendingCancel), then automatically - non-supervisors
+// first (randomly among them), touching supervisors only if that alone
+// isn't enough (lib/stripe/freeRevertSelection.ts). Anyone with a real
+// login (linkedUserId) also gets their Auth account disabled and refresh
+// tokens revoked, not just their Firestore "active" field flipped.
 async function autoRevertToFree(companyId: string) {
   const companyRef = adminDb.collection("companies").doc(companyId);
   const employeesRef = companyRef.collection("employees");
+  const before = await companyRef.get();
+  const savedIds = (before.get("pendingCancel.deactivateEmployeeIds") as unknown);
+  const pickedAtCancel = Array.isArray(savedIds)
+    ? savedIds.filter((id): id is string => typeof id === "string")
+    : [];
   const activeSnap = await employeesRef.where("active", "==", true).get();
 
   // Task 5 (K8): kiosk records (shared tablets) never count toward the cap,
@@ -113,13 +121,9 @@ async function autoRevertToFree(companyId: string) {
     linkedUserId: (d.data() as { linkedUserId?: string }).linkedUserId,
   }));
 
-  const excess = employees.length - FREE_EMPLOYEE_CAP;
+  const toDeactivate = pickEmployeesToDeactivate(employees, pickedAtCancel, FREE_EMPLOYEE_CAP, shuffle);
 
-  if (excess > 0) {
-    const nonSupervisors = shuffle(employees.filter((e) => !e.isSupervisor));
-    const supervisors = shuffle(employees.filter((e) => e.isSupervisor));
-    const toDeactivate = nonSupervisors.concat(supervisors).slice(0, excess);
-
+  if (toDeactivate.length > 0) {
     const batch = adminDb.batch();
     toDeactivate.forEach((emp) => {
       batch.update(employeesRef.doc(emp.id), { active: false });
@@ -134,8 +138,11 @@ async function autoRevertToFree(companyId: string) {
     }
   }
 
-  const before = await companyRef.get();
   await companyRef.update({
+    // Cancel at period end (Phase A): the plan has ended, nothing pending.
+    cancelAtPeriodEnd: false,
+    cancelAt: null,
+    pendingCancel: FieldValue.delete(),
     // Task 5 (K20): when the plan changed - kioskPunch accepts punches made
     // before this moment (queued on a tablet) and refuses later ones.
     ...(before.get("planTier") !== "free" ? { planTierChangedAt: Timestamp.now() } : {}),
@@ -175,7 +182,7 @@ export async function POST(request: NextRequest) {
       case "customer.subscription.created":
       case "customer.subscription.updated": {
         const subscription = event.data.object as Stripe.Subscription;
-        await syncSubscriptionToFirestore(subscription);
+        await syncSubscriptionToFirestore(subscription, event.created);
         break;
       }
 
@@ -215,7 +222,8 @@ export async function POST(request: NextRequest) {
   }
 }
 
-async function syncSubscriptionToFirestore(subscription: Stripe.Subscription) {
+// eventCreated: the Stripe event's `created` (epoch seconds).
+async function syncSubscriptionToFirestore(subscription: Stripe.Subscription, eventCreated: number) {
   const companyId = subscription.metadata?.companyId;
   if (!companyId) {
     console.error("Subscription has no companyId in metadata:", subscription.id);
@@ -224,15 +232,31 @@ async function syncSubscriptionToFirestore(subscription: Stripe.Subscription) {
 
   const priceId = subscription.items.data[0]?.price?.id;
   const tier = priceId ? getTierByPriceId(priceId) : null;
+  const current = await adminDb.collection("companies").doc(companyId).get();
 
   const update: Record<string, unknown> = {
     subscriptionStatus: subscription.status,
     stripeSubscriptionId: subscription.id,
   };
 
+  // Cancel at period end (docs/custom-card-plan.md, Phase A). Stripe events
+  // can arrive out of order: a "not canceling" event created before the
+  // admin's cancel request (pendingCancel.requestedAt) is stale and must
+  // not undo it. A real resume / plan change clears pendingCancel itself
+  // (resume-subscription, create-subscription).
+  const canceling = subscription.cancel_at_period_end === true;
+  const requestedAt = current.get("pendingCancel.requestedAt") as Timestamp | undefined;
+  const staleUncancel =
+    !canceling && !!requestedAt && eventCreated * 1000 < requestedAt.toMillis();
+  if (!staleUncancel) {
+    update.cancelAtPeriodEnd = canceling;
+    update.cancelAt =
+      canceling && subscription.cancel_at ? Timestamp.fromMillis(subscription.cancel_at * 1000) : null;
+    if (!canceling && current.get("pendingCancel") != null) update.pendingCancel = FieldValue.delete();
+  }
+
   if (tier && (subscription.status === "active" || subscription.status === "trialing")) {
     // Task 5 (K20): stamp a real plan change only (renewals rewrite the same key).
-    const current = await adminDb.collection("companies").doc(companyId).get();
     if (current.get("planTier") !== tier.key) update.planTierChangedAt = Timestamp.now();
     update.planTier = tier.key;
     update.employeeCap = tier.employeeCap;

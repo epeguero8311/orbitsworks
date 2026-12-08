@@ -29,7 +29,9 @@ export function StandardBillingSections({ b }: { b: CompanyLoaded }) {
         company={b.company}
         isFreePlan={b.isFreePlan}
         isPastDue={b.isPastDue}
+        busy={b.busy}
         onCancelClick={b.handleCancelClick}
+        onResumeClick={b.handleResume}
       />
 
       {/* Free companies have no subscription to bill, so no payment card. */}

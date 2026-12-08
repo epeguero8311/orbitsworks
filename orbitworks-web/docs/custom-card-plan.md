@@ -86,7 +86,7 @@ New company fields (server-only, on the rules denylist):
 
 Build order:
 1. Types: `CompanyBilling` gets the three fields.
-2. Validators: `lib/stripe/schemas.ts` - zod for the cancel body
+2. Validators: `lib/validators/billing.ts` - zod for the cancel body
    (`deactivateEmployeeIds`, max 500 ids).
 3. Rules: add `cancelAtPeriodEnd`, `cancelAt`, `pendingCancel` to the company
    update denylist + rules test.
@@ -187,7 +187,7 @@ Flow:
 Build order:
 1. Types: `customPlan` shape, next-charge + `unpaidSince` fields
    (`lib/hooks/useBillingPage.ts`, `lib/stripe/customPlan.ts`).
-2. Validators (`lib/stripe/schemas.ts`): route bodies + a zod reader for
+2. Validators (`lib/validators/billing.ts`): route bodies + a zod reader for
    `customPlan` (price > 0, max 100000, to cents).
 3. Rules: denylist `customPlan`, `currentPeriodEnd`, `nextChargeAt`,
    `nextChargeAmount`, `unpaidSince`, `pendingPromotionCode`,
@@ -211,7 +211,7 @@ Files (Phase B):
   `functions/src/customPlanPrice.ts`, `functions/src/unpaidCancel.ts`,
   `components/BillingLockScreen.tsx`, `lib/hooks/useBillingLock.ts`,
   `scripts/dev-test-clock-customer.js`.
-- Changed: `lib/stripe/schemas.ts`, `lib/stripe/tiers.ts`,
+- Changed: `lib/validators/billing.ts`, `lib/stripe/tiers.ts`,
   `lib/hooks/useBillingPage.ts`, `lib/hooks/useCompanySettings.ts`,
   `lib/employeeInvites/server.ts`, `firestore.rules` + tests,
   `functions/src/index.ts`, `functions/package.json`, `functions/src/company.ts`,

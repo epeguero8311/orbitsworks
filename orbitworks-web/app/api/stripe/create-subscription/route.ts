@@ -198,6 +198,20 @@ export async function POST(request: NextRequest) {
 
       await clearPendingPromo();
 
+      // Cancel at period end (Phase A): picking a plan keeps the
+      // subscription, so a pending cancel is removed. Separate call on
+      // purpose - pending_if_incomplete (upgrades) only accepts a short
+      // list of parameters. The webhook clears cancelAtPeriodEnd/cancelAt
+      // from the subscription.updated this sends; the saved picks go now.
+      if (existingSub.cancel_at_period_end) {
+        await stripe.subscriptions.update(
+          existingSub.id,
+          { cancel_at_period_end: false },
+          { idempotencyKey: `sub-resume-${existingSub.id}-${Math.floor(Date.now() / 60000)}` }
+        );
+      }
+      await companyRef.update({ pendingCancel: FieldValue.delete() });
+
       const latestInvoice = updatedSub.latest_invoice as InvoiceWithPaymentIntent | string | null;
       const paymentIntent =
         typeof latestInvoice === "object" && latestInvoice?.payment_intent

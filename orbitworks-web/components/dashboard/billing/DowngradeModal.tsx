@@ -11,19 +11,28 @@ type EmployeeLite = {
   appAccess?: boolean;
 };
 
+// mode "now": a plan downgrade - the picks are deactivated right away.
+// mode "periodEnd": cancel at period end (docs/custom-card-plan.md, Phase A) -
+// the picks are saved and deactivated when the plan ends (endsOnLabel).
 export default function DowngradeModal({
   requiredCount,
   employees,
   onCancel,
   onConfirm,
   isSubmitting,
+  mode = "now",
+  endsOnLabel = null,
 }: {
   requiredCount: number;
   employees: EmployeeLite[];
   onCancel: () => void;
   onConfirm: (selectedIds: string[]) => void;
   isSubmitting: boolean;
+  mode?: "now" | "periodEnd";
+  endsOnLabel?: string | null;
 }) {
+  const periodEnd = mode === "periodEnd";
+  const when = endsOnLabel ? `on ${endsOnLabel}` : "when your plan ends";
   const [selected, setSelected] = useState<Set<string>>(new Set());
 
   function toggle(id: string) {
@@ -44,14 +53,23 @@ export default function DowngradeModal({
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4">
       <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-xl bg-white p-6 shadow-lg">
         <h2 className="text-base font-semibold text-gray-950">
-          Choose employees to deactivate
+          {periodEnd ? `Choose who to deactivate ${when}` : "Choose employees to deactivate"}
         </h2>
-        <p className="mt-1.5 text-sm text-gray-600">
-          This plan supports fewer employees than you currently have active.
-          Select exactly {requiredCount} employee{requiredCount === 1 ? "" : "s"} to
-          deactivate before continuing. You can reactivate anyone later from
-          the Employees page.
-        </p>
+        {periodEnd ? (
+          <p className="mt-1.5 text-sm text-gray-600">
+            The free plan allows 8 active employees. Select exactly {requiredCount}{" "}
+            employee{requiredCount === 1 ? "" : "s"} to deactivate {when}. Nobody
+            is deactivated now. Anyone added before then is also deactivated if
+            you are still over 8 (non-supervisors first).
+          </p>
+        ) : (
+          <p className="mt-1.5 text-sm text-gray-600">
+            This plan supports fewer employees than you currently have active.
+            Select exactly {requiredCount} employee{requiredCount === 1 ? "" : "s"} to
+            deactivate before continuing. You can reactivate anyone later from
+            the Employees page.
+          </p>
+        )}
 
         <div className="mt-4 max-h-64 divide-y divide-gray-100 overflow-y-auto rounded-lg border border-gray-200">
           {employees.map((emp) => (
@@ -90,7 +108,7 @@ export default function DowngradeModal({
             onClick={() => onConfirm(Array.from(selected))}
             className="flex-1 rounded-lg bg-accent px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {isSubmitting ? "Updating..." : "Deactivate & continue"}
+            {isSubmitting ? "Updating..." : periodEnd ? "Save & cancel plan" : "Deactivate & continue"}
           </button>
         </div>
       </div>
