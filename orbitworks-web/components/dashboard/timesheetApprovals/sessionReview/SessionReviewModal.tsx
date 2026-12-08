@@ -339,7 +339,9 @@ function SessionReviewBody({
           )}
           <p className="mb-2 text-xs font-medium uppercase tracking-wide text-gray-600">Session Alerts</p>
           <SessionAlerts
-            warnings={row.warnings}
+            // A declined shift counts toward no week, so the weekly
+            // Overtime alert would mislead there.
+            warnings={status === "declined" ? row.warnings.filter((w) => w.type !== "overtime") : row.warnings}
             siteExits={row.siteExits}
             siteName={row.siteName}
             sites={sites}
