@@ -1,6 +1,7 @@
 import { HttpsError } from "firebase-functions/v2/https";
 import { onCall } from "./lib/callable";
-import { APPROVED_SESSION_MESSAGE, isApproved } from "./approvalLock";
+import { APPROVED_SESSION_MESSAGE, isApproved, isDeclined, isLocked, lockedMessage } from "./approvalLock";
+import { setApprovalStatusSchema } from "./approvalStatusValidators";
 import * as admin from "firebase-admin";
 import { db, localDateKey } from "./shared";
 import { resolveOvertimeFreezeFields } from "./overtimeFreeze";
@@ -68,13 +69,18 @@ export async function buildSelfHealData(
 // one append-only entry at timesheetApprovals/{id}/statusEdits (who, when,
 // from -> to), written here only, in the same batch as the change. Read by
 // the (i) next to the Approved/Pending tag in Session review.
+// Declined (12/08): reason = the decline reason, note = the optional note on
+// a restore from Declined.
+type ApprovalStatusValue = "pending" | "approved" | "declined";
+
 function statusEditEntry(
   companyId: string,
   clockInEventId: string,
-  status: "pending" | "approved",
+  status: ApprovalStatusValue,
   previousStatus: string,
   editedByUid: string,
-  editedByName: string
+  editedByName: string,
+  extra: { reason?: string; note?: string } = {}
 ): Record<string, unknown> {
   return {
     companyId,
@@ -84,11 +90,32 @@ function statusEditEntry(
     editedByUid,
     editedByName,
     editedAt: admin.firestore.FieldValue.serverTimestamp(),
+    ...(extra.reason ? { reason: extra.reason } : {}),
+    ...(extra.note ? { note: extra.note } : {}),
   };
 }
 
+// Declined (12/08): only a finished shift can be declined - the first event
+// after its clock-in (this employee) that ends it is a clock-out, not a
+// newer clock-in or nothing yet. Same lookup as clockEvents.ts
+// insideApprovedSession (index employeeId + timestamp ASC).
+async function sessionIsFinished(companyId: string, clockInEventId: string): Promise<boolean> {
+  const eventsCol = db.collection("companies").doc(companyId).collection("clockEvents");
+  const inSnap = await eventsCol.doc(clockInEventId).get();
+  const data = inSnap.data();
+  if (!data || data.type !== "in" || typeof data.employeeId !== "string" || !data.timestamp) return false;
+  const after = await eventsCol
+    .where("employeeId", "==", data.employeeId)
+    .where("timestamp", ">", data.timestamp)
+    .orderBy("timestamp", "asc")
+    .limit(50)
+    .get();
+  const end = after.docs.find((d) => d.data().type === "out" || d.data().type === "in");
+  return end?.data().type === "out";
+}
+
 function statusUpdateFields(
-  status: "pending" | "approved",
+  status: ApprovalStatusValue,
   callerUid: string,
   approvedByName: string
 ): Record<string, unknown> {
@@ -100,8 +127,10 @@ function statusUpdateFields(
       approvedAt: admin.firestore.FieldValue.serverTimestamp(),
     };
   }
+  // Pending or Declined: no approver. The declined* fields are written by
+  // setApprovalStatus itself (and kept on a later restore).
   return {
-    status: "pending",
+    status,
     approvedByUid: admin.firestore.FieldValue.delete(),
     approvedByName: admin.firestore.FieldValue.delete(),
     approvedAt: admin.firestore.FieldValue.delete(),
@@ -115,7 +144,7 @@ function statusUpdateFields(
 // back to pending clears them so a re-approval always re-stamps fresh.
 async function resolveAutoBreakFields(
   companyId: string,
-  status: "pending" | "approved"
+  status: ApprovalStatusValue
 ): Promise<Record<string, unknown>> {
   if (status !== "approved") {
     return {
@@ -147,7 +176,7 @@ async function resolveAutoBreakFields(
 // job never follows a later shift edit. An explicit null stays the main job.
 async function resolveJobFields(
   companyId: string,
-  status: "pending" | "approved",
+  status: ApprovalStatusValue,
   jobId: string | null | undefined,
   freeze?: { eventId: string; approvalData: Record<string, unknown> | undefined }
 ): Promise<Record<string, unknown>> {
@@ -170,6 +199,21 @@ async function resolveJobFields(
   return { jobId, jobName: jobData.name ?? null };
 }
 
+// Declined (12/08): the alert types keyed by the shift's clock-in id.
+const DECLINED_HIDDEN_ALERT_TYPES = new Set(["clockedInOutsideGeofence", "siteMismatch", "autoClockOut", "leftJobSite"]);
+
+async function setDeclinedShiftOnAlerts(companyId: string, clockInEventId: string, declined: boolean): Promise<void> {
+  const snap = await db.collection("companies").doc(companyId).collection("alerts").where("eventId", "==", clockInEventId).get();
+  const batch = db.batch();
+  let n = 0;
+  for (const d of snap.docs) {
+    if (!DECLINED_HIDDEN_ALERT_TYPES.has(String(d.data().alertType))) continue;
+    batch.update(d.ref, { declinedShift: declined });
+    n++;
+  }
+  if (n > 0) await batch.commit();
+}
+
 // Simple pending <-> approved toggle on a session's timesheetApproval doc,
 // keyed by that session's clock-in eventId. No reopen-with-reason gate -
 // the admin agreed a plain toggle is enough here.
@@ -182,17 +226,15 @@ export const setApprovalStatus = onCall(async (request) => {
   requirePermission(caller, "approveHours");
   const callerCompanyId = caller.companyId;
 
-  const eventId = (request.data && request.data.eventId ? String(request.data.eventId) : "").trim();
-  const status = request.data && request.data.status;
-  const jobId: string | null | undefined =
-    request.data && "jobId" in request.data
-      ? request.data.jobId == null
-        ? null
-        : String(request.data.jobId)
-      : undefined;
-  if (!eventId || (status !== "pending" && status !== "approved")) {
-    throw new HttpsError("invalid-argument", "eventId and a valid status are required.");
+  // Declined (12/08): status pending | approved | declined; declining needs
+  // a reason, a restore from Declined can carry a note.
+  const parsed = setApprovalStatusSchema.safeParse(request.data ?? {});
+  if (!parsed.success) {
+    throw new HttpsError("invalid-argument", parsed.error.issues[0]?.message ?? "eventId and a valid status are required.");
   }
+  const { eventId, status } = parsed.data;
+  const jobId: string | null | undefined =
+    request.data && "jobId" in request.data ? (parsed.data.jobId ?? null) : undefined;
   // Task 4: only shifts on the caller's sites (rule 1).
   await requireShiftSite(caller, eventId);
 
@@ -208,6 +250,18 @@ export const setApprovalStatus = onCall(async (request) => {
   if (status === "approved" && isApproved(approvalSnap.data())) {
     throw new HttpsError("failed-precondition", APPROVED_SESSION_MESSAGE);
   }
+  // Declined (12/08): from Pending or Approved, finished shifts only.
+  const wasDeclined = isDeclined(approvalSnap.data());
+  if (status === "declined") {
+    if (wasDeclined) {
+      throw new HttpsError("failed-precondition", "This shift is already declined.");
+    }
+    if (!(await sessionIsFinished(callerCompanyId, eventId))) {
+      throw new HttpsError("failed-precondition", "Only a finished shift (clocked out) can be declined.");
+    }
+  }
+  const reason = status === "declined" ? parsed.data.reason ?? "" : "";
+  const note = wasDeclined && status !== "declined" ? parsed.data.note ?? "" : "";
 
   if (!approvalSnap.exists) {
     const healData = await buildSelfHealData(callerCompanyId, eventId);
@@ -239,14 +293,38 @@ export const setApprovalStatus = onCall(async (request) => {
     ...jobFields,
     ...autoBreakFields,
     ...overtimeFields,
+    // Declined (12/08): kept on the doc after a restore (decision 2).
+    ...(status === "declined"
+      ? {
+          declineReason: reason,
+          declinedByUid: request.auth.uid,
+          declinedByName: editorName,
+          declinedAt: admin.firestore.FieldValue.serverTimestamp(),
+        }
+      : {}),
   });
+  // Declined (12/08): copied onto the clock-in for the Employee App (it
+  // can't read timesheetApprovals). false after a restore.
+  if (status === "declined" || wasDeclined) {
+    const inRef = db.collection("companies").doc(callerCompanyId).collection("clockEvents").doc(eventId);
+    writeBatch.update(inRef, status === "declined" ? { declined: true, declineReason: reason } : { declined: false });
+  }
   if (previousStatus !== status) {
     writeBatch.create(
       approvalRef.collection("statusEdits").doc(),
-      statusEditEntry(callerCompanyId, eventId, status, previousStatus, request.auth.uid, editorName)
+      statusEditEntry(callerCompanyId, eventId, status, previousStatus, request.auth.uid, editorName, { reason, note })
     );
   }
   await writeBatch.commit();
+
+  // Declined (12/08, decision 5): the shift's clock-in-keyed alerts are
+  // hidden while it is declined (declinedShift on the alert, read by the
+  // Overview), shown again on a restore. Best effort - never fails the call.
+  if (status === "declined" || wasDeclined) {
+    await setDeclinedShiftOnAlerts(callerCompanyId, eventId, status === "declined").catch((err) =>
+      console.error("setApprovalStatus: alert flag failed", { companyId: callerCompanyId, eventId, err })
+    );
+  }
 
   return { success: true };
 });
@@ -344,7 +422,8 @@ export const setApprovalStatusBulk = onCall({ timeoutSeconds: 120 }, async (requ
       jobIdOverrides.set(eventId, jobIdByEventIdRaw[eventId] == null ? null : String(jobIdByEventIdRaw[eventId]));
     }
   }
-  const writable = eventIds.filter((id) => !missing.has(id));
+  // Declined (12/08): declined rows are skipped below, so never frozen here.
+  const writable = eventIds.filter((id, i) => !missing.has(id) && !isDeclined(approvalSnaps[i].data()));
   const overtimeFieldsByEventId = await resolveOvertimeFreezeFields(callerCompanyId, status, writable, jobIdOverrides);
 
   // Rows in groups of at most MAX_BATCH_WRITES writes (2 per row at most);
@@ -373,6 +452,8 @@ export const setApprovalStatusBulk = onCall({ timeoutSeconds: 120 }, async (requ
     // Approved = locked (Nov 29): an already-approved row in an "Approve
     // all" selection is left exactly as it is (never re-frozen).
     if (status === "approved" && isApproved(approvalSnaps[i].data())) return;
+    // Declined (12/08): never part of a bulk change - restore it one at a time.
+    if (isDeclined(approvalSnaps[i].data())) return;
     const healData = healDataByEventId.get(eventId);
     const updateFields = {
       ...statusFields,
@@ -432,8 +513,10 @@ export const deleteTimesheetSession = onCall(async (request) => {
     .doc(approvalId);
 
   // Approved = locked (Nov 29): set it to Pending before deleting it.
-  if (isApproved((await approvalRef.get()).data())) {
-    throw new HttpsError("failed-precondition", APPROVED_SESSION_MESSAGE);
+  // Declined (12/08): same - never deleted.
+  const approvalData = (await approvalRef.get()).data();
+  if (isLocked(approvalData)) {
+    throw new HttpsError("failed-precondition", lockedMessage(approvalData));
   }
 
   // Verify every event actually belongs to this company before deleting

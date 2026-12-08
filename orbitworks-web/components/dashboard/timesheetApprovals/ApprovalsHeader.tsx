@@ -13,6 +13,9 @@ export function ApprovalsHeader({
   weekEnd,
   atMin,
   pendingCount,
+  declinedCount,
+  declinedActive,
+  onToggleDeclined,
   onShiftRange,
   onSetDate,
 }: {
@@ -24,6 +27,11 @@ export function ApprovalsHeader({
   weekEnd: string;
   atMin: boolean;
   pendingCount: number;
+  // Declined (12/08): N = declined shifts in the current range + Site filter;
+  // the button switches the table to Status = Declined (and back).
+  declinedCount: number;
+  declinedActive: boolean;
+  onToggleDeclined: () => void;
   onShiftRange: (steps: number) => void;
   onSetDate: (date: string) => void;
 }) {
@@ -68,6 +76,18 @@ export function ApprovalsHeader({
         </p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={onToggleDeclined}
+          aria-pressed={declinedActive}
+          className={`rounded-md border px-3 py-1.5 text-sm font-medium ${
+            declinedActive
+              ? "border-red-600 bg-red-600 text-white"
+              : "border-gray-200 text-red-700 hover:border-red-300 hover:bg-red-50"
+          }`}
+        >
+          Declined ({declinedCount})
+        </button>
         <div className="flex rounded-md border border-gray-200 p-0.5">
           <button
             type="button"

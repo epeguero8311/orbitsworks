@@ -6,6 +6,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 const { computeAnalyticsWithOvertime } = await import("../lib/siteCostsOvertime.ts");
+const { computeDeclinedEventIds } = await import("../lib/reportComputations.ts");
 
 const ct = (day, hour, minute = 0) => Date.UTC(2026, 10, day, hour + 6, minute);
 const r2 = (n) => Math.round(n * 100) / 100;
@@ -102,4 +103,22 @@ test("frozen OT on approved shifts; live shift counts to now; site filter", () =
   );
   assert.deepEqual(filtered.siteReports.map((x) => x.siteId), ["B"]);
   assert.equal(r2(filtered.siteReports[0].otHours), 3.86);
+});
+
+test("Declined (12/08): a declined shift is dropped completely - hours, cost and the unapproved note", () => {
+  const events = [
+    ...shiftEvents("a", "e1", "A", ct(16, 8), ct(16, 16)),
+    { id: "b", employeeId: "e1", employeeName: "e1", siteId: "A", siteName: "Site A", type: "in", timestampMs: ct(17, 8) },
+    { id: "b-brk", employeeId: "e1", employeeName: "e1", siteId: "A", siteName: "Site A", type: "breakStart", timestampMs: ct(17, 12) },
+    { id: "b-brk2", employeeId: "e1", employeeName: "e1", siteId: "A", siteName: "Site A", type: "breakEnd", timestampMs: ct(17, 13) },
+    { id: "b-out", employeeId: "e1", employeeName: "e1", siteId: "A", siteName: "Site A", type: "out", timestampMs: ct(17, 18) },
+  ];
+  const status = new Map([["a", "approved"], ["b", "declined"]]);
+  const declined = computeDeclinedEventIds(events, status);
+  assert.deepEqual([...declined].sort(), ["b", "b-brk", "b-brk2", "b-out"]);
+
+  const res = run(events.filter((e) => !declined.has(e.id)), { unapprovedClockInIds: new Set(["b"]) });
+  assert.equal(r2(res.totalHours), 8);
+  assert.equal(r2(res.totalLaborCost), 120);
+  assert.equal(res.unapprovedHoursIncluded, 0);
 });

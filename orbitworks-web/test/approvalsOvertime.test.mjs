@@ -138,3 +138,26 @@ test("exports use the frozen OT of approved shifts", () => {
   assert.equal(rows[0].overtimeMinutes, 120);
   assert.equal(rows[0].pay, 8 * 15 + 2 * 22.5);
 });
+
+test("Declined (12/08): out of the OT run; approved shifts' frozen OT then shows the re-approve warning", () => {
+  // Mon-Fri 8h = 40h, Sat 8h -> 8h weekly OT on Sat (approved, frozen).
+  const week = evs([
+    ["mon", ct(16, 8), ct(16, 16)],
+    ["tue", ct(17, 8), ct(17, 16)],
+    ["wed", ct(18, 8), ct(18, 16)],
+    ["thu", ct(19, 8), ct(19, 16)],
+    ["fri", ct(20, 8), ct(20, 16)],
+    ["sat", ct(21, 8), ct(21, 16)],
+  ]);
+  const sat = { status: "approved", overtimeApplied: { overtimeMinutes: 480, settings: SNAPSHOT } };
+  const before = computeApprovalsOvertime(week, new Map([["sat", sat]]), SETTINGS);
+  assert.equal(before.get("sat").overtimeChanged, null);
+
+  const after = computeApprovalsOvertime(week, new Map([["sat", sat], ["wed", { status: "declined" }]]), SETTINGS);
+  assert.equal(after.has("wed"), false);
+  assert.equal(after.get("sat").overtimeMs, 8 * H); // frozen stays
+  assert.deepEqual(after.get("sat").overtimeChanged, { frozenMinutes: 480, liveMinutes: 0 });
+  // A pending Saturday just has no OT now.
+  const pendingSat = computeApprovalsOvertime(week, new Map([["wed", { status: "declined" }]]), SETTINGS);
+  assert.equal(pendingSat.get("sat").overtimeMs, 0);
+});

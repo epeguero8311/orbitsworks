@@ -5,7 +5,7 @@ import { ChevronLeft, ChevronRight, Info } from "lucide-react";
 import { APPROVED_LOCKED_INFO, formatTrailWhen } from "@/lib/approvalLock";
 import { useApprovalHistory } from "@/lib/hooks/useApprovalHistory";
 import type { ApprovalRow } from "@/lib/hooks/useTimesheetApprovals";
-import type { JobSite } from "@/lib/types";
+import type { ApprovalStatus, JobSite } from "@/lib/types";
 import { useSessionReview } from "@/lib/hooks/useSessionReview";
 import { breakLine, sessionBreaks } from "@/lib/sessionReview";
 import { ReferencePhoto } from "@/components/time/ReferencePhoto";
@@ -18,7 +18,7 @@ import { SessionComments } from "./SessionComments";
 import { SessionAlerts } from "./SessionAlerts";
 import { SessionTips } from "./SessionTips";
 
-type Status = "pending" | "approved";
+type Status = ApprovalStatus;
 
 type Props = {
   row: ApprovalRow;
@@ -131,10 +131,14 @@ function SessionReviewBody({
               )}
               <span
                 className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${
-                  status === "approved" ? "bg-green-50 text-green-700" : "bg-amber-50 text-amber-700"
+                  status === "approved"
+                    ? "bg-green-50 text-green-700"
+                    : status === "declined"
+                      ? "bg-red-50 text-red-700"
+                      : "bg-amber-50 text-amber-700"
                 }`}
               >
-                {status === "approved" ? "Approved" : "Pending"}
+                {status === "approved" ? "Approved" : status === "declined" ? "Declined" : "Pending"}
               </span>
               <button
                 type="button"
@@ -195,11 +199,21 @@ function SessionReviewBody({
           <ul className="space-y-1">
             {trail.edits.map((e) => (
               <li key={e.id} className="grid grid-cols-[6.5rem_minmax(0,1fr)_auto] gap-2 text-xs text-gray-600">
-                <span className={`font-medium ${e.status === "approved" ? "text-green-700" : "text-amber-700"}`}>
-                  {e.status === "approved" ? "Approved" : "Set to Pending"}
+                <span
+                  className={`font-medium ${
+                    e.status === "approved" ? "text-green-700" : e.status === "declined" ? "text-red-700" : "text-amber-700"
+                  }`}
+                >
+                  {e.status === "approved" ? "Approved" : e.status === "declined" ? "Declined" : "Set to Pending"}
                 </span>
                 <span className="truncate">{e.editedByName}</span>
                 <span className="whitespace-nowrap">{formatTrailWhen(e.editedAt?.toDate?.() ?? null)}</span>
+                {/* Declined (12/08): decline reason / restore note. */}
+                {(e.reason || e.note) && (
+                  <span className="col-span-3 break-words text-gray-500">
+                    {e.reason ? `Reason: ${e.reason}` : `Note: ${e.note}`}
+                  </span>
+                )}
               </li>
             ))}
           </ul>
@@ -208,6 +222,13 @@ function SessionReviewBody({
 
       {status === "approved" && d.isAdmin && (
         <p className="mt-3 rounded-md bg-gray-50 px-3 py-2 text-xs text-gray-600">{APPROVED_LOCKED_INFO}</p>
+      )}
+      {status === "declined" && (
+        <p className="mt-3 rounded-md bg-red-50 px-3 py-2 text-xs text-red-700">
+          Declined{row.declinedByName ? ` by ${row.declinedByName}` : ""}
+          {row.declineReason ? `: ${row.declineReason}` : ""}. Left out of every total; set it back to Pending or
+          Approved to change it.
+        </p>
       )}
 
       {r.pendingEmployeeId && (
@@ -311,7 +332,7 @@ function SessionReviewBody({
                 tipCents={row.tipCents}
                 lastEditedByName={row.tipUpdatedByName}
                 onSave={onSaveTip}
-                locked={status === "approved" || !canTip}
+                locked={status !== "pending" || !canTip}
                 lockedTitle={!canTip ? "Needs the Edit pay rates & wages permission" : undefined}
               />
             </div>
@@ -331,6 +352,28 @@ function SessionReviewBody({
       {/* Footer */}
       <div className="mt-6 flex flex-wrap items-center justify-end gap-2 border-t border-gray-200 pt-4">
         {statusError && <p className="mr-auto text-xs text-red-600">{statusError}</p>}
+        {/* Declined (12/08): decline from Pending/Approved; a declined
+            shift shows the two ways back (both ask for an optional note). */}
+        {canApprove && status === "declined" && (
+          <button
+            type="button"
+            disabled={statusSubmitting}
+            onClick={() => changeStatus("pending")}
+            className="rounded-md border border-gray-200 bg-white px-4 py-1.5 text-xs font-semibold text-gray-950 hover:border-gray-300 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            Set Pending
+          </button>
+        )}
+        {canApprove && status !== "declined" && (
+          <button
+            type="button"
+            disabled={statusSubmitting}
+            onClick={() => changeStatus("declined")}
+            className="rounded-md border border-red-200 bg-white px-4 py-1.5 text-xs font-semibold text-red-700 hover:border-red-300 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            Decline
+          </button>
+        )}
         {!canApprove ? null : status === "approved" ? (
           <button
             type="button"
@@ -347,7 +390,7 @@ function SessionReviewBody({
             onClick={() => changeStatus("approved")}
             className="rounded-md bg-accent px-4 py-1.5 text-xs font-semibold text-white hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {statusSubmitting ? "Approving..." : "Approve"}
+            {statusSubmitting ? "Approving..." : status === "declined" ? "Set Approved" : "Approve"}
           </button>
         )}
         <button

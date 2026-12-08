@@ -417,6 +417,9 @@ export type EmployeeHistoryDayRow = {
   breakHours: number;
   note: string;
   adjusted: boolean;
+  // Declined (12/08): kept as a 0-hour row with a red "Declined: reason"
+  // note - never in any total.
+  declined?: boolean;
   // Tips (Task 3): this session's tip in dollars (0 / missing = none).
   tips?: number;
 };
@@ -669,6 +672,8 @@ export function addEmployeeHistorySheet(
     row.getCell(D_PAY).value = { formula: showTips ? `D${r}*${exactWorked}+${L(D_TIPS)}${r}` : `D${r}*${exactWorked}` };
     row.getCell(D_PAY).numFmt = '"$"#,##0.00';
     row.getCell(NOTES).value = d.note || "-";
+    // Declined (12/08): red note.
+    if (d.declined) row.getCell(NOTES).font = { color: { argb: "FFDC2626" }, bold: true };
     row.getCell(NOTES).alignment = { wrapText: true, vertical: "middle" };
     row.getCell(ADJUSTED).value = d.adjusted ? "Adjusted" : "";
     row.getCell(WEEK_OF).value = d.weekLabel;
@@ -1295,6 +1300,8 @@ export function addEmployeeHistorySheetWithOvertime(
     };
     row.getCell(D_PAY).numFmt = '"$"#,##0.00';
     row.getCell(NOTES).value = d.note || "-";
+    // Declined (12/08): red note.
+    if (d.declined) row.getCell(NOTES).font = { color: { argb: "FFDC2626" }, bold: true };
     row.getCell(ADJUSTED).value = d.adjusted ? "Adjusted" : "";
     row.getCell(WEEK_OF).value = d.weekLabel;
   });

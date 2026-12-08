@@ -54,7 +54,7 @@ type EmployeeDocData = {
 // happens to exist for them.
 export function computeExcludedEventIds(
   events: EventWithDate[],
-  approvalStatusByClockInId: Map<string, "pending" | "approved">
+  approvalStatusByClockInId: Map<string, string>
 ): Set<string> {
   const excludedEventIds = new Set<string>();
   const eventsByEmployeeForGating = new Map<string, EventWithDate[]>();
@@ -102,6 +102,25 @@ export function computeExcludedEventIds(
   });
 
   return excludedEventIds;
+}
+
+// Declined (12/08): every event of a session whose clock-in is declined
+// (in, breaks, out) - Site Costs drops them completely. Same per-employee
+// walk as computeExcludedEventIds; events must be sorted by time.
+export function computeDeclinedEventIds(
+  events: { id: string; employeeId: string; type: string }[],
+  approvalStatusByClockInId: Map<string, string>
+): Set<string> {
+  const out = new Set<string>();
+  const declinedByEmployee = new Map<string, boolean>();
+  for (const event of events) {
+    if (event.type === "in") {
+      declinedByEmployee.set(event.employeeId, approvalStatusByClockInId.get(event.id) === "declined");
+    }
+    if (declinedByEmployee.get(event.employeeId)) out.add(event.id);
+    if (event.type === "out") declinedByEmployee.set(event.employeeId, false);
+  }
+  return out;
 }
 
 // Resolve each employee's default rate: a linked job's live rate

@@ -258,7 +258,7 @@ export function useReports() {
         const approvalsSnapshot = serverData
           ? { docs: serverData.approvals.filter((d) => String(d.data().date ?? "") >= narrowApprovalsStart) }
           : await getDocs(approvalsQuery);
-        const approvalStatusByClockInId = new Map<string, "pending" | "approved">();
+        const approvalStatusByClockInId = new Map<string, string>();
         // Auto Break settings frozen on an approved session at the moment
         // it was approved - same frozen-vs-live split the Timesheet
         // Approvals page already applies. Only populated for approved
@@ -287,7 +287,7 @@ export function useReports() {
         };
         approvalsSnapshot.docs.forEach((d) => {
           const data = d.data() as {
-            status?: "pending" | "approved";
+            status?: string;
             employeeId?: string;
             date?: string;
             jobId?: string | null;
@@ -485,7 +485,7 @@ export function useReports() {
               where("date", "<=", endDate)
             )
           );
-          const wideStatus = new Map<string, "pending" | "approved">();
+          const wideStatus = new Map<string, string>();
           const wideAutoBreak = new Map<string, { minutes: number; minShiftHours: number }>();
           const jobIdByClockInId = new Map<string, string | null>();
           const approvalJobById = new Map<string, { status?: string; jobId?: string | null }>();
@@ -493,7 +493,7 @@ export function useReports() {
           const frozenRatesByClockInId = new Map<string, { rate: number; overtimeRate: number | null }>();
           wideApprovals.docs.forEach((d) => {
             const data = d.data() as {
-              status?: "pending" | "approved";
+              status?: string;
               jobId?: string | null;
               autoBreakMinutesApplied?: number;
               autoBreakMinShiftHoursApplied?: number;

@@ -46,7 +46,9 @@ export function useServerAlerts() {
     const unsubscribe = onSnapshot(
       q,
       (snapshot) => {
-        const items: AlertItem[] = snapshot.docs.map((d) => {
+        // Declined (12/08): a declined shift's clock-in-keyed alerts are
+        // flagged declinedShift by setApprovalStatus - hidden while declined.
+        const items: AlertItem[] = snapshot.docs.filter((d) => d.get("declinedShift") !== true).map((d) => {
           const data = d.data() as Omit<MobileAlert, "id">;
           return {
             key: d.id,

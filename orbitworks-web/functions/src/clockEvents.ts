@@ -136,7 +136,10 @@ async function alertIfLateIntoApproved(
     .get();
   if (inSnap.empty) return;
   const approval = await companyRef.collection("timesheetApprovals").doc(inSnap.docs[0].id).get();
-  if (approval.data()?.status !== "approved") return;
+  const approvalStatus = approval.data()?.status;
+  // Declined (12/08): same alert for a declined timesheet (same type, so the
+  // phones' web-only filter keeps hiding it; only the message differs).
+  if (approvalStatus !== "approved" && approvalStatus !== "declined") return;
   await createAlertIfNew(
     {
       companyId,
@@ -145,7 +148,10 @@ async function alertIfLateIntoApproved(
       employeeName: (data.employeeName as string | undefined) ?? null,
       siteId: (data.siteId as string | null | undefined) ?? null,
       siteName: (data.siteName as string | undefined) ?? null,
-      message: "A punch saved offline synced into a timesheet that was already approved. Please review it.",
+      message:
+        approvalStatus === "declined"
+          ? "A punch saved offline synced into a timesheet that was declined. Please review it."
+          : "A punch saved offline synced into a timesheet that was already approved. Please review it.",
       eventId,
       employeeUpdateId: null,
       dateKey: localDateKey(eventTs.toDate()),
@@ -161,12 +167,13 @@ async function alertIfLateIntoApproved(
 // before it (raw timestamp - same lookup as alertIfLateIntoApproved; index
 // employeeId + type + timestamp). No approval doc (pre-cutover history) =
 // not approved.
-import { APPROVED_SESSION_MESSAGE, isApproved } from "./approvalLock";
+import { APPROVED_SESSION_MESSAGE, isLocked, lockedMessage } from "./approvalLock";
 export { APPROVED_SESSION_MESSAGE };
 
 // Approved = locked: is `ms` inside an approved session of this employee
 // (its clock-in at or before ms, its clock-out after ms or not yet)?
-async function insideApprovedSession(companyId: string, employeeId: string, ms: number): Promise<boolean> {
+// Declined (12/08): returns the lock message (approved or declined) or null.
+async function insideApprovedSession(companyId: string, employeeId: string, ms: number): Promise<string | null> {
   const companyRef = db.collection("companies").doc(companyId);
   const ts = admin.firestore.Timestamp.fromMillis(ms);
   const inSnap = await companyRef
@@ -177,9 +184,12 @@ async function insideApprovedSession(companyId: string, employeeId: string, ms: 
     .orderBy("timestamp", "desc")
     .limit(1)
     .get();
-  if (inSnap.empty) return false;
+  if (inSnap.empty) return null;
   const clockIn = inSnap.docs[0];
-  if (!isApproved((await companyRef.collection("timesheetApprovals").doc(clockIn.id).get()).data())) return false;
+  // Declined (12/08): locked too.
+  const approval = (await companyRef.collection("timesheetApprovals").doc(clockIn.id).get()).data();
+  if (!isLocked(approval)) return null;
+  const message = lockedMessage(approval);
   // Existing index (employeeId + timestamp ASC): the events after the
   // clock-in, first "out" or next "in" ends the session.
   const after = await companyRef
@@ -190,12 +200,12 @@ async function insideApprovedSession(companyId: string, employeeId: string, ms: 
     .limit(50)
     .get();
   const end = after.docs.find((d) => d.data().type === "out" || d.data().type === "in");
-  if (!end) return true; // still open
-  return (end.data().timestamp as admin.firestore.Timestamp).toMillis() >= ms;
+  if (!end) return message; // still open
+  return (end.data().timestamp as admin.firestore.Timestamp).toMillis() >= ms ? message : null;
 }
 
 // Approved = locked: does an approved session START between fromMs and toMs?
-async function approvedSessionStartsBetween(companyId: string, employeeId: string, fromMs: number, toMs: number): Promise<boolean> {
+async function approvedSessionStartsBetween(companyId: string, employeeId: string, fromMs: number, toMs: number): Promise<string | null> {
   const companyRef = db.collection("companies").doc(companyId);
   // Existing index (employeeId + timestamp ASC), "in" filtered here.
   const evs = await companyRef
@@ -206,16 +216,19 @@ async function approvedSessionStartsBetween(companyId: string, employeeId: strin
     .orderBy("timestamp", "asc")
     .get();
   for (const d of evs.docs.filter((x) => x.data().type === "in")) {
-    if (isApproved((await companyRef.collection("timesheetApprovals").doc(d.id).get()).data())) return true;
+    const approval = (await companyRef.collection("timesheetApprovals").doc(d.id).get()).data();
+    if (isLocked(approval)) return lockedMessage(approval);
   }
-  return false;
+  return null;
 }
 
-async function sessionIsApproved(
+// Declined (12/08): returns the message to refuse with (approved or
+// declined session), or null when the session is open to edits.
+async function sessionLockMessage(
   companyId: string,
   eventId: string,
   event: { employeeId?: string; type?: string; timestamp?: admin.firestore.Timestamp }
-): Promise<boolean> {
+): Promise<string | null> {
   const companyRef = db.collection("companies").doc(companyId);
   let clockInId: string | null = null;
   if (event.type === "in") {
@@ -231,9 +244,9 @@ async function sessionIsApproved(
       .get();
     if (!inSnap.empty) clockInId = inSnap.docs[0].id;
   }
-  if (!clockInId) return false;
-  const approval = await companyRef.collection("timesheetApprovals").doc(clockInId).get();
-  return approval.data()?.status === "approved";
+  if (!clockInId) return null;
+  const approval = (await companyRef.collection("timesheetApprovals").doc(clockInId).get()).data();
+  return isLocked(approval) ? lockedMessage(approval) : null;
 }
 
 // Task 5: events whose site the SERVER already picked before the write
@@ -1014,8 +1027,9 @@ export const correctClockEvent = onCall(async (request) => {
     throw new HttpsError("failed-precondition", "Clock event has no existing timestamp to correct.");
   }
 
-  if (await sessionIsApproved(callerCompanyId, eventId, event)) {
-    throw new HttpsError("failed-precondition", APPROVED_SESSION_MESSAGE);
+  {
+    const lockMessage = await sessionLockMessage(callerCompanyId, eventId, event);
+    if (lockMessage) throw new HttpsError("failed-precondition", lockMessage);
   }
 
   // Order check: the corrected time must stay strictly between this
@@ -1129,8 +1143,9 @@ export const reassignClockEvent = onCall({ secrets: [REKOGNITION_ACCESS_KEY_ID, 
     throw new HttpsError("failed-precondition", "Event is already assigned to that employee.");
   }
 
-  if (await sessionIsApproved(callerCompanyId, eventId, event)) {
-    throw new HttpsError("failed-precondition", APPROVED_SESSION_MESSAGE);
+  {
+    const lockMessage = await sessionLockMessage(callerCompanyId, eventId, event);
+    if (lockMessage) throw new HttpsError("failed-precondition", lockMessage);
   }
 
   const newEmployeeRef = db
@@ -1274,8 +1289,8 @@ export const reassignClockSession = onCall({ secrets: [REKOGNITION_ACCESS_KEY_ID
 
     const approvalRef = companyRef.collection("timesheetApprovals").doc(clockInEventId);
     const approvalSnap = await tx.get(approvalRef);
-    if (approvalSnap.data()?.status === "approved") {
-      throw new HttpsError("failed-precondition", APPROVED_SESSION_MESSAGE);
+    if (isLocked(approvalSnap.data())) {
+      throw new HttpsError("failed-precondition", lockedMessage(approvalSnap.data()));
     }
 
     const newEmployeeSnap = await tx.get(companyRef.collection("employees").doc(newEmployeeId));
@@ -1448,8 +1463,8 @@ export const assignSessionSite = onCall(async (request) => {
     throw new HttpsError("not-found", "Timesheet approval not found.");
   }
   // Approved = locked (Nov 29): the job site too.
-  if (isApproved(approvalSnap.data())) {
-    throw new HttpsError("failed-precondition", APPROVED_SESSION_MESSAGE);
+  if (isLocked(approvalSnap.data())) {
+    throw new HttpsError("failed-precondition", lockedMessage(approvalSnap.data()));
   }
   const site = siteSnap.data() as {
     name?: string;
@@ -1643,13 +1658,11 @@ export const addManualTimestamp = onCall(async (request) => {
   {
     const inMs = toTimestamp(clockInTime).toMillis();
     const outMs = clockOutTime ? toTimestamp(clockOutTime).toMillis() : inMs;
-    if (
-      (await insideApprovedSession(callerCompanyId, employeeId, inMs)) ||
-      (await insideApprovedSession(callerCompanyId, employeeId, outMs)) ||
-      (await approvedSessionStartsBetween(callerCompanyId, employeeId, Math.min(inMs, outMs), Math.max(inMs, outMs)))
-    ) {
-      throw new HttpsError("failed-precondition", APPROVED_SESSION_MESSAGE);
-    }
+    const lockMessage =
+      (await insideApprovedSession(callerCompanyId, employeeId, inMs)) ??
+      (await insideApprovedSession(callerCompanyId, employeeId, outMs)) ??
+      (await approvedSessionStartsBetween(callerCompanyId, employeeId, Math.min(inMs, outMs), Math.max(inMs, outMs)));
+    if (lockMessage) throw new HttpsError("failed-precondition", lockMessage);
   }
 
   const eventsRef = db.collection("companies").doc(callerCompanyId).collection("clockEvents");

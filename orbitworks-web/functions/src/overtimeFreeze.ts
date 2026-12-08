@@ -49,7 +49,7 @@ type ApprovalData = {
 
 export async function resolveOvertimeFreezeFields(
   companyId: string,
-  status: "pending" | "approved",
+  status: "pending" | "approved" | "declined",
   eventIds: string[],
   // Job picked in THIS approval call per event (null = "(Default)"). An
   // event not in the map keeps the job already on its approval doc.
@@ -121,6 +121,9 @@ export async function resolveOvertimeFreezeFields(
     const approvalSnaps =
       shifts.length > 0 ? await db.getAll(...shifts.map((s) => companyRef.collection("timesheetApprovals").doc(s.id))) : [];
     const frozenAutoBreak = new Map<string, { minutes: number; minimumShiftHours: number }>();
+    // Declined (12/08): a declined shift never counts toward the week's OT
+    // (one being restored to Approved right now does).
+    const declined = new Set<string>();
     // Only docs that HAVE a jobId field (null = main job picked) - an
     // absent field falls to the scheduled job below (Step 6).
     const docJobId = new Map<string, string | null>();
@@ -128,6 +131,7 @@ export async function resolveOvertimeFreezeFields(
       const a = snap.data() as ApprovalData | undefined;
       if (a && a.jobId !== undefined) docJobId.set(snap.id, a.jobId ?? null);
       if (approving.has(snap.id)) return;
+      if (a?.status === "declined") declined.add(snap.id);
       if (a?.status === "approved") {
         frozenAutoBreak.set(snap.id, {
           minutes: a.autoBreakMinutesApplied ?? 0,
@@ -135,7 +139,7 @@ export async function resolveOvertimeFreezeFields(
         });
       }
     });
-    const inputs: OvertimeShiftInput[] = shifts.map((s) => {
+    const inputs: OvertimeShiftInput[] = shifts.filter((s) => !declined.has(s.id)).map((s) => {
       const ab = frozenAutoBreak.get(s.id);
       return ab ? { ...s, autoBreak: ab } : s;
     });

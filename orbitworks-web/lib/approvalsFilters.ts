@@ -16,7 +16,8 @@ export type YesNo = "" | "yes" | "no";
 export type ApprovalsFilters = {
   siteId: string; // "" any, "__none__" = no site
   company: string; // "" any, else the company name shown in the row
-  status: "" | "pending" | "approved";
+  // Declined (12/08): "" and Pending/Approved never show declined rows.
+  status: "" | "pending" | "approved" | "declined";
   overHours: string; // worked strictly more than this many hours ("" off)
   underHours: string; // worked strictly less than this many hours ("" off)
   jobId: string; // "" any, NO_JOB = Not specified, CUSTOM_JOB = Customized (column: job)
@@ -72,7 +73,7 @@ export type FilterableApprovalRow = {
   siteId: string | null;
   siteName: string;
   companyName: string;
-  status: "pending" | "approved";
+  status: "pending" | "approved" | "declined";
   hours: number | null;
   breakHours: number | null;
   overtimeHours: number | null;
@@ -124,7 +125,7 @@ export function filterApprovalRows<T extends FilterableApprovalRow>(
   return rows.filter((r) => {
     if (f.siteId && (f.siteId === NO_SITE ? !!r.siteId : r.siteId !== f.siteId)) return false;
     if (f.company && r.companyName !== f.company) return false;
-    if (f.status && r.status !== f.status) return false;
+    if (f.status ? r.status !== f.status : r.status === "declined") return false;
     if (over != null || under != null) {
       // A shift still clocked in has no worked hours yet - it never matches.
       const w = workedHours(r);

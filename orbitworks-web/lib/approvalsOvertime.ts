@@ -50,7 +50,10 @@ export function computeApprovalsOvertime(
   approvals: Map<string, ApprovalForOvertime>,
   settings: OvertimeSettings
 ): Map<string, ApprovalOvertimeInfo> {
-  const shifts = pairReportShifts(events);
+  // Declined (12/08): a declined shift is out of the OT run entirely (no
+  // entry in the result); approved shifts whose live OT moves because of it
+  // get the existing re-approve warning.
+  const shifts = pairReportShifts(events).filter((s) => approvals.get(s.id)?.status !== "declined");
   const baseInputs: OvertimeShiftInput[] = shifts.map((s) => {
     const a = approvals.get(s.id);
     const approved = a?.status === "approved";

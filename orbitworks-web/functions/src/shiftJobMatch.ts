@@ -12,7 +12,7 @@
 import * as admin from "firebase-admin";
 import { onDocumentWritten } from "firebase-functions/v2/firestore";
 import { db } from "./shared";
-import { isApproved } from "./approvalLock";
+import { isLocked } from "./approvalLock";
 import { clockOutShift, matchClockIn, matchWindowStart, type MatchSession, type MatchShift } from "./shiftMatchModel";
 import { shiftAddDays, zonedDayKey, zonedMs } from "./shiftTimeModel";
 import { DEFAULT_OVERTIME_TIME_ZONE } from "./overtime";
@@ -139,7 +139,8 @@ export async function rematchClockIn(
     const [inSnap, approvalSnap] = await Promise.all([tx.get(inRef), tx.get(approvalRef)]);
     const data = inSnap.data();
     if (!data || data.type !== "in" || typeof data.employeeId !== "string" || !data.employeeId) return "skipped";
-    if (isApproved(approvalSnap.data())) return "approved";
+    // Declined (12/08): locked like approved - never rematched.
+    if (isLocked(approvalSnap.data())) return "approved";
     const ts = (data.adjustedTimestamp ?? data.timestamp) as admin.firestore.Timestamp | undefined;
     if (!ts || typeof ts.toMillis !== "function") return "skipped";
     const ms = ts.toMillis();
@@ -267,7 +268,7 @@ export async function stampClockOuts(
   for (let i = 0; i < near.length; i++) {
     const se = near[i];
     const outId = se.outId as string;
-    if (isApproved(approvals[i].data())) continue;
+    if (isLocked(approvals[i].data())) continue;
     const span = clockOutShift(se, sessions, spans);
     const check: ShiftCheck = span ? shiftCheckFor(span, true) : null;
     if (sameShiftCheck(dataById.get(outId)?.shiftCheck, check)) continue;

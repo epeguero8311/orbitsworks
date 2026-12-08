@@ -1,18 +1,19 @@
 "use client";
 
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
-import { APPROVED_LOCKED_TITLE } from "@/lib/approvalLock";
+import { APPROVED_LOCKED_TITLE, DECLINED_LOCKED_TITLE } from "@/lib/approvalLock";
 
 // Punch capture fix (12/06): a break with no clock-in has its own row.
 const MISSING_CLOCK_IN_TITLE = "No clock-in for this break - add the missing clock-in in Time Tracking first";
 import { jobOrNoJobLabel } from "@/lib/jobLabels";
 import { Pencil, Trash2, Plus, ShieldAlert, MessageSquare, Settings2, SlidersHorizontal } from "lucide-react";
 import type { ApprovalRow } from "@/lib/hooks/useTimesheetApprovals";
-import type { ClockEvent, Job } from "@/lib/types";
+import type { ApprovalStatus, ClockEvent, Job } from "@/lib/types";
 import { useSites } from "@/lib/hooks/useSites";
 import { worstSeverity } from "@/lib/sessionWarnings";
 import ClockEventDetailModal from "@/components/dashboard/ClockEventDetailModal";
 import ConfirmDeleteSessionModal from "@/components/dashboard/timesheetApprovals/ConfirmDeleteSessionModal";
+import DeclineShiftModal from "@/components/dashboard/timesheetApprovals/DeclineShiftModal";
 import { useAdminAccess } from "@/lib/hooks/useAdminAccess";
 import SessionReviewModal from "@/components/dashboard/timesheetApprovals/sessionReview/SessionReviewModal";
 import { sessionStartMs } from "@/lib/sessionReview";
@@ -88,8 +89,9 @@ export function ApprovalsTable({
   jobs: Job[];
   onSetStatus: (
     eventId: string,
-    status: "pending" | "approved",
-    jobId?: string | null
+    status: ApprovalStatus,
+    jobId?: string | null,
+    extra?: { reason?: string; note?: string }
   ) => Promise<void>;
   onSetStatusBulk: (
     eventIds: string[],
@@ -126,6 +128,8 @@ export function ApprovalsTable({
   const canTip = can("editPay");
   const [editingRow, setEditingRow] = useState<ApprovalRow | null>(null);
   const [deletingRow, setDeletingRow] = useState<ApprovalRow | null>(null);
+  // Declined (12/08): the row being declined / restored, and to what.
+  const [declineTarget, setDeclineTarget] = useState<{ row: ApprovalRow; to: ApprovalStatus } | null>(null);
   // Session review: tracked by key, so the modal always shows the live row
   // (an edit, reassign or approval re-renders it with the new values).
   const [reviewKey, setReviewKey] = useState<string | null>(null);
@@ -137,7 +141,7 @@ export function ApprovalsTable({
   // the real value arrives) makes every change feel instant regardless of
   // that round-trip time.
   const [optimisticStatus, setOptimisticStatus] = useState<
-    Map<string, "pending" | "approved">
+    Map<string, ApprovalStatus>
   >(new Map());
   // Job picked in the dropdown but not yet saved - "" means "(Default)".
   // Only written to the approval doc when the row's status becomes
@@ -194,7 +198,8 @@ export function ApprovalsTable({
   }
 
   // Punch capture fix: a break with no clock-in can't be approved.
-  const selectableRows = rows.filter((r) => !r.missingClockIn);
+  // Declined (12/08): no bulk changes on declined rows.
+  const selectableRows = rows.filter((r) => !r.missingClockIn && r.status !== "declined");
   const allSelected = selectableRows.length > 0 && selectableRows.every((r) => selectedKeys.has(r.key));
   const someSelected = selectableRows.some((r) => selectedKeys.has(r.key));
 
@@ -274,7 +279,23 @@ export function ApprovalsTable({
     }
   }
 
-  async function handleStatusChange(row: ApprovalRow, status: "pending" | "approved") {
+  // Declined (12/08): decline / restore go through DeclineShiftModal, which
+  // shows the server's error itself (e.g. shift not finished).
+  async function confirmDeclineChange(row: ApprovalRow, to: ApprovalStatus, text: string) {
+    await onSetStatus(
+      row.eventId,
+      to,
+      to === "approved" ? effectiveJobId(row) || null : undefined,
+      to === "declined" ? { reason: text } : text ? { note: text } : undefined
+    );
+    setOptimisticStatus((prev) => new Map(prev).set(row.key, to));
+  }
+
+  async function handleStatusChange(row: ApprovalRow, status: ApprovalStatus) {
+    if (status === "declined" || (optimisticStatus.get(row.key) ?? row.status) === "declined") {
+      setDeclineTarget({ row, to: status });
+      return;
+    }
     setOptimisticStatus((prev) => new Map(prev).set(row.key, status));
     try {
       await onSetStatus(row.eventId, status, status === "approved" ? effectiveJobId(row) || null : undefined);
@@ -327,7 +348,7 @@ export function ApprovalsTable({
   function renderCell(
     key: ApprovalsColumnKey,
     row: ApprovalRow,
-    displayStatus: "pending" | "approved",
+    displayStatus: ApprovalStatus,
     worst: ReturnType<typeof worstSeverity>
   ) {
     switch (key) {
@@ -403,8 +424,8 @@ export function ApprovalsTable({
               value={effectiveJobId(row)}
               onChange={(e) => handleJobChange(row, e.target.value)}
               // Approved = locked (Nov 29): set to Pending to change the job.
-              disabled={!canApprove || (optimisticStatus.get(row.key) ?? row.status) === "approved"}
-              title={!canApprove ? "Needs the Approve hours permission" : (optimisticStatus.get(row.key) ?? row.status) === "approved" ? APPROVED_LOCKED_TITLE : undefined}
+              disabled={!canApprove || (optimisticStatus.get(row.key) ?? row.status) !== "pending"}
+              title={!canApprove ? "Needs the Approve hours permission" : (optimisticStatus.get(row.key) ?? row.status) === "approved" ? APPROVED_LOCKED_TITLE : (optimisticStatus.get(row.key) ?? row.status) === "declined" ? DECLINED_LOCKED_TITLE : undefined}
               className="w-full max-w-[160px] rounded-md border border-gray-200 px-2 py-1.5 text-xs text-gray-950 outline-none focus:border-accent focus:ring-1 focus:ring-accent disabled:cursor-not-allowed disabled:bg-gray-50 disabled:text-gray-500"
             >
               <option value="">{defaultJobLabel(row)}</option>
@@ -441,29 +462,61 @@ export function ApprovalsTable({
         return (
           <td className="px-3 py-4 xl:px-4 xl:py-5">
             <div className="flex items-center gap-2">
-              <select
-                value={displayStatus}
-                onChange={(e) => handleStatusChange(row, e.target.value as "pending" | "approved")}
-                disabled={!canApprove || row.missingClockIn}
-                title={!canApprove ? "Needs the Approve hours permission" : row.missingClockIn ? MISSING_CLOCK_IN_TITLE : undefined}
-                className={`min-w-[88px] shrink-0 rounded-full border-0 px-2.5 py-1 text-xs font-medium outline-none ${
-                  displayStatus === "approved"
-                    ? "bg-green-50 text-green-700"
-                    : "bg-amber-50 text-amber-700"
-                }`}
-              >
-                <option value="pending">Pending</option>
-                <option value="approved">Approved</option>
-              </select>
+              {displayStatus === "declined" ? (
+                // Declined (12/08): a red tag + the two ways back.
+                <span className="flex flex-wrap items-center gap-1.5">
+                  <span
+                    className="shrink-0 rounded-full bg-red-50 px-2.5 py-1 text-xs font-medium text-red-700"
+                    title={row.declineReason ? `Declined: ${row.declineReason}` : undefined}
+                  >
+                    Declined
+                  </span>
+                  {canApprove && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setDeclineTarget({ row, to: "pending" })}
+                        className="rounded-md border border-gray-200 px-2 py-0.5 text-xs font-medium text-gray-700 hover:border-gray-300"
+                      >
+                        Set Pending
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeclineTarget({ row, to: "approved" })}
+                        className="rounded-md border border-gray-200 px-2 py-0.5 text-xs font-medium text-gray-700 hover:border-gray-300"
+                      >
+                        Set Approved
+                      </button>
+                    </>
+                  )}
+                </span>
+              ) : (
+                <select
+                  value={displayStatus}
+                  onChange={(e) => handleStatusChange(row, e.target.value as ApprovalStatus)}
+                  disabled={!canApprove || row.missingClockIn}
+                  title={!canApprove ? "Needs the Approve hours permission" : row.missingClockIn ? MISSING_CLOCK_IN_TITLE : undefined}
+                  className={`min-w-[88px] shrink-0 rounded-full border-0 px-2.5 py-1 text-xs font-medium outline-none ${
+                    displayStatus === "approved"
+                      ? "bg-green-50 text-green-700"
+                      : "bg-amber-50 text-amber-700"
+                  }`}
+                >
+                  <option value="pending">Pending</option>
+                  <option value="approved">Approved</option>
+                  <option value="declined">Decline...</option>
+                </select>
+              )}
               <div className="flex shrink-0 items-center gap-1">
                 <button
                   type="button"
-                  onClick={() => displayStatus !== "approved" && !row.missingClockIn && setEditingRow(row)}
+                  onClick={() => displayStatus === "pending" && !row.missingClockIn && setEditingRow(row)}
                   // Read-only without Approve hours: the modal still opens to view.
-                  disabled={(canApprove && displayStatus === "approved") || row.missingClockIn}
+                  // Declined (12/08): locked like Approved.
+                  disabled={(canApprove && displayStatus !== "pending") || row.missingClockIn}
                   className="rounded-md p-1 text-gray-600 hover:bg-gray-100 disabled:cursor-not-allowed disabled:text-gray-300 disabled:hover:bg-transparent"
-                  aria-label={displayStatus === "approved" ? "Set to Pending to edit" : "Edit timestamp"}
-                  title={displayStatus === "approved" ? "Set to Pending to edit" : undefined}
+                  aria-label={displayStatus !== "pending" ? "Set to Pending to edit" : "Edit timestamp"}
+                  title={displayStatus !== "pending" ? "Set to Pending to edit" : undefined}
                 >
                   <Pencil className="h-4 w-4" />
                 </button>
@@ -471,8 +524,8 @@ export function ApprovalsTable({
                   type="button"
                   onClick={() => setDeletingRow(row)}
                   // Approved = locked (Nov 29): set to Pending to delete it.
-                  disabled={!canApprove || displayStatus === "approved" || row.missingClockIn}
-                  title={!canApprove ? "Needs the Approve hours permission" : displayStatus === "approved" ? APPROVED_LOCKED_TITLE : undefined}
+                  disabled={!canApprove || displayStatus !== "pending" || row.missingClockIn}
+                  title={!canApprove ? "Needs the Approve hours permission" : displayStatus === "approved" ? APPROVED_LOCKED_TITLE : displayStatus === "declined" ? DECLINED_LOCKED_TITLE : undefined}
                   className="rounded-md p-1 text-gray-600 hover:bg-red-50 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-gray-600"
                   aria-label="Delete session"
                 >
@@ -518,7 +571,7 @@ export function ApprovalsTable({
             type="checkbox"
             checked={selectedKeys.has(row.key)}
             onChange={() => toggleRowSelected(row.key)}
-            disabled={!canApprove || row.missingClockIn}
+            disabled={!canApprove || row.missingClockIn || displayStatus === "declined"}
             aria-label={`Select ${row.employeeName}`}
             className="h-4 w-4 rounded border-gray-300"
           />
@@ -683,6 +736,20 @@ export function ApprovalsTable({
           event={editingRow.clockInEvent}
           allEvents={editEvents}
           onClose={() => setEditingRow(null)}
+        />
+      )}
+
+      {declineTarget && (
+        <DeclineShiftModal
+          employeeName={declineTarget.row.employeeName}
+          dateLabel={new Date(`${declineTarget.row.date}T00:00:00`).toLocaleDateString(undefined, {
+            month: "long",
+            day: "numeric",
+            year: "numeric",
+          })}
+          target={declineTarget.to === "declined" ? "declined" : declineTarget.to}
+          onClose={() => setDeclineTarget(null)}
+          onConfirm={(text) => confirmDeclineChange(declineTarget.row, declineTarget.to, text)}
         />
       )}
 

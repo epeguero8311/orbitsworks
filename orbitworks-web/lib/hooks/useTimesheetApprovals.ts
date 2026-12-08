@@ -27,7 +27,7 @@ import { useAdminAccess } from "@/lib/hooks/useAdminAccess";
 import { fetchShiftData, SERVER_REFRESH_MS, type ServerShiftOvertime, pollWhileVisible } from "@/lib/shiftData";
 import { sessionComments, type EventComment } from "@/lib/clockEventComments";
 import { pickedSessionJobId } from "@/lib/sessionJob";
-import type { ClockEvent, Flag, ShiftNote, SiteExit, TimesheetApproval } from "@/lib/types";
+import type { ApprovalStatus, ClockEvent, Flag, ShiftNote, SiteExit, TimesheetApproval } from "@/lib/types";
 import { BulkPartialError, chunkIds, realFailures, type BulkFailure } from "@/lib/bulkResult";
 
 // Audit 12/02: setApprovalStatusBulk takes 250 rows per call.
@@ -50,7 +50,10 @@ export type ApprovalRow = {
   // Columns (Task 2) Regular Hours / Overtime.
   regularHours: number | null;
   overtimeHours: number | null;
-  status: "pending" | "approved";
+  status: ApprovalStatus;
+  // Declined (12/08): the reason and who declined it (kept after a restore).
+  declineReason: string | null;
+  declinedByName: string | null;
   eventId: string;
   clockInEvent: ClockEvent;
   clockOutEvent: ClockEvent;
@@ -367,6 +370,8 @@ export function useTimesheetApprovals(startDate: string, endDate: string = start
           regularHours: null,
           overtimeHours: null,
           status: "pending",
+          declineReason: null,
+          declinedByName: null,
           eventId: first.id,
           clockInEvent,
           clockOutEvent,
@@ -464,7 +469,8 @@ export function useTimesheetApprovals(startDate: string, endDate: string = start
             // Overtime ON: Automatic Break once per day (decision 4).
             const otInfo = otInfoById.get(pendingIn.id);
             const breakHours = (otInfo ? otInfo.breakMs : effectiveBreakMs) / (1000 * 60 * 60);
-            cumulativeWeekHours += hours - breakHours;
+            // Declined (12/08): out of the week's running total.
+            if (approval?.status !== "declined") cumulativeWeekHours += hours - breakHours;
             const overtimeHours = otInfo ? otInfo.overtimeMs / (1000 * 60 * 60) : null;
             const regularHours = overtimeHours === null ? null : Math.max(0, hours - breakHours - overtimeHours);
             const overrideEventId = approval?.flags?.find(
@@ -489,6 +495,8 @@ export function useTimesheetApprovals(startDate: string, endDate: string = start
               regularHours,
               overtimeHours,
               status: approval?.status ?? "pending",
+              declineReason: approval?.declineReason ?? null,
+              declinedByName: approval?.declinedByName ?? null,
               eventId: pendingIn.id,
               clockInEvent,
               clockOutEvent,
@@ -607,13 +615,15 @@ export function useTimesheetApprovals(startDate: string, endDate: string = start
     afterWrite();
   };
 
+  // Declined (12/08): extra.reason to decline, extra.note on a restore.
   const setApprovalStatus = async (
     eventId: string,
-    status: "pending" | "approved",
-    jobId?: string | null
+    status: ApprovalStatus,
+    jobId?: string | null,
+    extra?: { reason?: string; note?: string }
   ) => {
     const fn = httpsCallable(functions, "setApprovalStatus");
-    await fn({ eventId, status, jobId });
+    await fn({ eventId, status, jobId, ...extra });
     afterWrite();
   };
 

@@ -109,6 +109,7 @@ export function ApprovalsFilterPanel({
             <option value="">Any</option>
             <option value="pending">Pending</option>
             <option value="approved">Approved</option>
+            <option value="declined">Declined</option>
           </select>
         </Field>
         <Field label="Worked over (hours)">

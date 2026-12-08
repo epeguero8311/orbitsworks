@@ -35,6 +35,9 @@ export type EmployeeHistoryDayRow = {
   breakHours: number;
   note: string;
   adjusted: boolean;
+  // Declined (12/08): kept as a 0-hour row with a red "Declined: reason"
+  // note - never in any total.
+  declined?: boolean;
   // Tips (Task 3): this session's tip in dollars (0 while Tips is OFF).
   tips: number;
 };
@@ -189,6 +192,8 @@ export function useEmployeeTimesheet() {
         // Overtime ON only: every closed session (incl. the week's earlier
         // days), with its row, for the shared overtime function.
         const otSessions: { input: OvertimeShiftInput; row: EmployeeHistoryDayRow }[] = [];
+        // Declined (12/08): declined shifts, out of every total and the OT run.
+        const declinedOtRows: { ms: number; dayKey: string; weekKey: string; row: EmployeeHistoryDayRow }[] = [];
 
         for (const event of events) {
           if (event.note && event.type !== "in") sessionNotes.push(event.note);
@@ -234,7 +239,8 @@ export function useEmployeeTimesheet() {
               // in the company time zone - was the browser's week turned
               // into a UTC date.
               const weekKey = overtimeWeekKey(overtimeDayKey(pendingIn.timestamp.toMillis(), settings.timeZone), 1);
-              weeklyMs.set(weekKey, (weeklyMs.get(weekKey) ?? 0) + netMs);
+              const isDeclined = approval?.status === "declined";
+              if (!isDeclined) weeklyMs.set(weekKey, (weeklyMs.get(weekKey) ?? 0) + netMs);
 
               const row: EmployeeHistoryDayRow = {
                 dateLabel: pendingIn.timestamp.toDate().toLocaleDateString(undefined, {
@@ -263,7 +269,18 @@ export function useEmployeeTimesheet() {
                 tips:
                   settings.tipsEnabled && typeof approval?.tipCents === "number" ? approval.tipCents / 100 : 0,
               };
-              if (otSettings) {
+              if (isDeclined) {
+                row.declined = true;
+                row.hours = 0;
+                row.breakHours = 0;
+                row.tips = 0;
+                row.note = [`Declined: ${approval?.declineReason ?? ""}`.trim(), row.note].filter(Boolean).join("; ");
+              }
+              if (isDeclined && otSettings) {
+                const ms = pendingIn.timestamp.toMillis();
+                const dayKey = overtimeDayKey(ms, otSettings.timeZone);
+                declinedOtRows.push({ ms, dayKey, weekKey: overtimeWeekKey(dayKey, otSettings.weekStartsOn), row });
+              } else if (otSettings) {
                 // Step 6: approved / kept job -> the shift's job -> main.
                 const sessionJobId = resolveSessionJobId(approval, pendingIn.scheduledJobId, employeeData.jobId, (id) =>
                   jobsMap.has(id)
@@ -339,6 +356,7 @@ export function useEmployeeTimesheet() {
           const weekLabelOf = (weekKey: string) =>
             new Date(`${weekKey}T00:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" });
           const rows: EmployeeHistoryOvertimeExport["rows"] = [];
+          const rowMs: number[] = [];
           const weekKeys: string[] = [];
           result.shifts.forEach((r) => {
             if (r.dayKey < startDate || r.dayKey > endDate) return;
@@ -351,6 +369,7 @@ export function useEmployeeTimesheet() {
             const breakMs =
               typeof all?.workedMinutes === "number" ? Math.max(0, r.grossMs - all.workedMinutes * 60 * 1000) : r.breakMs;
             const overtimeMs = typeof all?.overtimeMinutes === "number" ? all.overtimeMinutes * 60 * 1000 : r.overtimeMs;
+            rowMs.push(session.input.startMs);
             rows.push({
               ...session.row,
               weekLabel: weekLabelOf(r.weekKey),
@@ -363,6 +382,22 @@ export function useEmployeeTimesheet() {
               ratesFrozen: session.input.frozenRates !== undefined,
             });
           });
+          // Declined (12/08): 0-hour rows, merged back in time order.
+          for (const d of declinedOtRows) {
+            if (d.dayKey < startDate || d.dayKey > endDate) continue;
+            const at = rowMs.findIndex((ms) => ms > d.ms);
+            const idx = at === -1 ? rows.length : at;
+            rowMs.splice(idx, 0, d.ms);
+            rows.splice(idx, 0, {
+              ...d.row,
+              weekLabel: weekLabelOf(d.weekKey),
+              jobId: null,
+              jobName: null,
+              rate: null,
+              overtimeHours: 0,
+              overtimeRate: null,
+            });
+          }
           overtime = {
             rows,
             weekLabels: weekKeys.sort().map(weekLabelOf),

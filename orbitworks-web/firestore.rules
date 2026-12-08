@@ -1217,7 +1217,8 @@ service cloud.firestore {
         }
 
         // Approval trail (Nov 29): every Pending <-> Approved change (who,
-        // when), append-only, written by setApprovalStatus /
+        // when), append-only - Declined (12/08) changes too, with the
+        // decline reason / restore note, written by setApprovalStatus /
         // setApprovalStatusBulk (Admin SDK) only. Same read rule as tipEdits
         // (restricted admins read it through getShiftData, site-checked).
         match /statusEdits/{editId} {

@@ -70,6 +70,13 @@ export default function TimesheetApprovalsPage() {
     [rows, filters, visibleColumns]
   );
   const filterOptions = useMemo(() => approvalsFilterOptions(rows), [rows]);
+  // Declined (12/08): the archive = Status Declined; N follows the range and
+  // the Site filter only.
+  const declinedCount = useMemo(
+    () => filterApprovalRows(rows, { ...EMPTY_APPROVALS_FILTERS, siteId: filters.siteId, status: "declined" }, visibleColumns).length,
+    [rows, filters.siteId, visibleColumns]
+  );
+  const declinedActive = filters.status === "declined";
   const filterCount = activeApprovalsFilterCount(filters, visibleColumns);
 
   function applyDate(next: string) {
@@ -93,6 +100,9 @@ export default function TimesheetApprovalsPage() {
         weekEnd={weekEnd}
         atMin={atMin}
         pendingCount={pendingCount}
+        declinedCount={declinedCount}
+        declinedActive={declinedActive}
+        onToggleDeclined={() => setFilters((f) => ({ ...f, status: declinedActive ? "" : "declined" }))}
         onShiftRange={shiftRange}
         onSetDate={applyDate}
       />

@@ -382,6 +382,10 @@ export interface ReassignClockSessionInput {
 
 export interface ClockEvent {
   id: string;
+  // Declined (12/08): copied onto the CLOCK-IN by setApprovalStatus for the
+  // Employee App (it can't read timesheetApprovals). false after a restore.
+  declined?: boolean;
+  declineReason?: string;
   employeeId: string;
   employeeName: string;
   siteId: string | null;
@@ -857,6 +861,12 @@ export interface Flag {
   createdAt: Timestamp;
 }
 
+// Declined (12/08): a shift the admin rejected - out of every total, export,
+// OT and Site Costs, locked like Approved until set back to Pending or
+// Approved. The declined* fields stay on the doc after a restore (the full
+// trail is in statusEdits).
+export type ApprovalStatus = "pending" | "approved" | "declined";
+
 export interface TimesheetApproval {
   id: string;
   employeeId: string;
@@ -864,7 +874,11 @@ export interface TimesheetApproval {
   date: string;
   siteId: string | null;
   siteName: string;
-  status: "pending" | "approved";
+  status: ApprovalStatus;
+  declineReason?: string;
+  declinedByUid?: string;
+  declinedByName?: string;
+  declinedAt?: Timestamp;
   approvedByUid?: string;
   approvedByName?: string;
   approvedAt?: Timestamp;
@@ -920,14 +934,17 @@ export interface TimesheetApproval {
 // companies/{companyId}/timesheetApprovals/{clockInEventId}/tipEdits/{autoId}.
 // Append-only: written only by setShiftTip (Admin SDK), clients can read
 // (admin/owner) but never write. Kept when the shift is deleted (audit).
-// Approval trail (Nov 29): one Pending <-> Approved change of a session
+// Approval trail (Nov 29): one status change of a session
 // (timesheetApprovals/{id}/statusEdits, written by the server only).
+// Declined (12/08): reason = the decline reason, note = optional restore note.
 export interface StatusEdit {
   id: string;
   companyId: string;
   clockInEventId: string;
-  status: "pending" | "approved";
+  status: ApprovalStatus;
   previousStatus: string;
+  reason?: string;
+  note?: string;
   editedByUid: string;
   editedByName: string;
   editedAt: Timestamp | null;

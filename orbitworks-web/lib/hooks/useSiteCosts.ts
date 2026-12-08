@@ -19,7 +19,7 @@ import { computeAnalyticsWithOvertime, type CostJobInfoWithOvertime } from "@/li
 import { dateKey, startOfWeek, APPROVALS_CUTOVER_DATE } from "@/lib/reportUtils";
 import { approvalsQueryStart } from "@/lib/approvalsWindow";
 import { previousComparisonRange, percentChange, type DateRangePreset } from "@/lib/validators/dateRange";
-import { computeExcludedEventIds, type EventWithDate } from "@/lib/reportComputations";
+import { computeDeclinedEventIds, computeExcludedEventIds, type EventWithDate } from "@/lib/reportComputations";
 import { computeAnalytics, type CostEvent, type CostEmployeeInfo, type CostJobInfo, type WorkerFilter } from "@/lib/siteCosts";
 import type { AnalyticsSummary } from "@/lib/types";
 import { fillSessionJobIds } from "@/lib/sessionJob";
@@ -106,7 +106,7 @@ export function useSiteCosts() {
           where("date", "<=", rangeEnd)
         )
       );
-      const approvalStatusByClockInId = new Map<string, "pending" | "approved">();
+      const approvalStatusByClockInId = new Map<string, string>();
       // Overtime ON only: Approve Hours job + frozen fields per session.
       const jobIdByClockInId = new Map<string, string | null>();
       const approvalJobById = new Map<string, { status?: string; jobId?: string | null }>();
@@ -114,7 +114,7 @@ export function useSiteCosts() {
       const frozenOvertimeMinutesByClockInId = new Map<string, number>();
       approvalsSnapshot.docs.forEach((d) => {
         const data = d.data() as {
-          status?: "pending" | "approved";
+          status?: string;
           jobId?: string | null;
           autoBreakMinutesApplied?: number;
           autoBreakMinShiftHoursApplied?: number;
@@ -137,7 +137,10 @@ export function useSiteCosts() {
       fillSessionJobIds(jobIdByClockInId, eventsWithDate, approvalJobById);
       const unapprovedClockInIds = computeExcludedEventIds(eventsWithDate, approvalStatusByClockInId);
 
-      const events: CostEvent[] = eventsWithDate.map((e) => ({
+      // Declined (12/08): declined shifts are dropped completely (hours,
+      // cost, OT and the "unapproved hrs" note).
+      const declinedEventIds = computeDeclinedEventIds(eventsWithDate, approvalStatusByClockInId);
+      const events: CostEvent[] = eventsWithDate.filter((e) => !declinedEventIds.has(e.id)).map((e) => ({
         id: e.id,
         employeeId: e.employeeId,
         employeeName: e.employeeName,

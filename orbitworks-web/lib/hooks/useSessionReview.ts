@@ -5,7 +5,7 @@ import { httpsCallable } from "firebase/functions";
 import { functions } from "@/lib/firebase";
 import { useClockEventDetail } from "@/lib/hooks/useClockEventDetail";
 import type { ApprovalRow } from "@/lib/hooks/useTimesheetApprovals";
-import type { ReassignClockSessionInput } from "@/lib/types";
+import type { ApprovalStatus, ReassignClockSessionInput } from "@/lib/types";
 import { toastIfPermissionDenied } from "@/lib/permissionErrors";
 
 function fmt(ms: number): string {
@@ -31,9 +31,10 @@ function reassignErrorText(err: unknown): string {
 // employee change moves the WHOLE session (reassignClockSession) instead
 // of Time Tracking's single-event reassign. Approved sessions are
 // read-only here and refused by the server too.
-export function useSessionReview(row: ApprovalRow, status: "pending" | "approved") {
+export function useSessionReview(row: ApprovalRow, status: ApprovalStatus) {
   const detail = useClockEventDetail({ event: row.clockInEvent, allEvents: row.employeeEvents });
-  const isApproved = status === "approved";
+  // Declined (12/08): read-only like Approved.
+  const isApproved = status !== "pending";
   // Punch capture fix: a break with no clock-in is view-only here.
   const canEdit = detail.canEdit && !isApproved && !row.missingClockIn;
 

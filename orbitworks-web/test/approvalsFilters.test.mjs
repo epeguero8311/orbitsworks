@@ -96,3 +96,12 @@ test("no job: Customized (employee has a set rate) vs Not specified", () => {
   assert.equal(o.anyCustomized, true);
   assert.equal(o.anyNotSpecified, true);
 });
+
+test("Declined (12/08): hidden from Any / Pending / Approved, shown only with Status = Declined", () => {
+  const rows = [...ROWS, row("e", { status: "declined" }), row("f", { siteId: "s2", status: "declined" })];
+  assert.deepEqual(ids(filterApprovalRows(rows, EMPTY, DEFAULT_COLS)), ["a", "b", "c", "d"]);
+  assert.deepEqual(ids(filterApprovalRows(rows, { ...EMPTY, status: "pending" }, DEFAULT_COLS)), ["a", "c", "d"]);
+  assert.deepEqual(ids(filterApprovalRows(rows, { ...EMPTY, status: "declined" }, DEFAULT_COLS)), ["e", "f"]);
+  // The "Declined (N)" count follows the Site filter.
+  assert.deepEqual(ids(filterApprovalRows(rows, { ...EMPTY, status: "declined", siteId: "s2" }, DEFAULT_COLS)), ["f"]);
+});

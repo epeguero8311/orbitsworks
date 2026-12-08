@@ -646,14 +646,16 @@ export async function overtimeForShifts(
     const events: MinimalClockEvent[] = (eventsByEmployee.get(employeeId) ?? [])
       .map((d) => ({ id: d.id, ...(d.data() as Omit<MinimalClockEvent, "id">) }))
       .filter((e) => ["in", "out", "breakStart", "breakEnd"].includes(e.type));
-    const shifts = shiftsFromClockEvents(events);
+    const allShifts = shiftsFromClockEvents(events);
     // Approvals this call already read are reused; the rest in one getAll.
     const knownApprovals = cache.approvals ?? new Map<string, FirebaseFirestore.DocumentData | undefined>();
-    const unknown = shifts.map((s) => s.id).filter((id) => !knownApprovals.has(id));
+    const unknown = allShifts.map((s) => s.id).filter((id) => !knownApprovals.has(id));
     const fetched = new Map((await getAllDocs(unknown.map((id) => approvalsCol.doc(id)))).map((a) => [a.id, a.data()]));
     const approvals = new Map(
-      shifts.map((s) => [s.id, (knownApprovals.has(s.id) ? knownApprovals.get(s.id) : fetched.get(s.id)) as ApprovalNumbers | undefined])
+      allShifts.map((s) => [s.id, (knownApprovals.has(s.id) ? knownApprovals.get(s.id) : fetched.get(s.id)) as ApprovalNumbers | undefined])
     );
+    // Declined (12/08): out of OT, worked totals and the re-approve check.
+    const shifts = allShifts.filter((s) => approvals.get(s.id)?.status !== "declined");
     const baseInputs: OvertimeShiftInput[] = shifts.map((s) => {
       const a = approvals.get(s.id);
       return a?.status === "approved"

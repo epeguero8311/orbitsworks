@@ -89,6 +89,53 @@ test("bulk: weekly OT lands on the crossing shift, unapproved earlier days still
   assert.equal((await approval("fz3", "d16")).overtimeApplied, undefined);
 });
 
+test("Declined (12/08): decline needs a reason + a finished shift, drops frozen OT, copies to the clock-in, skipped by bulk, out of the week's OT", async () => {
+  await seed("fzd", { dailyOvertimeThreshold: 0 });
+  for (const d of [16, 17, 18, 19]) await shift("fzd", `d${d}`, d, "07:00", "16:00"); // 9h x 4 = 36
+  await shift("fzd", "fri", 20, "07:00", "16:00"); // 45 -> 5h OT on Fri
+  await setStatus("fzd", "d18", "approved");
+  const decline = (id, extra) =>
+    funcs.setApprovalStatus.run({ data: { eventId: id, status: "declined", ...extra }, auth: auth("fzd"), rawRequest: {} });
+
+  await assert.rejects(decline("d18", {}), /reason is required/);
+  await decline("d18", { reason: "Not at work" });
+  const d = await approval("fzd", "d18");
+  assert.equal(d.status, "declined");
+  assert.equal(d.declineReason, "Not at work");
+  assert.equal(d.overtimeApplied, undefined);
+  assert.equal(d.approvedByUid, undefined);
+  const inDoc = (await company("fzd").collection("clockEvents").doc("d18").get()).data();
+  assert.equal(inDoc.declined, true);
+  assert.equal(inDoc.declineReason, "Not at work");
+  const edits = (await company("fzd").collection("timesheetApprovals").doc("d18").collection("statusEdits").get()).docs.map((x) => x.data());
+  assert.ok(edits.some((e) => e.status === "declined" && e.previousStatus === "approved" && e.reason === "Not at work"));
+
+  // Declined Wed is out of the week: 36h -> Fri crosses nothing (27 + 9 = 36).
+  await setBulk("fzd", ["d18", "fri"], "approved");
+  assert.equal((await approval("fzd", "d18")).status, "declined"); // bulk skips it
+  assert.equal((await approval("fzd", "fri")).overtimeApplied.overtimeMinutes, 0);
+
+  // Locked: no delete while declined.
+  await assert.rejects(
+    funcs.deleteTimesheetSession.run({ data: { eventIds: ["d18", "d18-out"], approvalId: "d18" }, auth: auth("fzd"), rawRequest: {} }),
+    /declined/
+  );
+
+  // Restore to Pending with a note: declined* kept, clock-in flag off.
+  await funcs.setApprovalStatus.run({ data: { eventId: "d18", status: "pending", note: "Checked camera" }, auth: auth("fzd"), rawRequest: {} });
+  const r = await approval("fzd", "d18");
+  assert.equal(r.status, "pending");
+  assert.equal(r.declineReason, "Not at work");
+  assert.equal((await company("fzd").collection("clockEvents").doc("d18").get()).data().declined, false);
+
+  // Only finished shifts: an open clock-in can't be declined.
+  await company("fzd").collection("clockEvents").doc("open").set({
+    employeeId: "e2", employeeName: "Ana", siteId: null, siteName: "", type: "in", timestamp: admin.firestore.Timestamp.fromMillis(ct(21, "07:00")),
+  });
+  await company("fzd").collection("timesheetApprovals").doc("open").set({ employeeId: "e2", employeeName: "Ana", date: "2026-11-21", siteId: null, siteName: "", status: "pending" });
+  await assert.rejects(decline("open", { reason: "x" }), /finished shift/);
+});
+
 test("frozen OT doesn't move when settings change later", async () => {
   await seed("fz4");
   await shift("fz4", "mon", 16, "07:00", "17:00");
