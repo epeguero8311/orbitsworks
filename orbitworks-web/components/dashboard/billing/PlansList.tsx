@@ -13,13 +13,10 @@ import {
   Tablet,
 } from "lucide-react";
 import {
-  getTierByKey,
-  getTiersByProduct,
   PRO_PLAN_ENABLED,
   type PlanProduct,
   type PriceTier,
 } from "@/lib/stripe/tiers";
-import { CustomPlanNote } from "@/components/dashboard/billing/CurrentPlanCard";
 import {
   capsLine,
   ctaLabel,
@@ -245,117 +242,6 @@ function PlanCard({
 }
 
 // ---------------------------------------------------------------------------
-// Custom-plan view: unchanged from before the tier picker (no picker, no
-// buttons) - isCustomPlanCompany companies must not self-serve a change.
-// ---------------------------------------------------------------------------
-
-const PLAN_DESCRIPTIONS: Record<PlanProduct, string> = {
-  core: "Clock-in/out, timesheets, and approvals.",
-  pro: "Everything in Core, plus geolocation, geofencing, device recognition, face recognition, job site cost analytics, and temporary clock-in links.",
-};
-
-function PlanToggle({
-  selected,
-  onSelect,
-}: {
-  selected: PlanProduct;
-  onSelect: (product: PlanProduct) => void;
-}) {
-  return (
-    <div className="inline-flex rounded-lg bg-gray-100 p-1">
-      {(["core", "pro"] as const).map((product) => {
-        const isSelected = selected === product;
-        return (
-          <button
-            key={product}
-            type="button"
-            onClick={() => onSelect(product)}
-            className={`rounded-md px-4 py-1.5 text-sm font-medium capitalize transition-colors ${
-              isSelected
-                ? "bg-accent text-white"
-                : "text-gray-600 hover:text-gray-950"
-            }`}
-          >
-            {product}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-function CustomPlansView({ currentPlanTier }: { currentPlanTier: string }) {
-  const currentProduct = getTierByKey(currentPlanTier)?.product ?? "core";
-  const [selected, setSelected] = useState<PlanProduct>(currentProduct);
-  const tiers = getTiersByProduct(selected, currentPlanTier);
-
-  return (
-    <div className="rounded-xl border border-gray-200 bg-white p-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h2 className="text-base font-semibold text-gray-950">Plans</h2>
-          <p className="mt-1 text-xs text-gray-600">
-            Pricing is based on your active employees (including
-            supervisors) and your total employee records, active and
-            inactive combined.
-          </p>
-        </div>
-
-        {PRO_PLAN_ENABLED && (
-          <PlanToggle selected={selected} onSelect={setSelected} />
-        )}
-      </div>
-
-      <CustomPlanNote className="mt-4 rounded-lg bg-accent/10 px-3.5 py-2 text-xs font-medium text-gray-950" />
-
-      <div className="mt-5">
-        <p className="text-xs text-gray-600">{PLAN_DESCRIPTIONS[selected]}</p>
-
-        <div className="mt-3 divide-y divide-gray-100">
-          {tiers.map((tier) => {
-            const isCurrent = currentPlanTier === tier.key;
-            return (
-              <div
-                key={tier.key}
-                className={`flex items-center justify-between rounded-lg py-3.5 px-3 ${
-                  isCurrent ? "ring-2 ring-accent bg-accent/5" : ""
-                }`}
-              >
-                <div className="flex items-center gap-2.5">
-                  {isCurrent && (
-                    <span className="h-2.5 w-2.5 flex-shrink-0 rounded-full bg-accent" />
-                  )}
-                  <p className="text-sm font-medium text-gray-950">
-                    {tier.label}
-                    <span className="ml-2 font-normal text-gray-600">
-                      {tier.priceLabel}
-                    </span>
-                  </p>
-                </div>
-              </div>
-            );
-          })}
-
-          <div className="flex flex-wrap items-center justify-between gap-2 py-3.5 px-3">
-            <p className="text-sm font-medium text-gray-950">100+ employees</p>
-            <p className="text-sm text-gray-600">
-              Contact us at{" "}
-              <a
-                href={`mailto:${CONTACT_EMAIL}`}
-                className="font-medium text-accent hover:underline"
-              >
-                {CONTACT_EMAIL}
-              </a>{" "}
-              for custom pricing
-            </p>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
 
 function TierPickerView({
   currentPlanTier,
@@ -412,17 +298,14 @@ function TierPickerView({
 export function PlansList({
   currentPlanTier,
   activeEmployeeCount,
-  isCustomPlan = false,
   busy,
   onTierClick,
 }: {
   currentPlanTier: string;
   activeEmployeeCount: number;
-  isCustomPlan?: boolean;
   busy: string | null;
   onTierClick: (tierKey: string) => void;
 }) {
-  if (isCustomPlan) return <CustomPlansView currentPlanTier={currentPlanTier} />;
   return (
     <TierPickerView
       currentPlanTier={currentPlanTier}

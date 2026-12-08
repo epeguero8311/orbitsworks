@@ -1,9 +1,9 @@
 "use client";
 
-import { formatTierLabel, type useBillingPage } from "@/lib/hooks/useBillingPage";
+import type { useBillingPage } from "@/lib/hooks/useBillingPage";
 import PaymentMethodCard from "@/components/dashboard/billing/PaymentMethodCard";
 import PromoCodeCard from "@/components/dashboard/billing/PromoCodeCard";
-import { CurrentPlanCard, PastDueBanner } from "@/components/dashboard/billing/CurrentPlanCard";
+import { PastDueBanner } from "@/components/dashboard/billing/PastDueBanner";
 import { CurrentPlanSummaryCard } from "@/components/dashboard/billing/CurrentPlanSummaryCard";
 import { PlansList } from "@/components/dashboard/billing/PlansList";
 
@@ -51,40 +51,18 @@ export function StandardBillingSections({ b }: { b: CompanyLoaded }) {
   );
 }
 
-// Custom plans: the layout they had before the Billing redesign, unchanged.
+// Custom plans (pay by check): only the current plan card - no plan picker,
+// plan buttons, Cancel, payment method or promo code.
 export function CustomPlanBillingSections({ b }: { b: CompanyLoaded }) {
   return (
-    <>
-      <div className="mx-auto mt-8 max-w-2xl space-y-6">
-        <CurrentPlanCard
-          company={b.company}
-          isFreePlan={b.isFreePlan}
-          isPastDue={b.isPastDue}
-          isCustomPlan={b.isCustomPlan}
-          planLabel={formatTierLabel(b.company.planTier)}
-          busy={b.busy}
-          onUpdatePaymentClick={b.handleUpdatePaymentClick}
-          onCancelClick={b.handleCancelClick}
-        />
-
-        <PaymentMethodCard
-          paymentMethod={b.paymentMethod}
-          loading={b.paymentMethodLoading}
-          error={b.paymentMethodError}
-          busy={b.busy === "update-payment"}
-          onUpdateClick={b.handleUpdatePaymentClick}
-        />
-      </div>
-
-      <div className="mx-auto mt-6 max-w-2xl">
-        <PlansList
-          currentPlanTier={b.company.planTier}
-          activeEmployeeCount={b.company.activeEmployeeCount}
-          isCustomPlan
-          busy={b.busy}
-          onTierClick={b.handleTierClick}
-        />
-      </div>
-    </>
+    <div className="mx-auto mt-8 max-w-5xl space-y-6">
+      <CurrentPlanSummaryCard
+        company={b.company}
+        isFreePlan={false}
+        isPastDue={false}
+        isCustomPlan
+        onCancelClick={b.handleCancelClick}
+      />
+    </div>
   );
 }

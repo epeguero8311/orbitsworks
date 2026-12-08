@@ -31,6 +31,9 @@ export type CompanyBilling = {
   subscriptionStatus: string;
   stripeSubscriptionId?: string | null;
   pendingPromotionCodeLabel?: string | null;
+  // Custom (check-paying) plans only: set by hand in the Firestore console,
+  // never written by the app. Shown on the Billing current-plan card.
+  customPlan?: { monthlyPrice?: number | null } | null;
 };
 
 type EmployeeLite = {

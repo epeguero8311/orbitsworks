@@ -1,16 +1,28 @@
 "use client";
 
-import { getTierByKey } from "@/lib/stripe/tiers";
+import { getTierByKey, isProPlan } from "@/lib/stripe/tiers";
 import type { CompanyBilling } from "@/lib/hooks/useBillingPage";
 
-// Current plan for a Free / Core / Pro company (custom plans keep
-// CurrentPlanCard). Price comes from the company's own tier, so a
-// grandfathered subscriber sees the old price they actually pay.
+// Current plan for every company: Free / Core / Pro, and Custom
+// (isCustomPlanCompany - pays by check, no Stripe subscription). Price comes
+// from the company's own tier, so a grandfathered subscriber sees the old
+// price they actually pay; a custom plan shows customPlan.monthlyPrice (set
+// by hand in Firestore) or no price at all.
 
 function sizeLine(company: CompanyBilling): string {
   const active = company.employeeCap === null ? "unlimited" : company.employeeCap;
   if (company.totalEmployeeCap == null) return `Up to ${active} active employees`;
   return `Up to ${active} active / ${company.totalEmployeeCap} total employees`;
+}
+
+function formatMonthly(amount: number): string {
+  const digits = Number.isInteger(amount) ? 0 : 2;
+  return `$${amount.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: 2 })}`;
+}
+
+function customMonthlyPrice(company: CompanyBilling): string | null {
+  const v = company.customPlan?.monthlyPrice;
+  return typeof v === "number" && Number.isFinite(v) && v > 0 ? formatMonthly(v) : null;
 }
 
 function statusInfo(status: string): { label: string; dot: string } {
@@ -24,18 +36,34 @@ export function CurrentPlanSummaryCard({
   company,
   isFreePlan,
   isPastDue,
+  isCustomPlan = false,
   onCancelClick,
 }: {
   company: CompanyBilling;
   isFreePlan: boolean;
   isPastDue: boolean;
+  isCustomPlan?: boolean;
   onCancelClick: () => void;
 }) {
   const tier = getTierByKey(company.planTier);
-  const isPro = tier?.product === "pro";
-  const planName = isFreePlan ? "Free" : isPro ? "Pro" : tier ? "Core" : company.planTier;
-  const price = isFreePlan ? "$0" : tier ? tier.priceLabel.replace(/\/mo$/, "") : null;
-  const status = statusInfo(company.subscriptionStatus);
+  // Same rule as the feature gates (isProPlan): a custom plan on a pro_ key
+  // gets Pro features, so it gets the Pro pill too.
+  const isPro = isProPlan(company.planTier);
+  const planName = isCustomPlan
+    ? "Custom"
+    : isFreePlan
+    ? "Free"
+    : isPro
+    ? "Pro"
+    : tier
+    ? "Core"
+    : company.planTier;
+  const price = isCustomPlan
+    ? customMonthlyPrice(company)
+    : isFreePlan ? "$0" : tier ? tier.priceLabel.replace(/\/mo$/, "") : null;
+  const status = isCustomPlan
+    ? { label: "Active", dot: "bg-green-500" }
+    : statusInfo(company.subscriptionStatus);
 
   const cap = company.employeeCap;
   const used = company.activeEmployeeCount;
@@ -93,7 +121,7 @@ export function CurrentPlanSummaryCard({
           You&apos;re on the free plan. Pick a plan above once you need more than 8 employees.
         </p>
       )}
-      {!isFreePlan && !isPastDue && (
+      {!isFreePlan && !isPastDue && !isCustomPlan && (
         <button
           type="button"
           onClick={onCancelClick}
