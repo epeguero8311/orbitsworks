@@ -168,7 +168,16 @@ export const ALERT_SEVERITY: Record<AlertItem["alertType"], AlertSeverity> = {
   shiftLeftLate: "warning",
 };
 
+// Declined (12/08): a late punch into a DECLINED timesheet reuses the
+// syncedLateApproved type (the phones' web-only list already hides it); the
+// server's message tells it apart (functions/src/clockEvents.ts
+// alertIfLateIntoApproved - keep the wording in sync).
+const LATE_INTO_DECLINED_TEXT = "synced into a timesheet that was declined";
+
 export function alertTitle(alert: AlertItem) {
+  if (alert.alertType === "syncedLateApproved" && alert.detail?.includes(LATE_INTO_DECLINED_TEXT)) {
+    return `${alert.label} - Late Punch on Declined Timesheet`;
+  }
   return `${alert.label} - ${ALERT_SHORT_TAGS[alert.alertType]}`;
 }
 
