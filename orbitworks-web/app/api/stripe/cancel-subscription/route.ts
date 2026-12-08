@@ -71,6 +71,15 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: true, immediate: true });
     }
 
+    // Custom card plan with an interval switch waiting at period end (a
+    // subscription schedule, functions customPlanPriceCore.ts): a schedule
+    // controls the subscription's end, so release it first. The pending
+    // switch is dropped - the plan ends at the end of this period anyway.
+    if (sub.schedule) {
+      const scheduleId = typeof sub.schedule === "string" ? sub.schedule : sub.schedule.id;
+      await stripe.subscriptionSchedules.release(scheduleId);
+    }
+
     await stripe.subscriptions.update(
       sub.id,
       { cancel_at_period_end: true },

@@ -388,15 +388,24 @@ export function isCoreOrProPlan(planTier: string | undefined | null): boolean {
   return product === "pro" || product === "core";
 }
 
-// A paid plan with no Stripe subscription behind it: caps were set by hand
-// (e.g. Crescent Krewe - pro_tier5 key, 325/325 caps, pays by check) or the
-// planTier is "custom". Billing must not offer self-serve plan changes or
-// cancel to these: picking a tier would start a Stripe subscription and the
-// webhook would overwrite the custom caps. Every Stripe-billed paid company
-// has stripeSubscriptionId (the webhook writes it together with planTier).
+// Custom plan: Billing must not offer self-serve tier changes to these -
+// picking a tier would start (or switch) a Stripe subscription and the
+// webhook would overwrite the custom caps. Two kinds:
+// - card (customPlan.billing === "card", docs/custom-card-plan.md Phase B):
+//   charged monthly/yearly to a card for the price set in the console. Has a
+//   Stripe subscription, so it is recognized by customPlan, not by a
+//   missing subscription - even while still on Free before the first charge.
+// - check: a paid plan with no Stripe subscription behind it - caps set by
+//   hand (e.g. Crescent Krewe - pro_tier5 key, 325/325 caps) or planTier
+//   "custom". Every Stripe-billed paid company has stripeSubscriptionId (the
+//   webhook writes it together with planTier).
 export function isCustomPlanCompany(
-  company: { planTier?: string | null; stripeSubscriptionId?: string | null } | null | undefined
+  company:
+    | { planTier?: string | null; stripeSubscriptionId?: string | null; customPlan?: { billing?: string | null } | null }
+    | null
+    | undefined
 ): boolean {
+  if (company?.customPlan?.billing === "card") return true;
   if (!company?.planTier || company.planTier === "free") return false;
   return !company.stripeSubscriptionId;
 }

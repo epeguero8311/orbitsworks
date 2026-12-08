@@ -8,6 +8,7 @@ import { LoadingOverlay } from "@/components/dashboard/billing/LoadingOverlay";
 import ConfirmModal from "@/components/dashboard/billing/ConfirmModal";
 import UpdatePaymentModal from "@/components/dashboard/billing/UpdatePaymentModal";
 import {
+  CardCustomPlanBillingSections,
   CustomPlanBillingSections,
   StandardBillingSections,
 } from "@/components/dashboard/billing/BillingSections";
@@ -31,6 +32,8 @@ export default function BillingPage() {
         <p className="mt-8 text-sm text-gray-600">
           {b.loadError || "Couldn't load billing info."}
         </p>
+      ) : b.isCardCustom ? (
+        <CardCustomPlanBillingSections b={{ ...b, company: b.company }} />
       ) : b.isCustomPlan ? (
         <CustomPlanBillingSections b={{ ...b, company: b.company }} />
       ) : (
@@ -86,6 +89,9 @@ export default function BillingPage() {
           clientSecret={b.clientSecret}
           onClose={b.handleCheckoutClose}
           onSuccess={b.handleCheckoutSuccess}
+          {...(b.busy === "custom-start"
+            ? { title: "Start your custom plan", submitLabel: "Add card and pay" }
+            : {})}
         />
       )}
 

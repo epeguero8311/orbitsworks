@@ -18,6 +18,7 @@ import { createEmployeeUpdatedAlert, createPinChangedAlert } from "./alerts";
 import { readEmployeePin } from "./lib/employeePin";
 import { requirePermissionIfAdmin } from "./adminAccess";
 import { birthdaySchema, duplicateError, findDuplicateEmployee } from "./employeeCreateExtras";
+import { isBillingBlocked } from "./lib/billingStatus";
 
 const UPDATED_BY_NAME_MAX_LENGTH = 100;
 const RETAINED_PHOTO_MS = 30 * 24 * 60 * 60 * 1000;
@@ -170,7 +171,7 @@ export const updateEmployeeProfile = onCall(
     if (company?.appSettings?.allowAppEmployeeUpdate === false) {
       throw new HttpsError("failed-precondition", "Updating employees from the app is turned off.");
     }
-    if (company?.subscriptionStatus === "past_due") {
+    if (isBillingBlocked(company?.subscriptionStatus)) {
       throw new HttpsError("failed-precondition", "Subscription is past due.");
     }
 

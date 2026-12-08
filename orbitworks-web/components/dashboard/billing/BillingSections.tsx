@@ -14,8 +14,13 @@ type CompanyLoaded = Billing & { company: NonNullable<Billing["company"]> };
 export function StandardBillingSections({ b }: { b: CompanyLoaded }) {
   return (
     <div className="mx-auto mt-8 max-w-5xl space-y-6">
-      {b.isPastDue && (
-        <PastDueBanner busy={b.busy} onUpdatePaymentClick={b.handleUpdatePaymentClick} />
+      {(b.isPastDue || b.isUnpaid) && (
+        <PastDueBanner
+          busy={b.busy}
+          onUpdatePaymentClick={b.handleUpdatePaymentClick}
+          unpaid={b.isUnpaid}
+          freeOn={b.freeOn}
+        />
       )}
 
       <PlansList
@@ -37,6 +42,7 @@ export function StandardBillingSections({ b }: { b: CompanyLoaded }) {
       {/* Free companies have no subscription to bill, so no payment card. */}
       {!b.isFreePlan && (
         <PaymentMethodCard
+          nextCharge={b.nextCharge}
           paymentMethod={b.paymentMethod}
           loading={b.paymentMethodLoading}
           error={b.paymentMethodError}
@@ -53,7 +59,52 @@ export function StandardBillingSections({ b }: { b: CompanyLoaded }) {
   );
 }
 
-// Custom plans (pay by check): only the current plan card - no plan picker,
+// Custom plan charged to a card (docs/custom-card-plan.md, Phase B): no plan
+// picker or promo code (the price is set per company). Before the first
+// payment the card shows "Add card to start"; after it, the payment card
+// (next charge), Cancel at period end and the failed-payment banner work
+// like Core/Pro.
+export function CardCustomPlanBillingSections({ b }: { b: CompanyLoaded }) {
+  return (
+    <div className="mx-auto mt-8 max-w-5xl space-y-6">
+      {b.customStarted && (b.isPastDue || b.isUnpaid) && (
+        <PastDueBanner
+          busy={b.busy}
+          onUpdatePaymentClick={b.handleUpdatePaymentClick}
+          unpaid={b.isUnpaid}
+          freeOn={b.freeOn}
+        />
+      )}
+
+      <CurrentPlanSummaryCard
+        company={b.company}
+        isFreePlan={false}
+        isPastDue={b.isPastDue}
+        isCustomPlan
+        isCardCustom
+        customStarted={b.customStarted}
+        customInterval={b.customInterval}
+        busy={b.busy}
+        onCancelClick={b.handleCancelClick}
+        onResumeClick={b.handleResume}
+        onStartClick={b.handleStartCustom}
+      />
+
+      {b.customStarted && (
+        <PaymentMethodCard
+          nextCharge={b.nextCharge}
+          paymentMethod={b.paymentMethod}
+          loading={b.paymentMethodLoading}
+          error={b.paymentMethodError}
+          busy={b.busy === "update-payment"}
+          onUpdateClick={b.handleUpdatePaymentClick}
+        />
+      )}
+    </div>
+  );
+}
+
+// Custom plans paid by check: only the current plan card - no plan picker,
 // plan buttons, Cancel, payment method or promo code.
 export function CustomPlanBillingSections({ b }: { b: CompanyLoaded }) {
   return (
@@ -63,6 +114,7 @@ export function CustomPlanBillingSections({ b }: { b: CompanyLoaded }) {
         isFreePlan={false}
         isPastDue={false}
         isCustomPlan
+        customInterval={b.customInterval}
         onCancelClick={b.handleCancelClick}
       />
     </div>

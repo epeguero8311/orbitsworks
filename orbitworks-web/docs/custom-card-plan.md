@@ -12,6 +12,13 @@ Dev only while building: Firebase `orbitworks-dev-ew` + Stripe TEST mode,
 tested on localhost with `stripe listen --forward-to localhost:3000/api/stripe/webhook`
 running. Nothing merges or deploys to prod without Emilio's OK.
 
+**Status 12/08:** Phase A done (b5be09e). Phase B built on `custom-card-plan`
+and tested on localhost - results in "Phase B test results" at the end. Dev
+Firestore rules deployed (Phase B denylist + `unpaid`). Nothing else deployed:
+the two new Cloud Functions were run through the test-clock script, not
+deployed. **Open:** Stripe TEST still cancels at retry exhaustion instead of
+marking unpaid (see results, B3).
+
 ## Goal
 
 Custom plans that charge a card on file monthly, for an amount Emilio sets per
@@ -29,6 +36,7 @@ paid period. Unpaid accounts lock the website (never the mobile apps).
 | 4 | Price-change trigger | Firestore-triggered Cloud Function `onCustomPlanPriceChange`. Stripe secret via Secret Manager in Functions only (`defineSecret`), never client code. |
 | 5 | Unpaid + employees | `unpaid` blocks adding employees + invites exactly like `past_due`. Punches/breaks/app use never blocked. |
 | 6 | Card vs check marker | `customPlan.billing: "card" \| "check"` (missing = check). |
+| 7 | Billing interval (added 12/08) | `customPlan.interval: "month" \| "year"` per company (missing = month), set in the console, server/console-write only (rules denylist covers all of `customPlan`). The per-company Price uses it; billing card shows "$X /mo" or "$X /yr"; next charge, cancel at period end and the 14-day lock follow it. Changing the interval = a price change (new Price, from the next cycle, no proration). `monthlyPrice` is the dollars charged EACH interval (per year when interval = year); the field name was kept so check-pay companies need no change. |
 
 Also agreed: `invoice.payment_failed` writes the subscription's real status
 (race fix - it hardcodes `past_due` today, which can overwrite `unpaid`);
@@ -134,7 +142,8 @@ Setup (Emilio, by hand in the Firestore console, dev first):
 ```
 customPlan: {
   billing: "card",          // "check" or missing = check-pay (today)
-  monthlyPrice: 1250,       // dollars, number > 0
+  monthlyPrice: 1250,       // dollars charged each interval, 0.50..100000
+  interval: "month",        // "month" | "year", missing = month
   product: "pro",           // "core" | "pro"
   employeeCap: 325,
   totalEmployeeCap: 325     // optional
@@ -156,6 +165,10 @@ Flow:
   writes planTier = hidden real key for `customPlan.product`
   (`pro_tier5` / `core2_tier5`), `employeeCap`/`totalEmployeeCap` from
   customPlan, status, subscription id.
+- Interval change (month <-> year): same trigger. Stripe can't swap the
+  interval mid-period without proration, so the function puts the
+  subscription on a schedule: phase 1 = old price to the period end, phase 2 =
+  new price, `end_behavior: release`. Cancelling releases the schedule first.
 - Price change: `onCustomPlanPriceChange` (functions, Firestore
   onDocumentUpdated on companies/{id}, returns at once unless
   `customPlan.monthlyPrice` changed and billing = card with a subscription):
@@ -251,3 +264,49 @@ Files (Phase B):
    employees deactivated.
 5. Crescent Krewe (check-pay) and a normal Core/Pro company unchanged
    (picker, upgrade/downgrade, next charge, lock flow).
+
+## Phase B test results (12/08, localhost + dev + Stripe TEST)
+
+Fixture: company `PhaseA Cancel Test` (y3oBtaYix3c2Vy4ecrLT,
+`customCardPlanFixture: true`), owner phasea-owner, admin phasea-admin
+(Approve hours only). No ShipMate / Crescent Krewe data written.
+
+| # | Check | Result |
+|---|---|---|
+| Pre | Dev rules deployed; Stripe TEST: invoice.paid on endpoint, dev hosted endpoint disabled, custom product exists | OK |
+| Build | `functions` tsc, web `npm run build`, web tsc | OK |
+| Rules | 7 suites incl. new `customCardPlanRules.test.js` - 197/197 | OK |
+| Fix | Card shows right after first checkout (no "No card on file yet") | OK |
+| B1 | Monthly: start via "Add card to start" (4242) -> charged, Custom Pro 325/325; +1 month charged again same day; "Next charge" shown | OK |
+| B2 | $1,250 -> $1,500 in console: no proration invoice, next charge $1,500, next cycle charged $1,500, old Price archived | OK |
+| B3a | 0341 card -> renewal fails -> `past_due`, red banner, nothing locked | OK |
+| B3b | Retries exhausted -> `unpaid` | **FAILED (Stripe setting)** - twice, Stripe TEST *canceled* the subscription after the retry week instead of marking it unpaid. Company went straight to Free. The "mark unpaid" setting is not in effect in TEST; please re-check Settings -> Billing -> Subscriptions and emails -> Manage failed payments. |
+| B3c | Unpaid lock UI (state set on the fixture in Firestore): owner sent from Employees to Billing with locked banner + Free date; admin without billing sees lock screen on every page; Cancel hidden | OK (simulated) |
+| B3d | Apps still punch: no billing check in any punch/break path (employeeClock, queued, kiosk, photo, temp links, admin clock) | OK (code) |
+| B3e | Adding employees blocked when unpaid/past_due: rules tests + functions `isBillingBlocked` | OK (tests) |
+| B3f | Card update unlocks: past_due -> update card to 4242 in UI -> invoice paid -> active, banner gone, next charge moved | OK (from past_due; same path for unpaid) |
+| B3g | `cancelLongUnpaid`: skips under 14 days, skips when Stripe sub isn't unpaid | OK; the actual cancel of a Stripe-unpaid sub not run (no unpaid sub possible, see B3b) |
+| B4 | Cancel at period end on a card-custom company (yearly, after an interval switch): schedule released, picker, "Ends on", next charge cleared; past end -> Free, 2 picked employees deactivated | OK |
+| B5 | Yearly: start $12,000/yr ("/yr" + "every year"), +1 year charged again, next charge a year out | OK |
+| B6 | Month -> year ($1,500/mo -> $15,000/yr): no charge now, schedule; next charge shows $15,000; at period end charged $15,000, sub now yearly | OK |
+| CK | Crescent Krewe (dev, read only): no customPlan -> still check-pay custom (`isCustomPlanCompany` true, `isCardCustomPlan` false) | OK |
+| Std | Normal Core/Pro: picker, Core checkout, upgrade to Pro, next charge, unpaid lock page | OK |
+
+Bugs found + fixed while testing:
+- Webhook: after Stripe canceled a subscription, the later `invoice.payment_failed`
+  synced `canceled` + the dead subscription id back onto the (already Free)
+  company. Sync now ignores canceled subscriptions (only
+  `subscription.deleted` handles them).
+- Payment card showed the customer's old default card after a new checkout;
+  `payment-method` now reads the subscription's card first.
+
+Before release:
+- Stripe LIVE (and TEST, B3b): retries -> mark unpaid + leave invoice past due.
+- Deploy functions: `onCustomPlanPriceChange`, `cancelLongUnpaid` need
+  `STRIPE_SECRET_KEY` in Secret Manager (dev + prod) with access for the
+  functions service account.
+- `STRIPE_CUSTOM_PRODUCT_ID` in apphosting yaml (dev + prod values); today
+  only in `.env.development.local`.
+- Notes: an interval change doesn't archive the old Price (the schedule still
+  uses it until the switch); console cap edits apply at the next Stripe event.
+

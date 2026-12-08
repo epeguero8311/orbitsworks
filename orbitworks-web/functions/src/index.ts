@@ -126,3 +126,7 @@ export { dismissDuplicateFlag } from "./employeeDuplicates";
 export { deleteMyEmployeeAccount } from "./employeeAccount";
 // RC1 follow-up: the phone reports an unsent punch/comment the employee removed.
 export { reportRemovedItem } from "./employeeRemovedItems";
+
+// Custom card plans (docs/custom-card-plan.md, Phase B).
+export { onCustomPlanPriceChange } from "./customPlanPrice";
+export { cancelLongUnpaid } from "./unpaidCancel";

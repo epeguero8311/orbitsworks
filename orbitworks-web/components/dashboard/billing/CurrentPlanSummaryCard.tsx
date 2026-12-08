@@ -2,17 +2,20 @@
 
 import { getTierByKey, isProPlan } from "@/lib/stripe/tiers";
 import type { CompanyBilling } from "@/lib/hooks/useBillingPage";
+import { intervalSuffix, type CustomPlanInterval } from "@/lib/stripe/customPlan";
 
 // Current plan for every company: Free / Core / Pro, and Custom
-// (isCustomPlanCompany - pays by check, no Stripe subscription). Price comes
-// from the company's own tier, so a grandfathered subscriber sees the old
-// price they actually pay; a custom plan shows customPlan.monthlyPrice (set
-// by hand in Firestore) or no price at all.
+// (isCustomPlanCompany). Price comes from the company's own tier, so a
+// grandfathered subscriber sees the old price they actually pay; a custom
+// plan shows customPlan.monthlyPrice (set by hand in Firestore) per month or
+// per year (customPlan.interval), or no price at all. A custom plan charged
+// to a card (Phase B) starts with "Add card to start" and then cancels like
+// Core/Pro (at the end of the paid period).
 
-function sizeLine(company: CompanyBilling): string {
-  const active = company.employeeCap === null ? "unlimited" : company.employeeCap;
-  if (company.totalEmployeeCap == null) return `Up to ${active} active employees`;
-  return `Up to ${active} active / ${company.totalEmployeeCap} total employees`;
+function sizeLine(employeeCap: number | null | undefined, totalEmployeeCap: number | null | undefined): string {
+  const active = employeeCap == null ? "unlimited" : employeeCap;
+  if (totalEmployeeCap == null) return `Up to ${active} active employees`;
+  return `Up to ${active} active / ${totalEmployeeCap} total employees`;
 }
 
 function formatMonthly(amount: number): string {
@@ -32,6 +35,7 @@ export function formatDate(d: Date): string {
 function statusInfo(status: string): { label: string; dot: string } {
   if (status === "active" || status === "trialing") return { label: "Active", dot: "bg-green-500" };
   if (status === "past_due") return { label: "Payment failed", dot: "bg-red-500" };
+  if (status === "unpaid") return { label: "Unpaid - account locked", dot: "bg-red-500" };
   const label = status ? status.charAt(0).toUpperCase() + status.slice(1).replace(/_/g, " ") : "Unknown";
   return { label, dot: "bg-gray-400" };
 }
@@ -41,22 +45,33 @@ export function CurrentPlanSummaryCard({
   isFreePlan,
   isPastDue,
   isCustomPlan = false,
+  isCardCustom = false,
+  customStarted = false,
+  customInterval = "month",
   busy = null,
   onCancelClick,
   onResumeClick,
+  onStartClick,
 }: {
   company: CompanyBilling;
   isFreePlan: boolean;
   isPastDue: boolean;
   isCustomPlan?: boolean;
+  // Custom plan charged to a card (Phase B) and whether its first payment
+  // landed yet.
+  isCardCustom?: boolean;
+  customStarted?: boolean;
+  customInterval?: CustomPlanInterval;
   busy?: string | null;
   onCancelClick: () => void;
   onResumeClick?: () => void;
+  onStartClick?: () => void;
 }) {
+  const notStarted = isCardCustom && !customStarted;
   const tier = getTierByKey(company.planTier);
   // Same rule as the feature gates (isProPlan): a custom plan on a pro_ key
   // gets Pro features, so it gets the Pro pill too.
-  const isPro = isProPlan(company.planTier);
+  const isPro = isProPlan(company.planTier) || (isCardCustom && !customStarted && company.customPlan?.product === "pro");
   const planName = isCustomPlan
     ? "Custom"
     : isFreePlan
@@ -69,10 +84,15 @@ export function CurrentPlanSummaryCard({
   const price = isCustomPlan
     ? customMonthlyPrice(company)
     : isFreePlan ? "$0" : tier ? tier.priceLabel.replace(/\/mo$/, "") : null;
-  // Cancel at period end (Phase A): the plan runs until cancelAt.
-  const isCancelPending = !isCustomPlan && !isFreePlan && company.cancelAtPeriodEnd === true;
+  const priceSuffix = isCustomPlan ? intervalSuffix(customInterval) : "/mo";
+  // Cancel at period end (Phase A): the plan runs until cancelAt. A check
+  // custom plan has no subscription to cancel.
+  const cancelable = isCustomPlan ? customStarted : !isFreePlan;
+  const isCancelPending = cancelable && company.cancelAtPeriodEnd === true;
   const endsOn = isCancelPending && company.cancelAt ? formatDate(company.cancelAt.toDate()) : null;
-  const status = isCustomPlan
+  const status = notStarted
+    ? { label: "Not started", dot: "bg-gray-400" }
+    : isCustomPlan && !isCardCustom
     ? { label: "Active", dot: "bg-green-500" }
     : isCancelPending
     ? { label: endsOn ? `Ends on ${endsOn}` : "Ending at the end of this billing period", dot: "bg-amber-500" }
@@ -97,7 +117,11 @@ export function CurrentPlanSummaryCard({
               </span>
             )}
           </div>
-          <p className="mt-0.5 text-sm text-gray-600">{sizeLine(company)}</p>
+          <p className="mt-0.5 text-sm text-gray-600">
+            {notStarted
+              ? sizeLine(company.customPlan?.employeeCap, company.customPlan?.totalEmployeeCap)
+              : sizeLine(company.employeeCap, company.totalEmployeeCap)}
+          </p>
           <p className="mt-2 flex items-center gap-1.5 text-xs font-medium text-gray-700">
             <span className={`h-2 w-2 rounded-full ${status.dot}`} />
             {status.label}
@@ -107,12 +131,31 @@ export function CurrentPlanSummaryCard({
         {price && (
           <p className="text-2xl font-semibold text-gray-950">
             {price}
-            <span className="ml-0.5 text-sm font-normal text-gray-600">/mo</span>
+            <span className="ml-0.5 text-sm font-normal text-gray-600">{priceSuffix}</span>
           </p>
         )}
       </div>
 
-      {cap !== null && (
+      {notStarted && (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-accent/10 px-3.5 py-3">
+          <p className="text-sm text-gray-800">
+            Add a card to start your custom plan. You&apos;re charged {price ?? "the plan price"} today, then every{" "}
+            {customInterval === "year" ? "year" : "month"} on the same day.
+          </p>
+          {onStartClick && (
+            <button
+              type="button"
+              disabled={busy === "custom-start"}
+              onClick={onStartClick}
+              className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {busy === "custom-start" ? "Loading..." : "Add card to start"}
+            </button>
+          )}
+        </div>
+      )}
+
+      {cap !== null && !notStarted && (
         <div className="mt-5">
           <div className="flex items-center justify-between text-xs text-gray-600">
             <span>
@@ -152,7 +195,7 @@ export function CurrentPlanSummaryCard({
           )}
         </div>
       )}
-      {!isFreePlan && !isPastDue && !isCustomPlan && !isCancelPending && (
+      {cancelable && !isPastDue && company.subscriptionStatus !== "unpaid" && !isCancelPending && (
         <button
           type="button"
           disabled={busy === "cancel-preview"}

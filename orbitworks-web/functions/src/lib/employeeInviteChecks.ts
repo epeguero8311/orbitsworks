@@ -1,5 +1,6 @@
 import { EmployeeInviteDoc, inviteDisplayStatus } from "../employeeInviteTypes";
 import { isCoreOrProPlan, overSeatCaps } from "./signupShared";
+import { isBillingBlocked } from "./billingStatus";
 
 // The one place that decides whether an email invite can be used right
 // now. getInviteInfo (what the link shows), acceptEmployeeInvite's quick
@@ -33,7 +34,7 @@ export interface InviteEmployeeRow {
 
 // Plan + billing gate shared with createEmployeeInvite / resend (L1).
 export function companyCanUseInvites(company: InviteCompany | undefined): boolean {
-  return !!company && isCoreOrProPlan(company.planTier) && company.subscriptionStatus !== "past_due";
+  return !!company && isCoreOrProPlan(company.planTier) && !isBillingBlocked(company.subscriptionStatus);
 }
 
 // Which employee rows can get "Invite to app" (J1): active, no login yet.

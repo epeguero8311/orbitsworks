@@ -2,6 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { stripe } from "@/lib/stripe/server";
 import { getTierByPriceId } from "@/lib/stripe/tiers";
 import { pickEmployeesToDeactivate } from "@/lib/stripe/freeRevertSelection";
+import { subscriptionPeriodEndMs } from "@/lib/stripe/subscriptionPeriod";
+import { nextChargeAmountCents } from "@/lib/stripe/nextCharge";
+import { CUSTOM_PLAN_TIER_KEY } from "@/lib/stripe/customPlan";
+import { readCardCustomPlan } from "@/lib/validators/billing";
 import { adminDb, adminAuth } from "@/lib/firebase/admin";
 import { Timestamp, FieldValue } from "firebase-admin/firestore";
 import Stripe from "stripe";
@@ -143,6 +147,11 @@ async function autoRevertToFree(companyId: string) {
     cancelAtPeriodEnd: false,
     cancelAt: null,
     pendingCancel: FieldValue.delete(),
+    // Phase B: no subscription, so nothing to charge and nothing unpaid.
+    currentPeriodEnd: null,
+    nextChargeAt: null,
+    nextChargeAmount: null,
+    unpaidSince: FieldValue.delete(),
     // Task 5 (K20): when the plan changed - kioskPunch accepts punches made
     // before this moment (queued on a tablet) and refuses later ones.
     ...(before.get("planTier") !== "free" ? { planTierChangedAt: Timestamp.now() } : {}),
@@ -195,18 +204,18 @@ export async function POST(request: NextRequest) {
         break;
       }
 
-      case "invoice.payment_failed": {
+      // Phase B: a failed payment writes the subscription's REAL status (it
+      // used to hardcode past_due, which could overwrite unpaid); a paid
+      // invoice refreshes status + next charge (renewal, or an unpaid
+      // account paying its open invoice after a card update).
+      case "invoice.payment_failed":
+      case "invoice.paid": {
         const invoice = event.data.object as InvoiceWithSubscription;
         const subscriptionId =
           typeof invoice.subscription === "string" ? invoice.subscription : invoice.subscription?.id;
         if (subscriptionId) {
           const subscription = await stripe.subscriptions.retrieve(subscriptionId);
-          const companyId = subscription.metadata?.companyId;
-          if (companyId) {
-            await adminDb.collection("companies").doc(companyId).update({
-              subscriptionStatus: "past_due",
-            });
-          }
+          await syncSubscriptionToFirestore(subscription, event.created);
         }
         break;
       }
@@ -229,6 +238,13 @@ async function syncSubscriptionToFirestore(subscription: Stripe.Subscription, ev
     console.error("Subscription has no companyId in metadata:", subscription.id);
     return;
   }
+
+  // A canceled subscription is handled only by customer.subscription.deleted
+  // (autoRevertToFree). Its other events (a failed retry's
+  // invoice.payment_failed, a late subscription.updated) can arrive after
+  // that and must not write "canceled" + the dead subscription id back onto
+  // a company that is already on Free.
+  if (subscription.status === "canceled") return;
 
   const priceId = subscription.items.data[0]?.price?.id;
   const tier = priceId ? getTierByPriceId(priceId) : null;
@@ -255,7 +271,42 @@ async function syncSubscriptionToFirestore(subscription: Stripe.Subscription, ev
     if (!canceling && current.get("pendingCancel") != null) update.pendingCancel = FieldValue.delete();
   }
 
-  if (tier && (subscription.status === "active" || subscription.status === "trialing")) {
+  // Unpaid (Phase B): Stripe's retries are exhausted. The website locks
+  // (except Billing) and functions cancelLongUnpaid moves the account to
+  // Free 14 days after unpaidSince. Any other status clears it.
+  if (subscription.status === "unpaid") {
+    if (current.get("unpaidSince") == null) update.unpaidSince = Timestamp.fromMillis(eventCreated * 1000);
+  } else if (current.get("unpaidSince") != null) {
+    update.unpaidSince = FieldValue.delete();
+  }
+
+  // Next charge (Phase B, all paid plans): none while canceling, unpaid or
+  // not started.
+  const periodEndMs = subscriptionPeriodEndMs(subscription);
+  update.currentPeriodEnd = periodEndMs ? Timestamp.fromMillis(periodEndMs) : null;
+  const charging =
+    !canceling && periodEndMs !== null && ["active", "trialing", "past_due"].includes(subscription.status);
+  update.nextChargeAt = charging ? Timestamp.fromMillis(periodEndMs) : null;
+  update.nextChargeAmount = charging ? await nextChargeAmountCents(subscription) : null;
+
+  const live = subscription.status === "active" || subscription.status === "trialing";
+  if (subscription.metadata?.planKind === "custom") {
+    // Custom card plan (Phase B): the price isn't a tier; plan + caps come
+    // from the company's customPlan (set in the console), applied from the
+    // first successful payment on.
+    const read = readCardCustomPlan(current.get("customPlan"));
+    if (live && read?.ok) {
+      const key = CUSTOM_PLAN_TIER_KEY[read.plan.product];
+      if (current.get("planTier") !== key) update.planTierChangedAt = Timestamp.now();
+      update.planTier = key;
+      update.employeeCap = read.plan.employeeCap;
+      update.totalEmployeeCap = read.plan.totalEmployeeCap;
+      update.planCanceledAt = FieldValue.delete();
+      update.biometricPhotosWipedAt = FieldValue.delete();
+    } else if (live) {
+      console.error("Custom subscription but the company's customPlan isn't a valid card plan:", companyId, subscription.id);
+    }
+  } else if (tier && live) {
     // Task 5 (K20): stamp a real plan change only (renewals rewrite the same key).
     if (current.get("planTier") !== tier.key) update.planTierChangedAt = Timestamp.now();
     update.planTier = tier.key;

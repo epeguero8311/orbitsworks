@@ -9,6 +9,7 @@ import type { ExportSettings, RoundingIncrement } from "@/lib/types";
 import { DEFAULT_OVERTIME_TIME_ZONE, type OvertimeSettings } from "@/lib/overtime";
 import { DEFAULT_SCHEDULING_SETTINGS, resolveSchedulingSettings, type SchedulingSettings } from "@/lib/schedulingSettings";
 import { readSavedApprovalsColumns, type OptionalApprovalsColumnKey } from "@/lib/approvalsColumns";
+import { isBillingBlocked } from "@/lib/stripe/billingStatus";
 
 export type AttendanceRules = {
   gracePeriodMinutes: number;
@@ -305,9 +306,10 @@ export function useCompanySettings() {
     const unsubscribe = onSnapshot(companyRef, (snapshot) => {
       const data = snapshot.exists() ? snapshot.data() : {};
       setIsPro(isProPlan(data.planTier as string | undefined));
-      setCanUseInvites(isCoreOrProPlan(data.planTier as string | undefined) && data.subscriptionStatus !== "past_due");
+      setCanUseInvites(isCoreOrProPlan(data.planTier as string | undefined) && !isBillingBlocked(data.subscriptionStatus));
       setPlan({
-        pastDue: data.subscriptionStatus === "past_due",
+        // past_due or unpaid (Phase B) - same pause on adding employees.
+        pastDue: isBillingBlocked(data.subscriptionStatus),
         activeCap: typeof data.employeeCap === "number" ? data.employeeCap : null,
         activeCount: typeof data.activeEmployeeCount === "number" ? data.activeEmployeeCount : 0,
       });

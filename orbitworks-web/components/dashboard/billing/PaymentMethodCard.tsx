@@ -15,7 +15,13 @@ function formatBrand(brand: string): string {
   return map[brand] ?? brand.charAt(0).toUpperCase() + brand.slice(1);
 }
 
+function formatMoney(cents: number): string {
+  return `$${(cents / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
 type Props = {
+  // Phase B: the next invoice (amount in cents), from the Stripe webhook.
+  nextCharge?: { at: Date; amountCents: number } | null;
   paymentMethod: PaymentMethodInfo;
   loading: boolean;
   error: string;
@@ -24,6 +30,7 @@ type Props = {
 };
 
 export default function PaymentMethodCard({
+  nextCharge = null,
   paymentMethod,
   loading,
   error,
@@ -47,6 +54,13 @@ export default function PaymentMethodCard({
         </p>
       ) : (
         <p className="mt-2 text-sm text-gray-600">No card on file yet.</p>
+      )}
+
+      {nextCharge && (
+        <p className="mt-2 text-sm text-gray-600">
+          Next charge: <span className="font-medium text-gray-950">{formatMoney(nextCharge.amountCents)}</span> on{" "}
+          {nextCharge.at.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}
+        </p>
       )}
 
       <button

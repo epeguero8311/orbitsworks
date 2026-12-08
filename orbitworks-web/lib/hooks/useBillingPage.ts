@@ -16,6 +16,8 @@ import { db, auth, functions } from "@/lib/firebase";
 import { authedFetch } from "@/lib/authedFetch";
 import { useAuth } from "@/lib/AuthContext";
 import { PRICE_TIERS, getTierByKey, isCustomPlanCompany } from "@/lib/stripe/tiers";
+import { isCardCustomPlan, customPlanInterval, type CustomPlanDoc } from "@/lib/stripe/customPlan";
+import { unpaidFreeDate } from "@/lib/stripe/billingStatus";
 import { usePaymentMethod } from "@/lib/hooks/usePaymentMethod";
 import type { PlanChangeKind } from "@/lib/stripe/planChange";
 import { ToastVariant } from "@/components/Toast";
@@ -32,9 +34,18 @@ export type CompanyBilling = {
   subscriptionStatus: string;
   stripeSubscriptionId?: string | null;
   pendingPromotionCodeLabel?: string | null;
-  // Custom (check-paying) plans only: set by hand in the Firestore console,
-  // never written by the app. Shown on the Billing current-plan card.
-  customPlan?: { monthlyPrice?: number | null } | null;
+  // Custom plans (lib/stripe/customPlan.ts): set by hand in the Firestore
+  // console, never written by the app. billing "card" = charged to a card
+  // on file (Phase B); missing / "check" = pays by check.
+  customPlan?: CustomPlanDoc | null;
+  // Next charge (all paid plans, server-only - Stripe webhook).
+  currentPeriodEnd?: Timestamp | null;
+  nextChargeAt?: Timestamp | null;
+  nextChargeAmount?: number | null; // cents
+  // When Stripe marked the subscription unpaid (server-only). The account
+  // moves to Free 14 days later (functions cancelLongUnpaid).
+  unpaidSince?: Timestamp | null;
+  stripeCustomerId?: string | null;
   // Cancel at period end (server-only, written by the Stripe webhook and the
   // cancel/resume routes). cancelAt = when the plan ends (Stripe cancel_at).
   cancelAtPeriodEnd?: boolean;
@@ -215,6 +226,7 @@ export function useBillingPage() {
         setClientSecret(data.clientSecret);
       } else {
         const landed = await waitForCompanyUpdate((c) => planChangeLanded(c, tierKey));
+        reloadPaymentMethod();
         setBusy(null);
         setOverlayMessage(null);
         if (landed) {
@@ -601,6 +613,29 @@ export function useBillingPage() {
     setPendingDeletion(null);
   }
 
+  // Custom card plan (Phase B): "Add card to start" - the route reads the
+  // price from Firestore only; the card form charges it (CheckoutModal).
+  async function handleStartCustom() {
+    if (!auth.currentUser || busy) return;
+    setBusy("custom-start");
+    try {
+      const res = await authedFetch("/api/stripe/create-custom-subscription", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Something went wrong.");
+      if (!data.clientSecret) throw new Error("Couldn't start the card form. Try again.");
+      // busy stays "custom-start" while the card form is open.
+      setClientSecret(data.clientSecret);
+    } catch (err) {
+      console.error("Start custom plan error:", err);
+      showToast((err as { message?: string } | null)?.message || "Couldn't start your plan. Try again.", "error");
+      setBusy(null);
+    }
+  }
+
   function handleCheckoutClose() {
     setClientSecret(null);
     setBusy(null);
@@ -609,6 +644,19 @@ export function useBillingPage() {
   async function handleCheckoutSuccess() {
     const tierKey = busy;
     setClientSecret(null);
+    // The card used at checkout is now on file - show it without a reload.
+    reloadPaymentMethod();
+    if (tierKey === "custom-start") {
+      setOverlayMessage("Starting your plan...");
+      const started = await waitForCompanyUpdate((c) => c.planTier !== "free" && c.subscriptionStatus === "active");
+      setBusy(null);
+      setOverlayMessage(null);
+      showToast(
+        started ? "Your custom plan is active." : "Your payment is still processing. Refresh in a moment to confirm it went through.",
+        started ? "success" : "error"
+      );
+      return;
+    }
     setOverlayMessage("Updating your plan...");
     const landed = tierKey
       ? await waitForCompanyUpdate((c) => planChangeLanded(c, tierKey))
@@ -674,7 +722,19 @@ export function useBillingPage() {
 
   const isFreePlan = company?.planTier === "free";
   const isPastDue = company?.subscriptionStatus === "past_due";
+  // Phase B: retries exhausted. The rest of the website is locked; the
+  // account moves to Free on freeOn.
+  const isUnpaid = company?.subscriptionStatus === "unpaid";
+  const freeOn = isUnpaid ? unpaidFreeDate(company?.unpaidSince?.toMillis() ?? null) : null;
   const isCustomPlan = isCustomPlanCompany(company);
+  const isCardCustom = isCardCustomPlan(company);
+  // A card custom plan runs once its first payment landed (planTier set by
+  // the webhook); before that the company is still Free.
+  const customStarted = isCardCustom && !!company && company.planTier !== "free" && !!company.stripeSubscriptionId;
+  const nextCharge =
+    company?.nextChargeAt && typeof company.nextChargeAmount === "number"
+      ? { at: company.nextChargeAt.toDate(), amountCents: company.nextChargeAmount }
+      : null;
   const confirmTier =
     confirmAction?.type === "tier"
       ? PRICE_TIERS.find((t) => t.key === confirmAction.tierKey)
@@ -707,10 +767,17 @@ export function useBillingPage() {
     isFreePlan,
     isPastDue,
     isCustomPlan,
+    isCardCustom,
+    customStarted,
+    customInterval: customPlanInterval(company?.customPlan),
+    isUnpaid,
+    freeOn,
+    nextCharge,
     freeCap: FREE_CAP,
     handleTierClick,
     handleCancelClick,
     handleResume,
+    handleStartCustom,
     handleConfirmStep1,
     handleConfirmStep2,
     handleCancelConfirm,

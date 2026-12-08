@@ -248,8 +248,10 @@ service cloud.firestore {
       return cap == null || !(count >= cap);
     }
 
+    // A failed payment (past_due) or retries exhausted (unpaid, Phase B)
+    // pauses adding/reactivating employees - never punches.
     function notPastDue(companyId) {
-      return companyOf(companyId).get('subscriptionStatus', 'active') != 'past_due';
+      return !(companyOf(companyId).get('subscriptionStatus', 'active') in ['past_due', 'unpaid']);
     }
 
     // The calling supervisor's own employee doc, looked up by the
@@ -579,7 +581,18 @@ service cloud.firestore {
           // holds who gets deactivated when the plan ends.
           'cancelAtPeriodEnd',
           'cancelAt',
-          'pendingCancel'
+          'pendingCancel',
+          // Custom card plans (docs/custom-card-plan.md, Phase B): customPlan
+          // controls real charges - set in the Firestore console only (its
+          // stripePrice* fields by the server). Next charge + unpaidSince are
+          // written by the Stripe webhook; the promo code by apply-promo.
+          'customPlan',
+          'currentPeriodEnd',
+          'nextChargeAt',
+          'nextChargeAmount',
+          'unpaidSince',
+          'pendingPromotionCode',
+          'pendingPromotionCodeLabel'
         ]) &&
         // Face Verification (Pro) - checks themselves always run for Pro,
         // never for Core, with no company opt-out (functions/src/

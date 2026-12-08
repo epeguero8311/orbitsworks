@@ -23,7 +23,7 @@ export async function GET(request: NextRequest) {
     if (!companySnap.exists) {
       return NextResponse.json({ error: "Company not found." }, { status: 404 });
     }
-    const company = companySnap.data() as { stripeCustomerId?: string | null };
+    const company = companySnap.data() as { stripeCustomerId?: string | null; stripeSubscriptionId?: string | null };
     if (!company.stripeCustomerId) {
       return NextResponse.json({ paymentMethod: null });
     }
@@ -45,11 +45,30 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ paymentMethod: null });
     }
 
+    // The card the subscription actually charges comes first: checkout saves
+    // it on the subscription (save_default_payment_method: on_subscription),
+    // not as the customer's default, so a customer default left from an
+    // earlier card would otherwise be shown instead.
+    let defaultPmId: string | null = null;
+    if (company.stripeSubscriptionId) {
+      try {
+        const sub = await stripe.subscriptions.retrieve(company.stripeSubscriptionId);
+        if (sub.status !== "canceled" && sub.status !== "incomplete_expired") {
+          const pm = sub.default_payment_method;
+          defaultPmId = typeof pm === "string" ? pm : pm?.id ?? null;
+        }
+      } catch (err: any) {
+        if (err?.code !== "resource_missing") throw err;
+      }
+    }
+
     const invoiceSettings = (customer as any).invoice_settings;
-    let defaultPmId: string | null =
-      typeof invoiceSettings?.default_payment_method === "string"
-        ? invoiceSettings.default_payment_method
-        : invoiceSettings?.default_payment_method?.id ?? null;
+    if (!defaultPmId) {
+      defaultPmId =
+        typeof invoiceSettings?.default_payment_method === "string"
+          ? invoiceSettings.default_payment_method
+          : invoiceSettings?.default_payment_method?.id ?? null;
+    }
 
     if (!defaultPmId) {
       const pms = await stripe.paymentMethods.list({

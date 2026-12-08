@@ -9,6 +9,7 @@ import { employeeDocPinOnCreate, employeePinData, employeePinRef } from "./lib/e
 import { acceptInviteSchema, pickStaffInvite } from "./staffInviteValidators";
 import { NEW_ADMIN_ACCESS } from "./adminAccessModel";
 import { writeRoleClaims } from "./adminAccess";
+import { isBillingBlocked } from "./lib/billingStatus";
 
 export const createCompany = onCall(async (request) => {
   if (!request.auth) {
@@ -297,7 +298,7 @@ export const acceptInvite = onCall(async (request) => {
     | (EmployeeCapFields & { subscriptionStatus?: string })
     | undefined;
 
-  if (companyData?.subscriptionStatus === "past_due") {
+  if (isBillingBlocked(companyData?.subscriptionStatus)) {
     await admin.auth().deleteUser(uid);
     throw new HttpsError("failed-precondition", "Subscription is past due.");
   }

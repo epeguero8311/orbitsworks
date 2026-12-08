@@ -28,6 +28,8 @@ import { auth, db } from "@/lib/firebase";
 import { isAppOnlyRole, useAuth } from "@/lib/AuthContext";
 import { isProPlan } from "@/lib/stripe/tiers";
 import { PastDueBanner } from "@/components/PastDueBanner";
+import { BillingLockScreen } from "@/components/BillingLockScreen";
+import { useBillingLock } from "@/lib/hooks/useBillingLock";
 import { PermissionToastHost } from "@/components/PermissionToastHost";
 import { TermsReacceptModal } from "@/components/dashboard/TermsReacceptModal";
 import { TERMS_VERSION } from "@/components/legal/TermsContent";
@@ -76,6 +78,8 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
   const [subscriptionStatus, setSubscriptionStatus] = useState<string | null>(null);
   const [planTier, setPlanTier] = useState<string | null>(null);
+  // Phase B: when Stripe marked the subscription unpaid (website lock).
+  const [unpaidSinceMs, setUnpaidSinceMs] = useState<number | null>(null);
   const [companyTermsVersion, setCompanyTermsVersion] = useState<string | null | undefined>(undefined);
   // Holiday UI (docs/holiday-ui-plan.md): the company's toggle, from the
   // company listener below; the hook adds Remote Config + the date window.
@@ -125,11 +129,24 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
       setLogoUrl(data?.logoUrl ?? null);
       setSubscriptionStatus(data?.subscriptionStatus ?? null);
       setPlanTier(data?.planTier ?? null);
+      setUnpaidSinceMs(typeof data?.unpaidSince?.toMillis === "function" ? data.unpaidSince.toMillis() : null);
       setCompanyTermsVersion(data?.termsVersion ?? null);
       setHolidayUiEnabled(data?.holidayUiEnabled === true);
     });
     return unsubscribe;
   }, [userData?.companyId, userData?.role]);
+
+  // Unpaid (docs/custom-card-plan.md, Phase B): the website is locked except
+  // Billing. Billing users are sent there; everyone else gets the lock screen.
+  const billingLock = useBillingLock({
+    subscriptionStatus,
+    unpaidSinceMs,
+    canUseBilling: adminAccess.can("billing"),
+    pathname,
+  });
+  useEffect(() => {
+    if (!loading && userData && billingLock.sendToBilling) router.replace("/dashboard/billing");
+  }, [loading, userData, billingLock.sendToBilling, router]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional: close the mobile sidebar after any route change.
@@ -305,7 +322,9 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
                 owner to set your permissions (Employees &gt; your name &gt; Permissions).
               </p>
             </div>
-          ) : (
+          ) : billingLock.showLockScreen ? (
+            <BillingLockScreen freeOn={billingLock.freeOn} />
+          ) : billingLock.sendToBilling ? null : (
             children
           )}
         </div>

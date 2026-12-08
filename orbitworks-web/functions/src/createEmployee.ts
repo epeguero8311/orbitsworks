@@ -15,6 +15,7 @@ import {
 import { z } from "zod";
 import { copySelfieToPhoto } from "./lib/signupShared";
 import { NAME_MAX_LENGTH } from "./lib/nameLimits";
+import { isBillingBlocked } from "./lib/billingStatus";
 
 const createEmployeeExtrasSchema = z.object({ dob: birthdaySchema.optional(), adminProof: adminProofSchema.optional() }).strict();
 
@@ -212,7 +213,7 @@ export const createEmployee = onCall(async (request) => {
   if (company?.appSettings?.allowAppEmployeeCreate === false) {
     throw new HttpsError("failed-precondition", "Creating employees from the app is turned off.");
   }
-  if (company?.subscriptionStatus === "past_due") {
+  if (isBillingBlocked(company?.subscriptionStatus)) {
     throw new HttpsError("failed-precondition", "Subscription is past due.");
   }
   if (isOverActiveCap(company)) {

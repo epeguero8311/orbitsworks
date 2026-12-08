@@ -23,6 +23,7 @@ import { NEW_ADMIN_ACCESS, canManageAdmin, resolveAdminAccess } from "./adminAcc
 import { loadAdminCaller, requirePermission, writeRoleClaims, requireCanManageEmployees } from "./adminAccess";
 import { MAX_BATCH_WRITES, chunk, failureReason, readIds, type BulkFailure, type BulkResult } from "./lib/bulk";
 import { mapLimit } from "./lib/pool";
+import { isBillingBlocked } from "./lib/billingStatus";
 
 // Audit 12/02 (item 2): bulk caps (the billing downgrade picker sends at
 // most one plan's worth of rows).
@@ -64,7 +65,7 @@ export const addEmployee = onCall(async (request) => {
   const company = companySnap.data() as
     | (EmployeeCapFields & { subscriptionStatus?: string })
     | undefined;
-  if (company?.subscriptionStatus === "past_due") {
+  if (isBillingBlocked(company?.subscriptionStatus)) {
     throw new HttpsError("failed-precondition", "Subscription is past due.");
   }
   if (isOverActiveCap(company)) {
@@ -142,7 +143,7 @@ export const setEmployeeActive = onCall(async (request) => {
     const company = companySnap.data() as
       | (EmployeeCapFields & { subscriptionStatus?: string })
       | undefined;
-    if (company?.subscriptionStatus === "past_due") {
+    if (isBillingBlocked(company?.subscriptionStatus)) {
       throw new HttpsError("failed-precondition", "Subscription is past due.");
     }
     // Total cap isn't checked here - reactivating an existing doc doesn't
