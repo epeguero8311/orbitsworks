@@ -23,13 +23,14 @@ import { useQueueSync } from "./lib/hooks/useQueueSync";
 import { useEmployeeQueueSync } from "./lib/hooks/useEmployeeQueueSync";
 import { useEmployeeUpdateQueueSync } from "./lib/hooks/useEmployeeUpdateQueueSync";
 import { useQueuePendingCount } from "./lib/hooks/useQueuePendingCount";
-import { usePushRegistration } from "./lib/hooks/usePushRegistration";
+import { useAlertNotificationTaps } from "./lib/hooks/useAlertNotificationTaps";
+import { usePushToken } from "./lib/hooks/usePushToken";
 import { useAlertsFeed } from "./lib/hooks/useAlertsFeed";
 import { usePunchQueue } from "./lib/hooks/usePunchQueue";
 import { useCommentQueue } from "./lib/hooks/useCommentQueue";
 import { usePunchQueueSync } from "./lib/hooks/usePunchQueueSync";
 import { usePinVerifierSync } from "./lib/hooks/usePinVerifierSync";
-import { useEmployeePush } from "./lib/hooks/useEmployeePush";
+import { useEmployeeNotificationTaps } from "./lib/hooks/useEmployeeNotificationTaps";
 import { navigationRef } from "./lib/navigationRef";
 import FloatingTabBar from "./components/FloatingTabBar";
 import LoginScreen from "./screens/LoginScreen";
@@ -222,8 +223,9 @@ function EmployeeTabs() {
   const employeeId = linkedEmployeeId || userData?.employeeId;
   usePunchQueueSync(companyId, employeeId);
   usePinVerifierSync(companyId, employeeId);
-  // Phase 7: this phone's push token for the employee + tap opens Alerts.
-  useEmployeePush(employeeId);
+  // Phase 7: tapping an employee push opens Alerts (the token is
+  // registered once at the root, usePushToken in RootNavigator).
+  useEmployeeNotificationTaps();
   const { badge: punchBadge } = usePunchQueue(companyId, employeeId);
   // Phase 5: Not synced / waiting comments count on the Sync tab too.
   const { badge: commentBadge } = useCommentQueue(companyId, employeeId);
@@ -290,7 +292,7 @@ function KioskRoot() {
 }
 
 // Supervisor/admin background work (PIN table, offline clock/employee
-// queues, push registration). Never mounted for an Employee App login -
+// queues, push tap-to-open; the push token is registered by usePushToken). Never mounted for an Employee App login -
 // those calls are supervisor-only server-side and would just fail, and an
 // employee must never register a push token for company-wide alerts. Each
 // hook already no-ops until userData.companyId is known, same as when it
@@ -301,7 +303,7 @@ function SupervisorBackgroundSync() {
   useQueueSync();
   useEmployeeQueueSync();
   useEmployeeUpdateQueueSync();
-  usePushRegistration();
+  useAlertNotificationTaps();
   // RC1 C: own Employee App punches saved before a promotion keep sending
   // (punches only; a no-op when there are none).
   usePunchQueueSync(userData?.companyId, linkedEmployeeId || userData?.employeeId);
@@ -326,6 +328,8 @@ function RootNavigator() {
   // Task 6: shared devices (supervisor / admin / owner / kiosk) report their
   // app version once per run for the website Devices list.
   useReportAppVersion(currentUser?.uid, userData?.role);
+  // ORBITWORKS-APP-K: the ONE place this phone registers its push token.
+  usePushToken();
 
   const onNativeSplashHandoff = useCallback(() => {
     // Native splash and our JS splash are the same solid blue, so

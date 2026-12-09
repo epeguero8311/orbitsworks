@@ -25,7 +25,7 @@ export async function getNotificationPermissionStatus() {
 }
 
 // Called when permission is known to be granted (after a prompt here, or
-// on a foreground check) - useEmployeePush registers the token then.
+// on a foreground check) - usePushToken registers the token then.
 const grantedListeners = new Set();
 
 export function onNotificationsGranted(listener) {

@@ -1,21 +1,21 @@
 import { Platform, Alert } from "react-native";
-import Constants from "expo-constants";
-import * as Device from "expo-device";
 import { doc, getDoc, setDoc, serverTimestamp } from "firebase/firestore";
 import { db } from "./firebase";
 import { getOrCreatePushDeviceId } from "./pushDeviceId";
-import { ensureNotificationHandler, isExpoGo, loadNotifications } from "./notificationsModule";
+import { registerPushTokenOnce } from "./pushToken";
 
 // Supervisor/admin push registration (company pushTokens). How
 // expo-notifications is loaded (never at module scope, never in Expo Go)
-// and the foreground handler live in notificationsModule.js.
+// and the foreground handler live in notificationsModule.js; the token
+// itself comes from lib/pushToken.js (one fetch per sign-in).
 
 // Shows the "why we're asking" explanation only when the system
 // permission is still undetermined (i.e. genuinely first launch after
 // this shipped, or first launch ever for a new install) - never nags an
 // already-granted or already-denied user again. Denying changes nothing
 // else in the app; this just resolves false and the caller skips
-// registration.
+// registration. Always resolves (a dismissed dialog = false), so a
+// registration can never be left waiting on it.
 async function ensureNotificationPermission(Notifications) {
   const { status, canAskAgain } = await Notifications.getPermissionsAsync();
   if (status === "granted") return true;
@@ -30,68 +30,57 @@ async function ensureNotificationPermission(Notifications) {
         {
           text: "Enable",
           onPress: async () => {
-            const { status: newStatus } = await Notifications.requestPermissionsAsync();
-            resolve(newStatus === "granted");
+            try {
+              const { status: newStatus } = await Notifications.requestPermissionsAsync();
+              resolve(newStatus === "granted");
+            } catch (e) {
+              console.log("[pushNotifications] permission request failed:", e.message);
+              resolve(false);
+            }
           },
         },
-      ]
+      ],
+      { cancelable: true, onDismiss: () => resolve(false) }
     );
   });
 }
 
-// Registers (or refreshes) this device's push token. Safe to call on
-// every launch - a no-op on a simulator, a no-op if permission was
-// already denied, a no-op in Expo Go (push is unsupported there, and even
-// importing expo-notifications would crash on Android), and a merge write
-// that preserves an existing notificationsEnabled preference rather than
-// resetting it. Never throws: notification setup failing must never
-// affect the rest of the app.
-export async function registerForPushNotificationsAsync(companyId) {
-  try {
-    if (isExpoGo) {
-      console.warn(
-        "[pushNotifications] skipped: push notifications are not supported in Expo Go, use a development build instead"
-      );
-      return;
-    }
-    if (!Device.isDevice) return;
-    if (!companyId) return;
+// The company pushTokens write: a merge that preserves an existing
+// notificationsEnabled preference rather than resetting it. Throws on
+// failure so lib/pushToken.js can retry later.
+async function saveCompanyPushToken(companyId, token) {
+  const deviceId = await getOrCreatePushDeviceId();
+  if (!deviceId) throw new Error("no push device id");
 
-    const Notifications = loadNotifications();
-    if (!Notifications) return;
-    ensureNotificationHandler(Notifications);
+  const ref = doc(db, "companies", companyId, "pushTokens", deviceId);
+  const existing = await getDoc(ref);
 
-    const granted = await ensureNotificationPermission(Notifications);
-    if (!granted) return;
+  await setDoc(
+    ref,
+    {
+      deviceId,
+      token,
+      platform: Platform.OS,
+      notificationsEnabled: existing.exists() ? existing.data().notificationsEnabled ?? true : true,
+      updatedAt: serverTimestamp(),
+      ...(existing.exists() ? {} : { createdAt: serverTimestamp() }),
+    },
+    { merge: true }
+  );
+}
 
-    const deviceId = await getOrCreatePushDeviceId();
-    if (!deviceId) return;
-
-    const projectId = Constants.expoConfig?.extra?.eas?.projectId;
-    const tokenResponse = await Notifications.getExpoPushTokenAsync(
-      projectId ? { projectId } : undefined
-    );
-    const token = tokenResponse?.data;
-    if (!token) return;
-
-    const ref = doc(db, "companies", companyId, "pushTokens", deviceId);
-    const existing = await getDoc(ref);
-
-    await setDoc(
-      ref,
-      {
-        deviceId,
-        token,
-        platform: Platform.OS,
-        notificationsEnabled: existing.exists() ? existing.data().notificationsEnabled ?? true : true,
-        updatedAt: serverTimestamp(),
-        ...(existing.exists() ? {} : { createdAt: serverTimestamp() }),
-      },
-      { merge: true }
-    );
-  } catch (e) {
-    console.log("registerForPushNotificationsAsync failed:", e.message);
-  }
+// Registers (or refreshes) this device's push token for the supervisor /
+// admin signed in as uid. Safe to call more than once - the same sign-in
+// shares one registration. A no-op on a simulator, if permission was
+// denied, or in Expo Go. Never throws: notification setup failing must
+// never affect the rest of the app. -> the token, or null.
+export function registerSupervisorPush(uid, companyId) {
+  if (!uid || !companyId) return Promise.resolve(null);
+  return registerPushTokenOnce(
+    `${uid}:supervisor:${companyId}`,
+    (token) => saveCompanyPushToken(companyId, token),
+    { ensurePermission: ensureNotificationPermission }
+  );
 }
 
 // Settings screen toggle - flips the per-device preference without

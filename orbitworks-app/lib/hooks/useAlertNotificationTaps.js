@@ -1,6 +1,4 @@
 import { useEffect } from "react";
-import { useAuth } from "../AuthContext";
-import { registerForPushNotificationsAsync } from "../pushNotifications";
 import { navigateToAlert } from "../navigationRef";
 // expo-notifications is loaded lazily, never in Expo Go (notificationsModule.js).
 import { isExpoGo, loadNotifications } from "../notificationsModule";
@@ -9,25 +7,17 @@ function extractAlertId(response) {
   return response?.notification?.request?.content?.data?.alertId ?? null;
 }
 
-// Registers this device for push on login/launch and wires tap-to-open:
-// tapping a push (app backgrounded, foregrounded, or launched cold from
-// the notification) opens the Alerts tab at that alert. All of this is
-// best-effort - a failure anywhere here never blocks Home or crashes the
-// app, since none of the clock-in flow depends on it. Entirely skipped in
-// Expo Go, where push was removed on Android in SDK 53.
-export function usePushRegistration() {
-  const { userData, currentUser } = useAuth();
-  const companyId = userData?.companyId;
-
-  useEffect(() => {
-    if (!currentUser || !companyId) return;
-    registerForPushNotificationsAsync(companyId);
-  }, [currentUser, companyId]);
-
+// Supervisor/admin tap-to-open: tapping a push (app backgrounded,
+// foregrounded, or launched cold from the notification) opens the Alerts
+// tab at that alert. Best-effort - a failure here never blocks Home or
+// crashes the app. Entirely skipped in Expo Go, where push was removed on
+// Android in SDK 53. The push token itself is registered by usePushToken
+// (App.js root).
+export function useAlertNotificationTaps() {
   useEffect(() => {
     if (isExpoGo) {
       console.warn(
-        "[usePushRegistration] skipped: push notifications are not supported in Expo Go, use a development build instead"
+        "[useAlertNotificationTaps] skipped: push notifications are not supported in Expo Go, use a development build instead"
       );
       return;
     }

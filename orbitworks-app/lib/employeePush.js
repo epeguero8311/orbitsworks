@@ -1,70 +1,41 @@
 import { Platform } from "react-native";
-import Constants from "expo-constants";
-import * as Device from "expo-device";
 import { httpsCallable } from "firebase/functions";
 import { functions } from "./firebase";
-import { ensureAndroidChannel, ensureNotificationHandler, loadNotifications } from "./notificationsModule";
+import { getRegisteredPushToken, registerPushTokenOnce } from "./pushToken";
 
 // Employee App Phase 7 - this phone's Expo push token for the signed-in
 // employee. Saved by the server only (registerEmployeePushToken ->
 // companies/{c}/employeePushTokens/{employeeId}, which no client can read),
 // never the supervisor company pushTokens doc. Nothing here ever throws or
-// blocks a punch, a break or sign-out.
+// blocks a punch, a break or sign-out. The token itself comes from
+// lib/pushToken.js (one fetch per sign-in, never prompts for permission).
 
 const registerFn = httpsCallable(functions, "registerEmployeePushToken", { timeout: 15000 });
 const clearFn = httpsCallable(functions, "clearEmployeePushToken", { timeout: 3000 });
 
-// "<employeeId>:<token>" last saved on the server in this app run, so a
-// foreground check doesn't call the server again for the same token.
-let registeredKey = null;
-// The token this phone last saved, for sign-out.
-let lastToken = null;
-
-async function currentToken(Notifications) {
-  const projectId = Constants.expoConfig?.extra?.eas?.projectId;
-  const res = await Notifications.getExpoPushTokenAsync(projectId ? { projectId } : undefined);
-  return res?.data || null;
+async function saveEmployeePushToken(token) {
+  await registerFn({ token, platform: Platform.OS === "ios" ? "ios" : "android" });
 }
 
-// Saves this phone's token for employeeId when notifications are allowed.
-// knownToken: from the token-change listener (skips asking Expo again).
+// Saves this phone's token for the employee signed in as uid, when
+// notifications are allowed. Safe to call on every foreground / grant:
+// once it worked, later calls return the same promise.
 // -> the token, or null (not allowed, simulator, Expo Go, offline, ...).
-export async function registerEmployeePush(employeeId, knownToken = null) {
-  try {
-    if (!employeeId || !Device.isDevice) return null;
-    const Notifications = loadNotifications();
-    if (!Notifications) return null;
-    const { status } = await Notifications.getPermissionsAsync();
-    if (status !== "granted") return null;
-    ensureNotificationHandler(Notifications);
-    await ensureAndroidChannel(Notifications);
-    const token = knownToken || (await currentToken(Notifications));
-    if (!token) return null;
-    lastToken = token;
-    const key = `${employeeId}:${token}`;
-    if (registeredKey === key) return token;
-    await registerFn({ token, platform: Platform.OS === "ios" ? "ios" : "android" });
-    registeredKey = key;
-    return token;
-  } catch (e) {
-    console.log("[employeePush] register failed:", e.message);
-    return null;
-  }
+export function registerEmployeePush(uid) {
+  if (!uid) return Promise.resolve(null);
+  return registerPushTokenOnce(`${uid}:employee`, saveEmployeePushToken);
 }
 
 // Sign-out: the server removes the token only if it is still this phone's.
-// The callable times out at 3 s; the sign-out never waits longer.
+// Uses the token registered in this app run (or one in flight) - never a
+// new fetch. The callable times out at 3 s; the sign-out never waits longer.
 export async function clearEmployeePush() {
   try {
-    registeredKey = null;
-    const Notifications = loadNotifications();
-    let token = lastToken;
-    if (!token && Notifications) {
-      const { status } = await Notifications.getPermissionsAsync();
-      if (status === "granted") token = await currentToken(Notifications);
+    const token = await getRegisteredPushToken();
+    if (!token) {
+      console.warn("[employeePush] no push token registered in this app run, server clear skipped");
+      return false;
     }
-    lastToken = null;
-    if (!token) return false;
     await clearFn({ token });
     return true;
   } catch (e) {

@@ -9,7 +9,8 @@ import { useTheme } from "../../lib/ThemeContext";
 import { useCompanySettings } from "../../lib/hooks/useCompanySettings";
 import { getLastSyncTime } from "../../lib/queueSync";
 import { subscribeQueueChange } from "../../lib/queueEvents";
-import { getNotificationState, setNotificationsEnabled, registerForPushNotificationsAsync } from "../../lib/pushNotifications";
+import { getNotificationState, setNotificationsEnabled, registerSupervisorPush } from "../../lib/pushNotifications";
+import { resetPushRegistration } from "../../lib/pushToken";
 import { useLocationPermission } from "../../lib/hooks/useLocationPermission";
 import { useTabBarSpace } from "../../lib/hooks/useTabBarSpace";
 import ScreenHeader from "../../components/ScreenHeader";
@@ -42,6 +43,7 @@ export default function SettingsScreen() {
   const countNow = useCallback(() => countStaffUnsent(companyId), [companyId]);
   const sendNow = useCallback(() => drainForRole("staffQueues", { companyId }, 30000), [companyId]);
   const logOut = useCallback(() => {
+    resetPushRegistration();
     signOut(auth).catch(() => {});
   }, []);
   const unsent = useLogoutUnsent({ countNow, sendNow, logOut });
@@ -69,7 +71,7 @@ export default function SettingsScreen() {
       if (!state) {
         // Never registered on this device yet - this runs permission
         // request + token registration (a no-op if already denied).
-        await registerForPushNotificationsAsync(companyId);
+        await registerSupervisorPush(currentUser?.uid, companyId);
         const after = await getNotificationState(companyId);
         setNotifEnabled(after?.notificationsEnabled ?? false);
         return;

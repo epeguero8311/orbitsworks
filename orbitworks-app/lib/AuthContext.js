@@ -5,6 +5,7 @@ import { onAuthStateChanged, onIdTokenChanged, signOut } from "firebase/auth";
 import { doc, collection, query, where, onSnapshot } from "firebase/firestore";
 import * as Sentry from "@sentry/react-native";
 import { auth, db } from "./firebase";
+import { resetPushRegistration } from "./pushToken";
 import {
   REFRESH_RETRY_MS,
   claimsFields,
@@ -438,6 +439,7 @@ export function AuthProvider({ children }) {
     } finally {
       setAccountDisabled(false);
       setRoleUpdate(null);
+      resetPushRegistration();
     }
   };
 
