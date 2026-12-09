@@ -1,7 +1,9 @@
 import Link from "next/link";
-import { Camera, LayoutDashboard, Tablet, FileSpreadsheet, WifiOff, ClipboardCheck, ScanFace, MapPin } from "lucide-react";
+import { Camera, LayoutDashboard, Tablet, FileSpreadsheet, WifiOff, ClipboardCheck } from "lucide-react";
 import LandingNav from "@/components/landing/LandingNav";
 import LandingFooter from "@/components/landing/LandingFooter";
+import PricingSection from "@/components/landing/PricingSection";
+import ModeScenarios from "@/components/landing/ModeScenarios";
 
 const FEATURES = [
   {
@@ -42,21 +44,6 @@ const FEATURES = [
   },
 ];
 
-const PRO_FEATURES = [
-  {
-    icon: ScanFace,
-    title: "Face verification",
-    description:
-      "Each clock-in and clock-out photo is automatically compared against the employee's profile photo to confirm who's really clocking in.",
-  },
-  {
-    icon: MapPin,
-    title: "GPS and geofencing",
-    description:
-      "See where each clock-in happened, and get flagged if someone clocks in outside an assigned job site's radius.",
-  },
-];
-
 const STEPS = [
   {
     number: "1",
@@ -68,52 +55,13 @@ const STEPS = [
     number: "2",
     title: "Crew clocks in on-site",
     description:
-      "Employees enter their PIN at the tablet, and a photo is captured as proof of who was there - even offline.",
+      "Employees enter their PIN on the supervisor's device, their own phone, or a kiosk, and a photo is captured as proof of who was there - even offline.",
   },
   {
     number: "3",
     title: "Approve and export",
     description:
       "Review and approve each day's hours on the dashboard, then export payroll-ready Excel reports when it's time to run payroll.",
-  },
-];
-
-const SCENARIO = [
-  {
-    time: "7:00 AM",
-    title: "Supervisor arrives and clocks in the crew",
-    description:
-      "The supervisor opens the tablet on-site and pulls up today's crew of 8. Each person enters their PIN one by one to clock in, with a photo captured as proof for each - no signal required.",
-  },
-  {
-    time: "10:00 AM",
-    title: "First half of the crew starts break",
-    description:
-      "4 of the 8 employees head to break. The supervisor starts a break for each of them on the tablet, while the other 4 keep working.",
-  },
-  {
-    time: "10:30 AM",
-    title: "Second half starts break, first half ends theirs",
-    description:
-      "30 minutes later, the first group is back to work - the supervisor ends their break. At the same time, the remaining 4 employees head out, and the supervisor starts their break.",
-  },
-  {
-    time: "11:00 AM",
-    title: "Second half ends their break",
-    description:
-      "The second group returns and the supervisor ends their break too. The whole crew is back on the clock, working.",
-  },
-  {
-    time: "3:30 PM",
-    title: "End of shift - clock everyone out",
-    description:
-      "The supervisor clocks out all 8 employees at the end of the day, each with a final photo as proof.",
-  },
-  {
-    time: "No Wi-Fi, no problem",
-    title: "Every event was already saved",
-    description:
-      "The job site never had a signal all day. It didn't matter - every clock-in, break, and clock-out was saved on the tablet the moment it happened, and synced automatically once the device found a connection back at the office.",
   },
 ];
 
@@ -214,40 +162,7 @@ export default function LandingPage() {
           </div>
         </section>
 
-        {/* Pro features */}
-        <section id="pro-features" className="bg-gray-50">
-          <div className="mx-auto max-w-6xl px-4 py-16 sm:px-6 lg:py-24">
-            <h2 className="text-2xl font-semibold text-gray-950 sm:text-3xl">
-              On Pro, catch problems before they cost you.
-            </h2>
-            <div className="mt-10 grid gap-6 sm:grid-cols-2">
-              {PRO_FEATURES.map((feature) => {
-                const Icon = feature.icon;
-                return (
-                  <div
-                    key={feature.title}
-                    className="rounded-xl border border-gray-200 bg-white p-6"
-                  >
-                    <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-accent/10">
-                      <Icon className="h-5 w-5 text-accent" />
-                    </div>
-                    <h3 className="mt-4 text-base font-semibold text-gray-950">
-                      {feature.title}
-                    </h3>
-                    <p className="mt-1.5 text-sm text-gray-600">
-                      {feature.description}
-                    </p>
-                  </div>
-                );
-              })}
-            </div>
-            <p className="mt-6 text-sm text-gray-500">
-              Both features only generate alerts for your admins and
-              supervisors to review - a mismatch or an out-of-geofence
-              clock-in is never blocked or auto-corrected.
-            </p>
-          </div>
-        </section>
+        <PricingSection />
 
         {/* How it works */}
         <section id="how-it-works" className="bg-gray-50">
@@ -271,41 +186,8 @@ export default function LandingPage() {
               ))}
             </div>
 
-            {/* Real scenario walkthrough */}
-            <div className="mt-16 rounded-2xl border border-gray-200 bg-white p-8 sm:p-10">
-              <h3 className="text-xl font-semibold text-gray-950">
-                A real morning on the job site
-              </h3>
-              <p className="mt-2 text-sm text-gray-600">
-                Here's what a shift looks like for a crew of 8, from clock-in
-                to clock-out - staggered breaks and all.
-              </p>
-              <ol className="mt-8 space-y-6">
-                {SCENARIO.map((step, index) => (
-                  <li key={step.title} className="flex gap-4">
-                    <div className="flex flex-shrink-0 flex-col items-center">
-                      <div className="flex h-8 w-8 items-center justify-center rounded-full bg-accent text-xs font-semibold text-white">
-                        {index + 1}
-                      </div>
-                      {index < SCENARIO.length - 1 && (
-                        <div className="mt-1 w-px flex-1 bg-gray-200" />
-                      )}
-                    </div>
-                    <div className="pb-2">
-                      <span className="text-xs font-semibold uppercase tracking-wide text-accent">
-                        {step.time}
-                      </span>
-                      <h4 className="mt-1 text-base font-semibold text-gray-950">
-                        {step.title}
-                      </h4>
-                      <p className="mt-1 text-sm leading-relaxed text-gray-600">
-                        {step.description}
-                      </p>
-                    </div>
-                  </li>
-                ))}
-              </ol>
-            </div>
+            {/* One real day per way of clocking in */}
+            <ModeScenarios />
           </div>
         </section>
 

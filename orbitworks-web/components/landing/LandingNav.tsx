@@ -6,6 +6,7 @@ import { Orbit, Menu, X } from "lucide-react";
 
 const LINKS = [
   { href: "#features", label: "Features" },
+  { href: "#pricing", label: "Pricing" },
   { href: "#how-it-works", label: "How it works" },
   { href: "#trust", label: "Security & privacy" },
 ];
