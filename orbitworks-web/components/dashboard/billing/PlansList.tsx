@@ -206,16 +206,27 @@ function PlanCard({
 
       <div className="mt-6">
         {isContact ? (
-          <a
-            href={`mailto:${CONTACT_EMAIL}`}
-            className={`block w-full rounded-lg px-4 py-2.5 text-center text-sm font-medium transition-colors ${
-              isPro
-                ? "bg-accent text-white hover:bg-accent-hover"
-                : "border border-accent text-accent hover:bg-accent/10"
-            }`}
-          >
-            Contact us
-          </a>
+          <>
+            <a
+              href={`mailto:${CONTACT_EMAIL}`}
+              className={`block w-full rounded-lg px-4 py-2.5 text-center text-sm font-medium transition-colors ${
+                isPro
+                  ? "bg-accent text-white hover:bg-accent-hover"
+                  : "border border-accent text-accent hover:bg-accent/10"
+              }`}
+            >
+              Contact us
+            </a>
+            <p className="mt-2 text-center text-xs text-gray-600">
+              Email us at{" "}
+              <a
+                href={`mailto:${CONTACT_EMAIL}`}
+                className="select-all font-medium text-accent hover:underline"
+              >
+                {CONTACT_EMAIL}
+              </a>
+            </p>
+          </>
         ) : tier ? (
           <button
             type="button"
