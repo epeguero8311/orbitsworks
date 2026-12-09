@@ -12,7 +12,11 @@ Dev only while building: Firebase `orbitworks-dev-ew` + Stripe TEST mode,
 tested on localhost with `stripe listen --forward-to localhost:3000/api/stripe/webhook`
 running. Nothing merges or deploys to prod without Emilio's OK.
 
-**Status 12/08:** Phase A done (b5be09e). Phase B built on `custom-card-plan`
+**Status 12/08: RELEASED to prod** (Phase A + B). main 3f6fddf, App Hosting
+build-2026-12-08-002; rollback = build-2026-12-08-001 (main b7fd43d). See
+"Release 12/08" at the end.
+
+**Earlier 12/08:** Phase A done (b5be09e). Phase B built on `custom-card-plan`
 and tested on localhost - results in "Phase B test results" at the end. Dev
 Firestore rules deployed (Phase B denylist + `unpaid`). Nothing else deployed:
 the two new Cloud Functions were run through the test-clock script, not
@@ -329,3 +333,24 @@ Observations (not bugs):
   `billing: "check"`) in the console if the company should see the standard
   plans instead.
 
+## Release 12/08 (prod)
+
+- main fast-forwarded b7fd43d -> 3f6fddf (Phase A 9c790cc + b5be09e,
+  Phase B 4a98562 + 2f1d619, yaml 3f6fddf) and pushed. App Hosting
+  build-2026-12-08-002 SUCCEEDED; rollback build-2026-12-08-001.
+- Functions + Firestore rules deployed to dev, then prod (`--force` for the
+  retry policy; checked first: no deletions). New: `onCustomPlanPriceChange`,
+  `cancelLongUnpaid` (every 24 hours). 95 functions ACTIVE on prod.
+- `STRIPE_SECRET_KEY` already in Secret Manager (dev test key, prod live
+  key); the deploy granted the functions access.
+- `STRIPE_CUSTOM_PRODUCT_ID`: dev `prod_Vm3W7PERT8bks1` (TEST), prod
+  `prod_Vm5uQsWN0eDisG` ("OrbitsWorks Custom plan", LIVE).
+- Stripe LIVE (Emilio, after the deploy): `invoice.paid` added to the live
+  webhook endpoint (verified read-only: endpoint enabled, 7 events incl.
+  `invoice.paid`); failed payments -> mark unpaid + leave invoice past due.
+  Sandbox dev endpoint re-enabled.
+- Checks: new route answers 401 without login on prod. Crescent Krewe prod
+  read-only: pro_tier5, 325/325, no subscription, no `customPlan` (still a
+  check-pay custom plan). ShipMate Billing view check skipped (Emilio's call).
+- Dev fixture company `customPlan.monthlyPrice` left at 1100 from the dev
+  trigger test.
